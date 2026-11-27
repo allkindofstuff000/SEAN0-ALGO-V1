@@ -33,7 +33,7 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.0"
+VERSION = "2.1"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -122,7 +122,7 @@ def heartbeat(last_actions):
     body = {"account_type": account_type(), "server": a.server if a else None, "currency": a.currency if a else None,
             "balance": a.balance if a else None, "equity": a.equity if a else None, "algo_button": bool(t.trade_allowed) if t else None,
             "open_position": ", ".join(f"{STRATS[MAGIC_TO_TAG[p.magic]][0]} {'BUY' if p.type == 0 else 'SELL'} {p.volume:g} P/L {p.profit:.2f}" for p in pos) or None,
-            "last_actions": last_actions, "version": VERSION}
+            "last_actions": last_actions, "min_risk": load_state().get("min_risk"), "version": VERSION}
     return http_json(f"{API}/api/autotrade-heartbeat", body, {"X-Placer-Key": CFG["placer_key"]})
 
 
@@ -146,8 +146,10 @@ def tg(method, **params):
         return {"ok": False}
 
 
-def tg_say(text, reply_markup=None, reply_to=None):
-    p = {"chat_id": CHAT, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+def tg_say(text, reply_markup=None, reply_to=None, plain=False):
+    p = {"chat_id": CHAT, "text": text, "disable_web_page_preview": True}
+    if not plain:
+        p["parse_mode"] = "HTML"
     if reply_markup:
         p["reply_markup"] = reply_markup
     if reply_to:
@@ -288,6 +290,68 @@ def close_at_flat_time():
 
 
 # ── Telegram texts and handlers ──────────────────────────────────────────────
+def _ts(v):
+    return parse_ts(v) or now()
+
+
+def _bd(t, minutes):
+    return (t + dt.timedelta(minutes=minutes, hours=6)).strftime("%Y-%m-%d %H:%M")
+
+
+def engine_text(sig):
+    """The alert text exactly as the SEAN ALGO engine sends it (same templates as the bots)."""
+    tag = tag_of(sig)
+    d = (sig.get("direction") or "").upper()
+    arrow = "🟢 BUY" if d == "BUY" else "🔴 SELL"
+    e, sl, tp = float(sig["entry_price"]), float(sig["stop_loss"]), float(sig["take_profit"])
+    atr = float(sig.get("atr") or 0)
+    candle = _ts(sig.get("candle_time_utc"))
+    if tag == "rsi-ema":
+        f = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")  # noqa: E731
+        return f"XAUUSD {d}\nEntry: {f(e)}\nSL: {f(sl)}\nTP: {f(tp)}"
+    if tag == "vwap-st":
+        return (f"*VWAP + Supertrend* — {arrow}\nSymbol: XAUUSD  ·  M5\nCandle (UTC): `{candle:%Y-%m-%d %H:%M:%S}`\n"
+                f"Entry: `{e:.2f}`\nSL:    `{sl:.2f}`\nTP:    `{tp:.2f}`\nATR:   {atr:.2f}  ·  RR 1:2  ·  Risk 2%")
+    if tag == "macd-gold":
+        return (f"📈 *Gold MACD (day-trade)* — {arrow}\nSymbol: XAUUSD  ·  H1\n🕒 Signal (BD): `{_bd(candle, 60)}`  ·  enter now\n"
+                f"Entry: `{e:.2f}`\nSL:    `{sl:.2f}`\nTP:    `{tp:.2f}`\nATR:   {atr:.2f}  ·  RR 1:2  ·  hold ≤24h")
+    if tag in ("rsi-btc", "rsi-eth", "rsi-sol"):
+        k = tag.split("-")[1].upper()
+        return (f"📊 *RSI EMA — {k}/USD* — {arrow}\nSymbol: {k}USD  ·  M5  ·  Binance\n🕒 Signal (BD): `{_bd(candle, 5)}`  ·  enter now\n"
+                f"Entry: `{e:.2f}`\nSL:    `{sl:.2f}`\nTP:    `{tp:.2f}`\nATR:   {atr:.2f}  ·  RR 1:1  ·  Risk 2%")
+    if tag == "nyorb-eth":
+        tz = sig.get("anchor_tz") or "UTC"
+        start = (sig.get("session") or "13:30-21:00").split("-")[0][:5]
+        end_min = int(start[:2]) * 60 + int(start[3:5]) + 60
+        flat = _ts(sig.get("flat_at_utc"))
+        return (f"📐 *NY Open Range Breakout — ETH/USD* — {arrow}\nSymbol: ETHUSD  ·  M5  ·  Binance\n"
+                f"Range {start} {tz}-{end_min // 60:02d}:{end_min % 60:02d} {tz}: `{float(sig.get('range_low') or 0):.2f}` – `{float(sig.get('range_high') or 0):.2f}`\n"
+                f"🕒 Signal (BD): `{_bd(candle, 5)}`  ·  enter now\nEntry: `{e:.2f}`\n"
+                f"SL:    `{sl:.2f}`  (other side of the range)\nTP:    `{tp:.2f}`  (RR 1:{float(sig.get('tp_r') or 1.5):g})\n"
+                f"⏰ FLAT at {flat:%H:%M} UTC ({(flat + dt.timedelta(hours=6)):%H:%M} BD) if neither hits  ·  Risk 2%")
+    return f"{sig.get('strategyName') or tag} {d}\nEntry: {e:.2f}\nSL: {sl:.2f}\nTP: {tp:.2f}"
+
+
+def min_risk(sig):
+    """(smallest lot, money it risks on this entry's stop) at the live price, or None."""
+    sym = STRATS[tag_of(sig)][1]
+    s, t = symbol_info(sym), mt5.symbol_info_tick(sym)
+    if s is None or t is None or not t.bid:
+        return None
+    buy = (sig.get("direction") or "").upper() == "BUY"
+    otype = mt5.ORDER_TYPE_BUY if buy else mt5.ORDER_TYPE_SELL
+    loss = abs(mt5.order_calc_profit(otype, sym, s.volume_min, t.ask if buy else t.bid, float(sig["stop_loss"])) or 0)
+    return (s.volume_min, loss) if loss else None
+
+
+def min_risk_alert(sig, risk_usd):
+    mr = min_risk(sig)
+    if mr and mr[1] > risk_usd * CFG["min_lot_overshoot"]:
+        return (f"⚠️ Minimum risk for this entry: {mr[1]:.2f} USD (smallest lot {mr[0]:g} {STRATS[tag_of(sig)][1]}). "
+                f"Your risk is {risk_usd:g} USD, so it cannot be ordered at your risk.")
+    return None
+
+
 def signal_text(sig, header, risk_usd):
     tag = tag_of(sig)
     return (f"<b>{header}</b>\n{STRATS[tag][0]} — <b>{sig.get('direction')}</b> {STRATS[tag][1]}\n"
@@ -295,9 +359,12 @@ def signal_text(sig, header, risk_usd):
             f"Risk per order: {risk_usd:g} USD")
 
 
-def order_buttons(sid):
-    return {"inline_keyboard": [[{"text": "✅ Order automatically", "callback_data": f"auto|{sid}"},
-                                 {"text": "✍️ Order manually", "callback_data": f"man|{sid}"}]]}
+def order_buttons(sid, min_lot_usd=None):
+    rows = [[{"text": "✅ Order automatically", "callback_data": f"auto|{sid}"},
+             {"text": "✍️ Order manually", "callback_data": f"man|{sid}"}]]
+    if min_lot_usd:
+        rows.append([{"text": f"Order smallest lot (risk {min_lot_usd:.2f} USD)", "callback_data": f"minl|{sid}"}])
+    return {"inline_keyboard": rows}
 
 
 def panel(cfgs):
@@ -355,7 +422,7 @@ def handle_updates(st, cfgs):
                     tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"Could not switch: {type(e).__name__}", show_alert=True)
                 continue
             pend = st.get("pending", {}).get(arg)
-            if kind not in ("auto", "man") or not pend:
+            if kind not in ("auto", "man", "minl") or not pend:
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="This signal is no longer active.", show_alert=True)
                 continue
             if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > CFG["button_valid_minutes"]:
@@ -364,7 +431,16 @@ def handle_updates(st, cfgs):
                 st["pending"].pop(arg, None)
                 continue
             risk = float(cfgs.get(tag_of(pend["sig"]), {}).get("risk_usd") or 20)
-            if kind == "auto":
+            if kind in ("auto", "minl"):
+                if kind == "auto":
+                    alert = min_risk_alert(pend["sig"], risk)
+                    if alert:
+                        tg("answerCallbackQuery", callback_query_id=cq["id"], text="Below the minimum risk for this entry.", show_alert=True)
+                        tg_say(alert, reply_to=pend["msg"])
+                        continue
+                else:
+                    mr = min_risk(pend["sig"])
+                    risk = mr[1] / CFG["min_lot_overshoot"] + 0.01 if mr else risk
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="Placing the order…")
                 out = place(pend["sig"], risk, f"telegram button by {name}")
                 log.info(out)
@@ -442,16 +518,22 @@ def main():
                 tag = tag_of(sig)
                 c = cfgs.get(tag, {})
                 risk = float(c.get("risk_usd") or 20)
+                mr = min_risk(sig)
+                if mr:
+                    st.setdefault("min_risk", {})[tag] = {"usd": round(mr[1], 2), "lots": mr[0], "symbol": STRATS[tag][1], "signal_at": sig.get("sent_at")}
+                alert = min_risk_alert(sig, risk)
                 if c.get("enabled"):
-                    out = place(sig, risk, "auto trading ON")
+                    out = ("NOT placed: " + alert.replace("⚠️ ", "")) if alert else place(sig, risk, "auto trading ON")
                     log.info(out)
                     st["last_actions"][tag] = out
-                    tg_say(signal_text(sig, "🤖 Auto trading", risk) + "\n" + (("🟢 " if out.startswith("PLACED") else "⚠️ ") + out))
+                    tg_say(f"🤖 {STRATS[tag][0]} auto trading: " + ("🟢 " if out.startswith("PLACED") else "⚠️ ") + out)
                 else:
-                    mid = tg_say(signal_text(sig, "New signal — order it?", risk), reply_markup=order_buttons(sid))
+                    mid = tg_say(engine_text(sig), reply_markup=order_buttons(sid, mr[1] if (alert and mr) else None), plain=True)
                     if mid:
                         st["pending"][sid] = {"msg": mid, "sig": sig, "posted": now().isoformat()}
-                    st["last_actions"][tag] = f"signal {sig.get('direction')} posted with buttons"
+                        if alert:
+                            tg_say(alert, reply_to=mid)
+                    st["last_actions"][tag] = f"signal {sig.get('direction')} posted with buttons" + (" (below minimum risk)" if alert else "")
             for sid, pend in list(st["pending"].items()):       # remove expired buttons
                 if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > CFG["button_valid_minutes"]:
                     tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})

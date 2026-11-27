@@ -229,6 +229,7 @@ export type AutotradeState = {
   enabled: boolean;
   risk_usd: number;
   last_action?: string | null;
+  min_risk?: { usd: number; lots: number; symbol: string; signal_at?: string } | null;
   updated_at?: string | null;
   pin_configured: boolean;
   placer: {

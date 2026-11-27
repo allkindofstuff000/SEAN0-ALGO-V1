@@ -55,6 +55,8 @@ export function AutoTradeCard({ strategy, symbolNote }: { strategy: string; symb
   };
 
   const p = auto?.placer;
+  const mr = auto?.min_risk;
+  const belowMin = !!(auto && mr && mr.usd > auto.risk_usd * 1.25);
   return (
     <div className="mx-4 mt-2 rounded-lg border border-border bg-card px-5 py-3 shrink-0 space-y-2.5">
       <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -101,6 +103,13 @@ export function AutoTradeCard({ strategy, symbolNote }: { strategy: string; symb
         </div>
         <span className="text-[10px] text-muted-foreground">Stop and target stay as in the signal · lot size changes with the risk · raising risk asks for the PIN</span>
       </div>
+
+      {mr && (
+        <div className={`text-[11px] rounded px-2.5 py-1.5 border ${belowMin ? "border-destructive/50 bg-destructive/10 text-destructive" : "border-border/50 text-muted-foreground"}`}>
+          {belowMin ? "⚠️ " : ""}Last signal needed at least <b className="font-mono">{mr.usd.toFixed(2)} USD</b> risk (smallest lot {mr.lots} {mr.symbol}).
+          {belowMin ? ` Your risk of ${auto?.risk_usd} USD is below that, so signals like it will not be ordered. Raise the risk or use the "Order smallest lot" button in Telegram.` : ""}
+        </div>
+      )}
     </div>
   );
 }

@@ -1852,7 +1852,7 @@ def _autotrade_view(strategy: str, data: dict[str, Any] | None = None) -> dict[s
         "strategy": strategy, "label": _AUTOTRADE_STRATEGIES[strategy],
         "enabled": bool(d.get("enabled")), "risk_usd": float(d.get("risk_usd") or _AUTOTRADE_DEFAULT_RISK),
         "updated_at": d.get("updated_at"), "pin_configured": bool(os.getenv("AUTOTRADE_PIN", "").strip()),
-        "last_action": d.get("last_action"), "placer": _autotrade_placer(data),
+        "last_action": d.get("last_action"), "min_risk": d.get("min_risk"), "placer": _autotrade_placer(data),
     }
 
 
@@ -1872,6 +1872,7 @@ class AutotradeHeartbeat(BaseModel):
     open_position: str | None = None
     last_action: str | None = None
     last_actions: dict[str, str] | None = None
+    min_risk: dict[str, dict[str, Any]] | None = None
     version: str | None = None
 
 
@@ -1933,13 +1934,20 @@ def _autotrade_heartbeat_store(req: AutotradeHeartbeat, request: Request) -> dic
     given = (request.headers.get("x-placer-key") or "").strip()
     if not key or not _hmac.compare_digest(given.encode(), key.encode()):
         raise HTTPException(status_code=403, detail="bad placer key")
-    clean = {k: (v[:160] if isinstance(v, str) else v) for k, v in req.model_dump().items() if v is not None and k != "last_actions"}
+    clean = {k: (v[:160] if isinstance(v, str) else v) for k, v in req.model_dump().items() if v is not None and k not in ("last_actions", "min_risk")}
     with _AUTOTRADE_LOCK:
         data = _autotrade_load()
         data["_placer"] = {**clean, "last_seen": time.time()}
         for k, v in (req.last_actions or {}).items():
             if k in _AUTOTRADE_STRATEGIES and isinstance(v, str):
                 data.setdefault(k, {})["last_action"] = v[:200]
+        for k, v in (req.min_risk or {}).items():
+            if k in _AUTOTRADE_STRATEGIES and isinstance(v, dict):
+                try:
+                    data.setdefault(k, {})["min_risk"] = {"usd": float(v.get("usd")), "lots": float(v.get("lots")),
+                                                          "symbol": str(v.get("symbol") or "")[:20], "signal_at": str(v.get("signal_at") or "")[:40]}
+                except (TypeError, ValueError):
+                    pass
         _autotrade_save(data)
     return {k: {"enabled": v["enabled"], "risk_usd": v["risk_usd"]} for k, v in ((k, _autotrade_view(k, data)) for k in _AUTOTRADE_STRATEGIES)}
 
