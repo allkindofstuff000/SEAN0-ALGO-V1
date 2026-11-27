@@ -33,7 +33,7 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.2"
+VERSION = "2.4"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -60,6 +60,26 @@ log = logging.getLogger("autotrader")
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
+SOUND_DIR = Path(r"C:\Program Files\MetaTrader 5\Sounds")
+
+
+def sound(event):
+    """Play one of MetaTrader 5's own sounds: signal, placed, failed, closed."""
+    name = (CFG.get("sounds") or {}).get(event)
+    if not name:
+        return
+    try:
+        import winsound
+        winsound.PlaySound(str(SOUND_DIR / name), winsound.SND_FILENAME | winsound.SND_ASYNC)
+    except Exception:
+        pass
+
+
+def button_minutes(tag):
+    v = CFG["button_valid_minutes"]
+    return float(v.get(tag, v.get("default", 10))) if isinstance(v, dict) else float(v)
+
+
 def now():
     return dt.datetime.now(UTC)
 
@@ -283,6 +303,7 @@ def close_at_flat_time():
         msg = (f"{label}: flat time reached, closed {pos.symbol} ticket {pos.ticket}, P/L {pos.profit:.2f}" if ok
                else f"{label}: flat-time close FAILED for ticket {pos.ticket}: {getattr(res, 'comment', mt5.last_error())}")
         log.info(msg)
+        sound("closed" if ok else "failed")
         tg_say(("⏰ " if ok else "⚠️ ") + msg)
         if ok:
             flats.pop(str(pos.ticket), None)
@@ -425,12 +446,12 @@ def handle_updates(st, cfgs):
             if kind not in ("auto", "man", "minl") or not pend:
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="This signal is no longer active.", show_alert=True)
                 continue
-            if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > CFG["button_valid_minutes"]:
+            if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > button_minutes(tag_of(pend["sig"])):
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="Too late: this signal expired.", show_alert=True)
                 tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})
                 st["pending"].pop(arg, None)
                 continue
-            risk = float(cfgs.get(tag_of(pend["sig"]), {}).get("risk_usd") or 20)
+            risk = float(pend["sig"].get("_risk_usd") or cfgs.get(tag_of(pend["sig"]), {}).get("risk_usd") or 20)
             if kind in ("auto", "minl"):
                 if kind == "auto":
                     alert = min_risk_alert(pend["sig"], risk)
@@ -444,6 +465,7 @@ def handle_updates(st, cfgs):
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="Placing the order…")
                 out = place(pend["sig"], risk, f"telegram button by {name}")
                 log.info(out)
+                sound("placed" if out.startswith("PLACED") else "failed")
                 tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})
                 tg_say(("🟢 " if out.startswith("PLACED") else "⚠️ ") + out + f"\n(pressed by {name})", reply_to=pend["msg"])
                 st.setdefault("last_actions", {})[tag_of(pend["sig"])] = out
@@ -470,6 +492,40 @@ def handle_updates(st, cfgs):
             elif cmd == "/autotrade_on":
                 tg_say("Use /autotrade and tap the strategy you want to switch ON.", reply_to=msg["message_id"])
     return cfgs
+
+
+# ── test signal (drop test_signal.json in this folder) ───────────────────────
+def post_test_signal(st):
+    """A test signal with live buttons. File: {"strategy": "rsi-btc", "direction": "BUY", "risk_usd": 2,
+    "stop_distance": 200, "rr": 1}. Posted once, then the file is deleted. It is never sent to the server."""
+    f = HERE / "test_signal.json"
+    if not f.exists():
+        return
+    try:
+        t = json.loads(f.read_text(encoding="utf-8"))
+    finally:
+        f.unlink(missing_ok=True)
+    tag = t.get("strategy", "rsi-btc")
+    sym = STRATS[tag][1]
+    tick = mt5.symbol_info_tick(sym)
+    if tick is None or not tick.bid:
+        log.warning("test signal: no price for %s", sym)
+        return
+    buy = (t.get("direction") or "BUY").upper() == "BUY"
+    px = tick.ask if buy else tick.bid
+    dist = float(t.get("stop_distance") or 200)
+    rr = float(t.get("rr") or 1)
+    stamp = now()
+    sig = {"strategy": tag, "direction": "BUY" if buy else "SELL", "entry_price": round(px, 2),
+           "stop_loss": round(px - dist if buy else px + dist, 2), "take_profit": round(px + dist * rr if buy else px - dist * rr, 2),
+           "atr": dist / 1.5, "candle_time_utc": (stamp - dt.timedelta(minutes=5)).isoformat(), "sent_at": stamp.isoformat(),
+           "_risk_usd": float(t.get("risk_usd") or 2), "_test": True}
+    sid = "test" + sig_id(sig)[:8]
+    tg_say(f"🧪 TEST signal to check the buttons. Risk {sig['_risk_usd']:g} USD. Pressing Order automatically places a REAL order.")
+    mid = tg_say(engine_text(sig), reply_markup=order_buttons(sid), plain=True)
+    if mid:
+        st["pending"][sid] = {"msg": mid, "sig": sig, "posted": stamp.isoformat()}
+    log.info("Test signal posted: %s %s %s SL %s TP %s risk %s USD", tag, sig["direction"], sig["entry_price"], sig["stop_loss"], sig["take_profit"], sig["_risk_usd"])
 
 
 # ── main loop ────────────────────────────────────────────────────────────────
@@ -548,19 +604,22 @@ def main():
                 if c.get("enabled"):
                     out = ("NOT placed: " + alert.replace("⚠️ ", "")) if alert else place(sig, risk, "auto trading ON")
                     log.info(out)
+                    sound("placed" if out.startswith("PLACED") else "failed")
                     st["last_actions"][tag] = out
                     tg_say(f"🤖 {STRATS[tag][0]} auto trading: " + ("🟢 " if out.startswith("PLACED") else "⚠️ ") + out)
                 else:
                     mid = tg_say(engine_text(sig), reply_markup=order_buttons(sid, mr[1] if (alert and mr) else None), plain=True)
+                    sound("signal")
                     if mid:
                         st["pending"][sid] = {"msg": mid, "sig": sig, "posted": now().isoformat()}
                         if alert:
                             tg_say(alert, reply_to=mid)
                     st["last_actions"][tag] = f"signal {sig.get('direction')} posted with buttons" + (" (below minimum risk)" if alert else "")
             for sid, pend in list(st["pending"].items()):       # remove expired buttons
-                if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > CFG["button_valid_minutes"]:
+                if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > button_minutes(tag_of(pend["sig"])):
                     tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})
                     st["pending"].pop(sid, None)
+            post_test_signal(st)
             close_at_flat_time()
             save_state(st)
         except KeyboardInterrupt:
