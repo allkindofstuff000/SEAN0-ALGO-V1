@@ -33,7 +33,7 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.4"
+VERSION = "2.5"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -241,7 +241,7 @@ def plan(sig, risk_usd):
          "reward_usd": abs(mt5.order_calc_profit(otype, sym, lots, price, tp) or 0), "rr": reward_d / risk_d, "fill": filling(s)}
     if p["risk_usd"] > risk_usd * CFG["min_lot_overshoot"]:
         return p, f"the smallest lot ({s.volume_min:g}) already risks {p['risk_usd']:.2f} USD, more than your {risk_usd:g} USD"
-    if p["rr"] < CFG["min_rr"]:
+    if CFG.get("min_rr", 0) > 0 and p["rr"] < CFG["min_rr"]:
         return p, f"price ran too far: reward is only {p['rr']:.2f} x the risk now"
     return p, None
 
@@ -572,8 +572,20 @@ def main():
     a = mt5.account_info()
     log.info("Started v%s. MT5 %s %s, balance %.2f %s | dry_run=%s", VERSION, account_type(), a.server, a.balance, a.currency, CFG.get("dry_run"))
     cfgs, last_err = {}, 0.0
+    cfg_path = HERE / "autotrader.local.json"
+    cfg_mtime = cfg_path.stat().st_mtime
     while True:
         try:
+            try:                                              # settings changed on disk: reload, no restart needed
+                m = cfg_path.stat().st_mtime
+                if m != cfg_mtime:
+                    new = json.loads(cfg_path.read_text(encoding="utf-8"))
+                    CFG.clear()
+                    CFG.update(new)
+                    cfg_mtime = m
+                    log.info("Settings reloaded.")
+            except Exception as e:
+                log.warning("settings reload failed (%s), keeping the old settings", type(e).__name__)
             try:
                 cfgs = heartbeat(st.get("last_actions"))
             except Exception as e:
