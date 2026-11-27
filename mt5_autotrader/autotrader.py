@@ -33,7 +33,7 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.1"
+VERSION = "2.2"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -473,7 +473,30 @@ def handle_updates(st, cfgs):
 
 
 # ── main loop ────────────────────────────────────────────────────────────────
+_LOCK = None
+
+
+def single_instance():
+    """Only one copy may run: the first one holds a local port, a second copy exits."""
+    import socket
+    global _LOCK
+    _LOCK = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        _LOCK.bind(("127.0.0.1", 47811))
+        return True
+    except OSError:
+        return False
+
+
 def main():
+    if not single_instance():
+        log.info("Another copy of the auto trader is already running. This one closes.")
+        sys.exit(3)
+    for _ in range(20):                       # MT5 may still be starting after a reboot
+        if mt5.initialize():
+            break
+        log.info("Waiting for MetaTrader 5 to open and log in...")
+        time.sleep(15)
     if not mt5.initialize():
         log.error("Could not attach to MetaTrader 5. Open it and log in, then start this again. (%s)", mt5.last_error())
         return
@@ -544,6 +567,10 @@ def main():
             raise
         except Exception as e:
             log.exception("cycle failed: %s", e)
+        if time.time() - st.get("_alive_log", 0) > 1800:      # a sign of life in the window every 30 min
+            st["_alive_log"] = time.time()
+            on = [STRATS[k][0] for k, v in cfgs.items() if v.get("enabled")]
+            log.info("Running. Auto trading ON for: %s", ", ".join(on) or "none")
         time.sleep(CFG["poll_seconds"])
 
 
