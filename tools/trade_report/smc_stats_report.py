@@ -452,7 +452,7 @@ def main():
         plan.append(f"Liquidity at {lvl:.2f} sits between price and your stop. A wick through it that closes back is a trap: hold. "
                     f"A {ctx['work_tf']} candle CLOSING beyond it means structure turned: close early.")
     else:
-        plan.append(f"No liquidity between price and the stop: if a {ctx['work_tf']} candle closes above the last swing "
+        plan.append(f"No liquidity between price and the stop: if a {ctx['work_tf']} candle closes {'above' if sell else 'below'} the last swing "
                     f"{'high' if sell else 'low'}, the idea is wrong, close early instead of waiting for the full stop.")
     if toward:
         plan.append(f"First liquidity on the way: {toward[0]:.2f}. When price breaks it, move the stop to entry ({base_px:.2f}).")
