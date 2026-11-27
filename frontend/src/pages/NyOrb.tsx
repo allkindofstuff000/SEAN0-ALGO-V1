@@ -1,13 +1,13 @@
+import { AutoTradeCard } from "@/components/AutoTradeCard";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useCryptoLivePrice, useLiveSignals, useBacktestHistory, useBotStatus, useRunNyorbBacktest, useAutotrade } from "@/hooks/use-trading-data";
-import { useQueryClient } from "@tanstack/react-query";
+import { useCryptoLivePrice, useLiveSignals, useBacktestHistory, useBotStatus, useRunNyorbBacktest } from "@/hooks/use-trading-data";
 import { Fragment, useState } from "react";
-import { Play, History, Send, Clock, BarChart2, Ruler, Power } from "lucide-react";
+import { Play, History, Send, Clock, BarChart2, Ruler } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { BacktestResults } from "@/components/BacktestResults";
 import { SignalDetail } from "@/components/SignalDetail";
@@ -60,32 +60,6 @@ export default function NyOrb({ symbolKey = "ETH" }: { symbolKey?: CryptoKey }) 
   const { data: history } = useBacktestHistory();
   const { data: botStatus } = useBotStatus();
   const runBacktest = useRunNyorbBacktest(sym);
-  const qc = useQueryClient();
-  const { data: auto } = useAutotrade(strategyTag);
-  const [autoBusy, setAutoBusy] = useState(false);
-  const toggleAuto = async () => {
-    if (!auto) return;
-    const turnOn = !auto.enabled;
-    let pin: string | undefined;
-    if (turnOn) {
-      const p = window.prompt(`Turn ON auto trading for ${auto.label}?
-Orders go to your MT5 account (${auto.placer.account_type || "unknown"}).
-
-Enter your auto trading PIN:`);
-      if (!p) return;
-      pin = p;
-    }
-    setAutoBusy(true);
-    try {
-      await Api.setAutotrade(strategyTag, turnOn, pin);
-      toast({ title: `Auto trading ${turnOn ? "ON" : "OFF"}`, description: turnOn ? "New signals will be ordered on MT5 by your PC program." : "No new orders will be placed." });
-    } catch (e: any) {
-      toast({ title: "Could not switch auto trading", description: String(e.message || e), variant: "destructive" });
-    } finally {
-      setAutoBusy(false);
-      qc.invalidateQueries({ queryKey: ["autotrade", strategyTag] });
-    }
-  };
   const running = !!(botStatus as any)?.[botKey]?.running;
 
   const reports = (history?.reports || []).filter((r) => r.params?.strategy === strategyTag && r.metrics?.total_trades != null);
@@ -164,34 +138,7 @@ Enter your auto trading PIN:`);
         </div>
       </div>
 
-      {sym === "ETH" && (
-        <div className="mx-4 mt-2 rounded-lg border border-border bg-card px-5 py-3 flex items-center justify-between gap-4 shrink-0 flex-wrap">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <Power className="w-4 h-4 text-primary" />
-              <span className="font-bold text-sm tracking-tight">Auto trading · MT5</span>
-              {auto?.enabled ? (
-                <Badge className="bg-accent/20 text-accent border-accent/40 text-[10px] font-bold px-2">ON</Badge>
-              ) : (
-                <Badge variant="outline" className="text-[10px] font-bold px-2 text-muted-foreground">OFF</Badge>
-              )}
-            </div>
-            <p className="text-[11px] text-muted-foreground mt-0.5">
-              {!auto ? "Loading…" : auto.placer.online ? (
-                <>PC program online · {auto.placer.account_type || "?"} {auto.placer.server ? `· ${auto.placer.server}` : ""} · balance {auto.placer.balance != null ? `${auto.placer.balance.toFixed(2)} ${auto.placer.currency || ""}` : "?"}{auto.placer.algo_button === false ? " · MT5 Algo Trading button is OFF" : ""}{auto.placer.open_position ? ` · open: ${auto.placer.open_position}` : ""}</>
-              ) : (
-                <span className="text-destructive">PC program offline{auto.placer.age_s != null ? ` (last seen ${Math.round(auto.placer.age_s / 60)} min ago)` : ""} · start it on your PC or no orders are placed</span>
-              )}
-            </p>
-            {auto?.placer.last_action && <p className="text-[10px] font-mono text-muted-foreground mt-0.5 truncate">Last: {auto.placer.last_action}</p>}
-          </div>
-          <Button size="sm" disabled={!auto || autoBusy} onClick={toggleAuto}
-            className={auto?.enabled ? "bg-destructive hover:bg-destructive/90 text-destructive-foreground font-bold" : "bg-accent hover:bg-accent/90 text-accent-foreground font-bold"}>
-            <Power className="w-3.5 h-3.5 mr-1.5" />
-            {auto?.enabled ? "Turn auto trading OFF" : "Turn auto trading ON"}
-          </Button>
-        </div>
-      )}
+      {sym === "ETH" && <AutoTradeCard strategy={strategyTag} />}
 
       <div className="flex-1 mx-4 mt-2 mb-4 min-h-0 overflow-hidden">
         {activeTab === "backtest" && (

@@ -1,3 +1,4 @@
+import { AutoTradeCard } from "@/components/AutoTradeCard";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -243,6 +244,8 @@ export default function VwapSt() {
           <div className="text-xs text-muted-foreground font-mono">live price</div>
         </div>
       </div>
+
+      <AutoTradeCard strategy="vwap-st" />
 
       <div className="flex-1 mx-4 mt-2 mb-4 min-h-0 overflow-hidden">
         {/* BACKTEST TAB */}

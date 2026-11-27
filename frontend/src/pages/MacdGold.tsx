@@ -1,3 +1,4 @@
+import { AutoTradeCard } from "@/components/AutoTradeCard";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -219,6 +220,8 @@ export default function MacdGold() {
           </div>
         ))}
       </div>
+
+      <AutoTradeCard strategy="macd-gold" />
 
       <div className="flex-1 mx-4 mt-2 mb-4 min-h-0 overflow-hidden">
         {/* BACKTEST TAB */}

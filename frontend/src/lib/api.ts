@@ -227,6 +227,8 @@ export type AutotradeState = {
   strategy: string;
   label: string;
   enabled: boolean;
+  risk_usd: number;
+  last_action?: string | null;
   updated_at?: string | null;
   pin_configured: boolean;
   placer: {
@@ -245,8 +247,8 @@ export type AutotradeState = {
 
 export const Api = {
   autotrade: (strategy: string) => apiGet<AutotradeState>(`/api/autotrade/${strategy}`),
-  setAutotrade: (strategy: string, enabled: boolean, pin?: string) =>
-    apiPost<AutotradeState>(`/api/autotrade/${strategy}`, { enabled, pin }),
+  setAutotrade: (strategy: string, body: { enabled?: boolean; risk_usd?: number; pin?: string }) =>
+    apiPost<AutotradeState>(`/api/autotrade/${strategy}`, body),
   candles: (tf: string, count = 240) =>
     apiGet<{ candles: Candle[]; granularity: string; source: string }>(
       `/api/candles/${tf}?count=${count}`,

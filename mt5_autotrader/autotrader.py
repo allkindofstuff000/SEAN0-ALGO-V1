@@ -1,18 +1,21 @@
-"""SEAN ALGO - MT5 auto trader for the ETH NY Open Range signal. Runs on YOUR PC next to MetaTrader 5.
+"""SEAN ALGO - MT5 auto trader for all SEAN ALGO strategies. Runs on YOUR PC next to MetaTrader 5.
 
 What it does, every few seconds:
-  1. Tells the SEAN ALGO server it is alive, and reads the Auto Trading ON/OFF switch.
-  2. Looks for a new ETH NY Open Range signal on the server.
-       - Auto trading ON : places the order on MT5 right away and reports it in the Telegram group.
-       - Auto trading OFF: posts the signal in the Telegram group with two buttons,
-                           "Order automatically" and "Order manually".
-  3. Reads button presses and commands from the Telegram group (group admins only):
-       /autotrade_on   /autotrade_off   /autotrade (status)
-  4. Closes the trade at the signal's flat time (21:00 UTC) if stop or target was not hit.
+  1. Tells the SEAN ALGO server it is alive and reads, per strategy, the Auto Trading switch
+     and the dollar risk per order (both set on the dashboard or from the Telegram group).
+  2. Looks for new signals on the server (the engine itself is not changed).
+       - that strategy ON : the order is placed on MT5 right away and reported in the group.
+       - that strategy OFF: the signal is posted in the group with "Order automatically" and
+                            "Order manually" buttons.
+  3. Reads button presses and commands in the Telegram group (group admins only):
+       /autotrade      panel with an ON/OFF button per strategy
+       /autotrade_off  every strategy OFF at once
+  4. Closes a trade at the signal's flat time (ETH NY range 21:00 UTC, Gold MACD 24 h) if still open.
 
-Every order: risk_usd (20) per trade from the signal's stop, the signal's stop and target,
-one open trade at a time, skipped if price already ran too far (reward under min_rr x risk).
-Settings and keys are in autotrader.local.json (never shared, never committed).
+Every order: the signal's exact stop and target. The lot size is worked out so that hitting the
+stop loses the strategy's risk (10, 20, 30, 40 USD ...). One open trade per strategy. Skipped if
+price already ran too far (reward under min_rr x risk) or the smallest lot risks too much.
+Settings and keys: autotrader.local.json (private, never committed).
 """
 import datetime as dt
 import hashlib
@@ -30,8 +33,21 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "1.0"
+VERSION = "2.0"
 UTC = dt.timezone.utc
+SYMS = CFG["symbols"]
+
+# strategy tag -> (label, MT5 symbol, magic number)
+STRATS = {
+    "rsi-ema":   ("Gold RSI EMA",      SYMS["gold"], CFG["magic_base"] + 1),
+    "vwap-st":   ("Gold VWAP+ST",      SYMS["gold"], CFG["magic_base"] + 2),
+    "macd-gold": ("Gold MACD",         SYMS["gold"], CFG["magic_base"] + 3),
+    "rsi-btc":   ("BTC RSI EMA",       SYMS["btc"],  CFG["magic_base"] + 4),
+    "rsi-eth":   ("ETH RSI EMA",       SYMS["eth"],  CFG["magic_base"] + 5),
+    "rsi-sol":   ("SOL RSI EMA",       SYMS["sol"],  CFG["magic_base"] + 6),
+    "nyorb-eth": ("ETH NY Open Range", SYMS["eth"],  CFG["magic_base"] + 7),
+}
+MAGIC_TO_TAG = {m: k for k, (_, _, m) in STRATS.items()}
 
 (HERE / "logs").mkdir(exist_ok=True)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s",
@@ -43,7 +59,7 @@ except Exception:
 log = logging.getLogger("autotrader")
 
 
-# ── small helpers ────────────────────────────────────────────────────────────
+# ── helpers ──────────────────────────────────────────────────────────────────
 def now():
     return dt.datetime.now(UTC)
 
@@ -73,14 +89,19 @@ def save_state(st):
 
 
 def http_json(url, data=None, headers=None, timeout=15):
-    body = None
     h = {"User-Agent": "sean-mt5-autotrader"}
+    body = None
     if data is not None:
         body = json.dumps(data).encode()
         h["Content-Type"] = "application/json"
     h.update(headers or {})
     with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=h), timeout=timeout) as r:
         return json.load(r)
+
+
+def tag_of(sig):
+    t = (sig.get("strategy") or "").lower()
+    return t if t in STRATS else None
 
 
 def sig_id(s):
@@ -91,23 +112,23 @@ def sig_id(s):
 API = CFG["api_base"].rstrip("/")
 
 
-def server_switch(enabled):
-    return http_json(f"{API}/api/autotrade/{CFG['strategy']}", {"enabled": enabled, "pin": CFG["pin"] if enabled else None})
+def server_set(tag, enabled):
+    return http_json(f"{API}/api/autotrade/{tag}", {"enabled": enabled, "pin": CFG["pin"] if enabled else None})
 
 
-def heartbeat(last_action):
+def heartbeat(last_actions):
     a, t = mt5.account_info(), mt5.terminal_info()
-    pos = my_positions()
+    pos = [p for p in (mt5.positions_get() or ()) if p.magic in MAGIC_TO_TAG]
     body = {"account_type": account_type(), "server": a.server if a else None, "currency": a.currency if a else None,
             "balance": a.balance if a else None, "equity": a.equity if a else None, "algo_button": bool(t.trade_allowed) if t else None,
-            "open_position": ", ".join(f"{'BUY' if p.type == 0 else 'SELL'} {p.volume:g} @ {p.price_open:g} P/L {p.profit:.2f}" for p in pos) or None,
-            "last_action": last_action, "version": VERSION}
-    return http_json(f"{API}/api/autotrade/{CFG['strategy']}/heartbeat", body, {"X-Placer-Key": CFG["placer_key"]})
+            "open_position": ", ".join(f"{STRATS[MAGIC_TO_TAG[p.magic]][0]} {'BUY' if p.type == 0 else 'SELL'} {p.volume:g} P/L {p.profit:.2f}" for p in pos) or None,
+            "last_actions": last_actions, "version": VERSION}
+    return http_json(f"{API}/api/autotrade-heartbeat", body, {"X-Placer-Key": CFG["placer_key"]})
 
 
-def new_signals():
-    d = http_json(f"{API}/signals?limit=30")
-    return [s for s in d.get("signals", []) if (s.get("strategy") or "") == CFG["strategy"] and not s.get("paper")]
+def fetch_signals():
+    d = http_json(f"{API}/signals?limit=60")
+    return [s for s in d.get("signals", []) if tag_of(s) and not s.get("paper")]
 
 
 # ── Telegram ─────────────────────────────────────────────────────────────────
@@ -131,8 +152,7 @@ def tg_say(text, reply_markup=None, reply_to=None):
         p["reply_markup"] = reply_markup
     if reply_to:
         p["reply_to_message_id"] = reply_to
-    r = tg("sendMessage", **p)
-    return (r.get("result") or {}).get("message_id")
+    return (tg("sendMessage", **p).get("result") or {}).get("message_id")
 
 
 _admin_cache = {}
@@ -142,38 +162,45 @@ def is_admin(user_id):
     hit = _admin_cache.get(user_id)
     if hit and time.time() - hit[1] < 300:
         return hit[0]
-    r = tg("getChatMember", chat_id=CHAT, user_id=user_id)
-    ok = (r.get("result") or {}).get("status") in ("creator", "administrator")
+    ok = (tg("getChatMember", chat_id=CHAT, user_id=user_id).get("result") or {}).get("status") in ("creator", "administrator")
     _admin_cache[user_id] = (ok, time.time())
     return ok
 
 
 # ── MetaTrader 5 ─────────────────────────────────────────────────────────────
-SYM = CFG["broker_symbol"]
-
-
 def account_type():
     a = mt5.account_info()
     return {0: "DEMO", 1: "CONTEST", 2: "REAL"}.get(a.trade_mode, "?") if a else "NOT LOGGED IN"
 
 
-def my_positions():
-    return [p for p in (mt5.positions_get(symbol=SYM) or ()) if p.magic == CFG["magic"]]
+def positions_of(tag):
+    label, sym, magic = STRATS[tag]
+    return [p for p in (mt5.positions_get(symbol=sym) or ()) if p.magic == magic]
 
 
-def symbol_info():
-    s = mt5.symbol_info(SYM)
+def symbol_info(sym):
+    s = mt5.symbol_info(sym)
     if s is not None and not s.visible:
-        mt5.symbol_select(SYM, True)
-        s = mt5.symbol_info(SYM)
+        mt5.symbol_select(sym, True)
+        s = mt5.symbol_info(sym)
     return s
 
 
-def plan(sig):
-    """Work out the order for a signal at the live price. Returns (plan dict, problem text)."""
-    s, t = symbol_info(), mt5.symbol_info_tick(SYM)
-    if s is None or t is None or not t.bid:
-        return None, f"no live price for {SYM}"
+def filling(s):
+    return mt5.ORDER_FILLING_FOK if s.filling_mode & 1 else (mt5.ORDER_FILLING_IOC if s.filling_mode & 2 else mt5.ORDER_FILLING_RETURN)
+
+
+def plan(sig, risk_usd):
+    """The order for a signal at the live price. Returns (plan, problem text or None)."""
+    tag = tag_of(sig)
+    sym = STRATS[tag][1]
+    s, t = symbol_info(sym), mt5.symbol_info_tick(sym)
+    if s is None:
+        return None, f"{sym} does not exist on this account"
+    if s.trade_mode != mt5.SYMBOL_TRADE_MODE_FULL:
+        return None, f"{sym} is disabled for trading on this account"
+    if t is None or not t.bid:
+        return None, f"no live price for {sym}"
     buy = (sig.get("direction") or "").upper() == "BUY"
     price = t.ask if buy else t.bid
     sl, tp = float(sig["stop_loss"]), float(sig["take_profit"])
@@ -183,76 +210,76 @@ def plan(sig):
         return None, f"price {price:g} is already past the stop {sl:g}"
     if reward_d <= 0:
         return None, f"price {price:g} is already past the target {tp:g}"
-    rr = reward_d / risk_d
     otype = mt5.ORDER_TYPE_BUY if buy else mt5.ORDER_TYPE_SELL
-    loss_per_lot = abs(mt5.order_calc_profit(otype, SYM, 1.0, price, sl) or 0) or s.trade_contract_size * risk_d
-    lots = math.floor(CFG["risk_usd"] / loss_per_lot / s.volume_step + 1e-9) * s.volume_step
-    if lots < s.volume_min:
-        lots = s.volume_min
+    loss_per_lot = abs(mt5.order_calc_profit(otype, sym, 1.0, price, sl) or 0) or s.trade_contract_size * risk_d
+    lots = max(math.floor(risk_usd / loss_per_lot / s.volume_step + 1e-9) * s.volume_step, s.volume_min)
     lots = round(min(lots, s.volume_max), 2)
-    risk_usd = lots * loss_per_lot
-    reward_usd = abs(mt5.order_calc_profit(otype, SYM, lots, price, tp) or 0)
-    p = {"buy": buy, "type": otype, "price": round(price, s.digits), "sl": round(sl, s.digits), "tp": round(tp, s.digits),
-         "lots": lots, "risk_usd": risk_usd, "reward_usd": reward_usd, "rr": rr, "digits": s.digits, "filling": s.filling_mode}
-    if risk_usd > CFG["max_min_lot_risk_usd"]:
-        return p, f"the smallest lot already risks {risk_usd:.2f} USD (limit {CFG['max_min_lot_risk_usd']:g})"
-    if rr < CFG["min_rr"]:
-        return p, f"price ran too far: reward is only {rr:.2f} x the risk now"
+    p = {"tag": tag, "sym": sym, "buy": buy, "type": otype, "price": round(price, s.digits), "sl": round(sl, s.digits),
+         "tp": round(tp, s.digits), "lots": lots, "risk_usd": lots * loss_per_lot,
+         "reward_usd": abs(mt5.order_calc_profit(otype, sym, lots, price, tp) or 0), "rr": reward_d / risk_d, "fill": filling(s)}
+    if p["risk_usd"] > risk_usd * CFG["min_lot_overshoot"]:
+        return p, f"the smallest lot ({s.volume_min:g}) already risks {p['risk_usd']:.2f} USD, more than your {risk_usd:g} USD"
+    if p["rr"] < CFG["min_rr"]:
+        return p, f"price ran too far: reward is only {p['rr']:.2f} x the risk now"
     return p, None
 
 
-def place(sig, who):
+def place(sig, risk_usd, who):
     """Place the order for a signal. Returns a text for Telegram and the log."""
+    tag = tag_of(sig)
     t, a = mt5.terminal_info(), mt5.account_info()
     if a is None:
         return "NOT placed: MT5 is not logged in."
     if account_type() == "REAL" and not CFG["allow_real_account"]:
-        return "NOT placed: this is a REAL account and allow_real_account is false."
+        return "NOT placed: REAL account and allow_real_account is false."
     if not t.trade_allowed:
         return "NOT placed: the Algo Trading button in MT5 is OFF."
-    if my_positions():
-        return "NOT placed: a trade from this signal type is already open."
-    p, problem = plan(sig)
+    if positions_of(tag):
+        return f"NOT placed: a {STRATS[tag][0]} trade is already open."
+    p, problem = plan(sig, risk_usd)
     if problem:
         return f"NOT placed: {problem}."
-    fill = mt5.ORDER_FILLING_FOK if p["filling"] & 1 else (mt5.ORDER_FILLING_IOC if p["filling"] & 2 else mt5.ORDER_FILLING_RETURN)
-    req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": SYM, "volume": p["lots"], "type": p["type"], "price": p["price"],
-           "sl": p["sl"], "tp": p["tp"], "deviation": int(CFG["deviation_points"]), "magic": int(CFG["magic"]),
-           "comment": "SEAN NYORB", "type_time": mt5.ORDER_TIME_GTC, "type_filling": fill}
+    req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": p["sym"], "volume": p["lots"], "type": p["type"], "price": p["price"],
+           "sl": p["sl"], "tp": p["tp"], "deviation": int(CFG["deviation_points"]), "magic": STRATS[tag][2],
+           "comment": f"SEAN {tag}"[:31], "type_time": mt5.ORDER_TIME_GTC, "type_filling": p["fill"]}
     side = "BUY" if p["buy"] else "SELL"
     log.info("ORDER REQUEST (%s): %s", who, json.dumps(req))
     if CFG.get("dry_run"):
         chk = mt5.order_check(req)
-        return f"DRY RUN, not sent: {side} {p['lots']:g} {SYM} @ {p['price']} SL {p['sl']} TP {p['tp']} (broker check: {chk.comment if chk else mt5.last_error()})"
+        return f"DRY RUN, not sent: {side} {p['lots']:g} {p['sym']} SL {p['sl']} TP {p['tp']} (broker check: {chk.comment if chk else mt5.last_error()})"
     res = mt5.order_send(req)
     if res is None:
         return f"NOT placed: MT5 error {mt5.last_error()}"
     if res.retcode != mt5.TRADE_RETCODE_DONE:
         return f"REJECTED by broker: {res.comment} (code {res.retcode})"
-    st = load_state()
     flat = sig.get("flat_at_utc")
-    st.setdefault("flat_at", {})[str(res.order)] = flat
-    save_state(st)
-    return (f"PLACED: {side} {res.volume:g} {SYM} @ {res.price:g} · SL {p['sl']} · TP {p['tp']} · "
-            f"risk {p['risk_usd']:.2f} USD · ticket {res.order}" + (f" · closes at {flat[11:16]} UTC if still open" if flat else ""))
+    if flat:
+        st = load_state()
+        st.setdefault("flat_at", {})[str(res.order)] = flat
+        save_state(st)
+    return (f"PLACED: {side} {res.volume:g} {p['sym']} @ {res.price:g} · SL {p['sl']} · TP {p['tp']} · risk {p['risk_usd']:.2f} USD · "
+            f"ticket {res.order}" + (f" · closes {flat[5:16]} UTC if still open" if flat else ""))
 
 
 def close_at_flat_time():
     st = load_state()
     flats = st.get("flat_at", {})
-    for pos in my_positions():
+    for pos in (mt5.positions_get() or ()):
+        if pos.magic not in MAGIC_TO_TAG:
+            continue
         flat = parse_ts(flats.get(str(pos.ticket)) or flats.get(str(pos.identifier)))
         if not flat or now() < flat:
             continue
-        t = mt5.symbol_info_tick(SYM)
-        s = symbol_info()
-        fill = mt5.ORDER_FILLING_FOK if s.filling_mode & 1 else (mt5.ORDER_FILLING_IOC if s.filling_mode & 2 else mt5.ORDER_FILLING_RETURN)
-        req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": SYM, "volume": pos.volume, "position": pos.ticket,
+        s, t = symbol_info(pos.symbol), mt5.symbol_info_tick(pos.symbol)
+        req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": pos.symbol, "volume": pos.volume, "position": pos.ticket,
                "type": mt5.ORDER_TYPE_SELL if pos.type == 0 else mt5.ORDER_TYPE_BUY, "price": t.bid if pos.type == 0 else t.ask,
-               "deviation": int(CFG["deviation_points"]), "magic": int(CFG["magic"]), "comment": "SEAN NYORB flat", "type_time": mt5.ORDER_TIME_GTC, "type_filling": fill}
+               "deviation": int(CFG["deviation_points"]), "magic": pos.magic, "comment": "SEAN flat time",
+               "type_time": mt5.ORDER_TIME_GTC, "type_filling": filling(s)}
         res = None if CFG.get("dry_run") else mt5.order_send(req)
         ok = CFG.get("dry_run") or (res is not None and res.retcode == mt5.TRADE_RETCODE_DONE)
-        msg = f"Flat time reached: closed {SYM} ticket {pos.ticket}, P/L {pos.profit:.2f}" if ok else f"Flat time close FAILED for ticket {pos.ticket}: {getattr(res, 'comment', mt5.last_error())}"
+        label = STRATS[MAGIC_TO_TAG[pos.magic]][0]
+        msg = (f"{label}: flat time reached, closed {pos.symbol} ticket {pos.ticket}, P/L {pos.profit:.2f}" if ok
+               else f"{label}: flat-time close FAILED for ticket {pos.ticket}: {getattr(res, 'comment', mt5.last_error())}")
         log.info(msg)
         tg_say(("⏰ " if ok else "⚠️ ") + msg)
         if ok:
@@ -260,95 +287,113 @@ def close_at_flat_time():
             save_state(st)
 
 
-# ── Telegram texts and buttons ───────────────────────────────────────────────
-def signal_text(sig, header):
-    return (f"<b>{header}</b>\n{sig.get('strategyName') or 'ETH NY Open Range'} — <b>{sig.get('direction')}</b> {SYM}\n"
-            f"Entry {sig.get('entry_price')} · SL {sig.get('stop_loss')} · TP {sig.get('take_profit')}\n"
-            f"Risk per order: {CFG['risk_usd']:g} USD")
+# ── Telegram texts and handlers ──────────────────────────────────────────────
+def signal_text(sig, header, risk_usd):
+    tag = tag_of(sig)
+    return (f"<b>{header}</b>\n{STRATS[tag][0]} — <b>{sig.get('direction')}</b> {STRATS[tag][1]}\n"
+            f"Entry {sig.get('entry_price'):g} · SL {float(sig['stop_loss']):.2f} · TP {float(sig['take_profit']):.2f}\n"
+            f"Risk per order: {risk_usd:g} USD")
 
 
-def buttons(sid):
+def order_buttons(sid):
     return {"inline_keyboard": [[{"text": "✅ Order automatically", "callback_data": f"auto|{sid}"},
                                  {"text": "✍️ Order manually", "callback_data": f"man|{sid}"}]]}
 
 
-def manual_ticket(sig):
-    p, problem = plan(sig)
+def panel(cfgs):
+    rows = []
+    lines = ["<b>Auto trading · MT5</b>  (tap to switch)"]
+    for tag, (label, sym, _) in STRATS.items():
+        c = cfgs.get(tag, {})
+        on = bool(c.get("enabled"))
+        lines.append(f"{'🟢' if on else '⚪'} {label}: {'ON' if on else 'OFF'} · {c.get('risk_usd', 20):g} USD risk")
+        rows.append([{"text": f"{'Turn OFF' if on else 'Turn ON'} · {label}", "callback_data": f"tog|{tag}"}])
+    a = mt5.account_info()
+    lines.append(f"MT5 {account_type()} · balance {a.balance:.2f} {a.currency} · Algo Trading button {'ON' if mt5.terminal_info().trade_allowed else 'OFF'}")
+    lines.append("Risk per strategy is set on the dashboard.")
+    return "\n".join(lines), {"inline_keyboard": rows}
+
+
+def manual_ticket(sig, risk_usd):
+    p, problem = plan(sig, risk_usd)
     if p is None:
         return f"No ticket: {problem}"
-    lines = [f"<b>Manual ticket</b> (MT5: click the {SYM} chart, press F9)",
-             f"Symbol: {SYM}", f"Type: {'Buy' if p['buy'] else 'Sell'} by Market", f"Volume: {p['lots']:g}",
-             f"Stop Loss: {p['sl']}", f"Take Profit: {p['tp']}",
-             f"Now {p['price']} · risk {p['risk_usd']:.2f} USD · reward {p['reward_usd']:.2f} USD"]
+    lines = [f"<b>Manual ticket</b> (MT5: click the {p['sym']} chart, press F9)", f"Symbol: {p['sym']}",
+             f"Type: {'Buy' if p['buy'] else 'Sell'} by Market", f"Volume: {p['lots']:g}", f"Stop Loss: {p['sl']}",
+             f"Take Profit: {p['tp']}", f"Now {p['price']} · risk {p['risk_usd']:.2f} USD · reward {p['reward_usd']:.2f} USD"]
     if sig.get("flat_at_utc"):
-        lines.append(f"Close it at {sig['flat_at_utc'][11:16]} UTC if still open.")
+        lines.append(f"Close it at {sig['flat_at_utc'][5:16]} UTC if still open.")
     if problem:
         lines.append(f"⚠️ {problem}")
     return "\n".join(lines)
 
 
-def handle_updates(st, enabled):
+def handle_updates(st, cfgs):
     r = tg("getUpdates", offset=st.get("tg_offset", 0), timeout=0, allowed_updates=["message", "callback_query"])
     for u in r.get("result", []):
         st["tg_offset"] = u["update_id"] + 1
         cq, msg = u.get("callback_query"), u.get("message")
         if cq:
-            chat = str(((cq.get("message") or {}).get("chat") or {}).get("id"))
-            user = cq["from"]
-            if chat != CHAT:
+            if str(((cq.get("message") or {}).get("chat") or {}).get("id")) != CHAT:
                 continue
+            user = cq["from"]
             if not is_admin(user["id"]):
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="Only group admins can use these buttons.", show_alert=True)
                 continue
-            kind, sid = (cq.get("data") or "|").split("|", 1)
-            pend = st.get("pending", {}).get(sid)
-            if not pend:
+            kind, arg = ((cq.get("data") or "|").split("|", 1) + [""])[:2]
+            name = user.get("first_name") or "admin"
+            if kind == "tog" and arg in STRATS:
+                on = not bool(cfgs.get(arg, {}).get("enabled"))
+                try:
+                    server_set(arg, on)
+                    cfgs.setdefault(arg, {})["enabled"] = on
+                    tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"{STRATS[arg][0]}: auto trading {'ON' if on else 'OFF'}")
+                    text, kb = panel(cfgs)
+                    tg("editMessageText", chat_id=CHAT, message_id=cq["message"]["message_id"], text=text, parse_mode="HTML", reply_markup=kb)
+                    log.info("%s switched %s %s from Telegram", name, STRATS[arg][0], "ON" if on else "OFF")
+                except Exception as e:
+                    tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"Could not switch: {type(e).__name__}", show_alert=True)
+                continue
+            pend = st.get("pending", {}).get(arg)
+            if kind not in ("auto", "man") or not pend:
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="This signal is no longer active.", show_alert=True)
                 continue
-            age = (now() - parse_ts(pend["posted"])).total_seconds() / 60
-            if age > CFG["button_valid_minutes"]:
+            if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > CFG["button_valid_minutes"]:
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="Too late: this signal expired.", show_alert=True)
                 tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})
-                st["pending"].pop(sid, None)
+                st["pending"].pop(arg, None)
                 continue
-            name = user.get("first_name") or "admin"
+            risk = float(cfgs.get(tag_of(pend["sig"]), {}).get("risk_usd") or 20)
             if kind == "auto":
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="Placing the order…")
-                out = place(pend["sig"], f"telegram button by {name}")
+                out = place(pend["sig"], risk, f"telegram button by {name}")
                 log.info(out)
                 tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})
                 tg_say(("🟢 " if out.startswith("PLACED") else "⚠️ ") + out + f"\n(pressed by {name})", reply_to=pend["msg"])
-                st["pending"].pop(sid, None)
-                st["last_action"] = out
-            elif kind == "man":
+                st.setdefault("last_actions", {})[tag_of(pend["sig"])] = out
+                st["pending"].pop(arg, None)
+            else:
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="Ticket posted.")
-                tg_say(manual_ticket(pend["sig"]), reply_to=pend["msg"])
+                tg_say(manual_ticket(pend["sig"], risk), reply_to=pend["msg"])
         elif msg and str((msg.get("chat") or {}).get("id")) == CHAT:
             cmd = (msg.get("text") or "").split("@")[0].strip().lower()
-            if cmd not in ("/autotrade_on", "/autotrade_off", "/autotrade"):
-                continue
-            if cmd != "/autotrade" and not is_admin((msg.get("from") or {}).get("id")):
-                tg_say("Only group admins can switch auto trading.", reply_to=msg["message_id"])
-                continue
-            if cmd == "/autotrade_on":
-                try:
-                    server_switch(True)
-                    enabled = True
-                    tg_say(f"🟢 Auto trading is <b>ON</b> for ETH NY Open Range. New signals are ordered on MT5 ({account_type()}) at {CFG['risk_usd']:g} USD risk.", reply_to=msg["message_id"])
-                except Exception as e:
-                    tg_say(f"⚠️ Could not switch ON: {type(e).__name__}", reply_to=msg["message_id"])
+            if cmd == "/autotrade":
+                text, kb = panel(cfgs)
+                tg_say(text, reply_markup=kb, reply_to=msg["message_id"])
             elif cmd == "/autotrade_off":
-                try:
-                    server_switch(False)
-                    enabled = False
-                    tg_say("🔴 Auto trading is <b>OFF</b>. Signals will come with buttons.", reply_to=msg["message_id"])
-                except Exception as e:
-                    tg_say(f"⚠️ Could not switch OFF: {type(e).__name__}", reply_to=msg["message_id"])
-            else:
-                a = mt5.account_info()
-                tg_say(f"Auto trading: <b>{'ON' if enabled else 'OFF'}</b> · MT5 {account_type()} · balance {a.balance:.2f} {a.currency} · "
-                       f"Algo Trading button {'ON' if mt5.terminal_info().trade_allowed else 'OFF'} · open trades {len(my_positions())}", reply_to=msg["message_id"])
-    return enabled
+                if not is_admin((msg.get("from") or {}).get("id")):
+                    tg_say("Only group admins can switch auto trading.", reply_to=msg["message_id"])
+                    continue
+                for tag in STRATS:
+                    try:
+                        server_set(tag, False)
+                        cfgs.setdefault(tag, {})["enabled"] = False
+                    except Exception:
+                        pass
+                tg_say("🔴 Auto trading is <b>OFF</b> for every strategy. Signals will come with buttons.", reply_to=msg["message_id"])
+            elif cmd == "/autotrade_on":
+                tg_say("Use /autotrade and tap the strategy you want to switch ON.", reply_to=msg["message_id"])
+    return cfgs
 
 
 # ── main loop ────────────────────────────────────────────────────────────────
@@ -359,52 +404,55 @@ def main():
     st = load_state()
     st.setdefault("handled", [])
     st.setdefault("pending", {})
-    wh = tg("getWebhookInfo")
-    if (wh.get("result") or {}).get("url"):
+    st.setdefault("last_actions", {})
+    if (tg("getWebhookInfo").get("result") or {}).get("url"):
         log.warning("The Telegram bot has a webhook set; buttons will not work until it is removed.")
-    if not st.get("started_once"):                       # never trade signals that are older than this program
+    if not st.get("seen_v2"):                       # never trade signals older than this program
         try:
-            st["handled"] = [sig_id(s) for s in new_signals()]
+            st["handled"] = list(dict.fromkeys(st["handled"] + [sig_id(s) for s in fetch_signals()]))[-400:]
         except Exception:
             pass
-        st["started_once"] = True
+        st["seen_v2"] = True
     save_state(st)
     a = mt5.account_info()
-    log.info("Started. MT5 %s %s, balance %.2f %s | risk %.2f USD per order | dry_run=%s", account_type(), a.server, a.balance, a.currency, CFG["risk_usd"], CFG.get("dry_run"))
-    enabled, last_err = False, 0.0
+    log.info("Started v%s. MT5 %s %s, balance %.2f %s | dry_run=%s", VERSION, account_type(), a.server, a.balance, a.currency, CFG.get("dry_run"))
+    cfgs, last_err = {}, 0.0
     while True:
         try:
             try:
-                enabled = bool(heartbeat(st.get("last_action")).get("enabled"))
+                cfgs = heartbeat(st.get("last_actions"))
             except Exception as e:
-                enabled = False                              # server unreachable: no new automatic orders
+                cfgs = {k: {**v, "enabled": False} for k, v in cfgs.items()}   # server unreachable: no automatic orders
                 if time.time() - last_err > 300:
                     log.warning("SEAN ALGO server not reachable (%s): automatic orders paused", type(e).__name__)
                     last_err = time.time()
-            enabled = handle_updates(st, enabled)
+            cfgs = handle_updates(st, cfgs)
             try:
-                sigs = new_signals()
+                sigs = fetch_signals()
             except Exception:
                 sigs = []
             for sig in sigs:
                 sid = sig_id(sig)
                 if sid in st["handled"]:
                     continue
-                st["handled"] = (st["handled"] + [sid])[-200:]
+                st["handled"] = (st["handled"] + [sid])[-400:]
                 sent = parse_ts(sig.get("sent_at"))
                 if sent is None or (now() - sent).total_seconds() > CFG["auto_signal_max_age_seconds"]:
                     continue
-                if enabled:
-                    out = place(sig, "auto trading ON")
+                tag = tag_of(sig)
+                c = cfgs.get(tag, {})
+                risk = float(c.get("risk_usd") or 20)
+                if c.get("enabled"):
+                    out = place(sig, risk, "auto trading ON")
                     log.info(out)
-                    st["last_action"] = out
-                    tg_say(signal_text(sig, "🤖 Auto trading") + "\n" + (("🟢 " if out.startswith("PLACED") else "⚠️ ") + out))
+                    st["last_actions"][tag] = out
+                    tg_say(signal_text(sig, "🤖 Auto trading", risk) + "\n" + (("🟢 " if out.startswith("PLACED") else "⚠️ ") + out))
                 else:
-                    mid = tg_say(signal_text(sig, "New signal — order it?"), reply_markup=buttons(sid))
+                    mid = tg_say(signal_text(sig, "New signal — order it?", risk), reply_markup=order_buttons(sid))
                     if mid:
                         st["pending"][sid] = {"msg": mid, "sig": sig, "posted": now().isoformat()}
-                    st["last_action"] = f"signal {sig.get('direction')} posted with buttons"
-            for sid, pend in list(st["pending"].items()):     # tidy expired buttons
+                    st["last_actions"][tag] = f"signal {sig.get('direction')} posted with buttons"
+            for sid, pend in list(st["pending"].items()):       # remove expired buttons
                 if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > CFG["button_valid_minutes"]:
                     tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})
                     st["pending"].pop(sid, None)

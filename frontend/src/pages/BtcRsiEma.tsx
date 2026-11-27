@@ -1,3 +1,4 @@
+import { AutoTradeCard } from "@/components/AutoTradeCard";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -231,6 +232,8 @@ export default function BtcRsiEma({ symbolKey = "BTC" }: { symbolKey?: CryptoKey
           </div>
         ))}
       </div>
+
+      <AutoTradeCard strategy={`rsi-${sym.toLowerCase()}`} symbolNote={sym === "SOL" ? "SOL is disabled for trading on your MT5 account" : undefined} />
 
       <div className="flex-1 mx-4 mt-2 mb-4 min-h-0 overflow-hidden">
         {/* BACKTEST TAB */}
