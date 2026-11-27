@@ -223,7 +223,30 @@ export const CRYPTO_SYMBOLS: CryptoSpec[] = [
 export const cryptoSpec = (key: CryptoKey): CryptoSpec => CRYPTO_SYMBOLS.find((s) => s.key === key) ?? CRYPTO_SYMBOLS[0];
 
 // ── Endpoints ────────────────────────────────────────────────────────────────
+export type AutotradeState = {
+  strategy: string;
+  label: string;
+  enabled: boolean;
+  updated_at?: string | null;
+  pin_configured: boolean;
+  placer: {
+    online: boolean;
+    age_s: number | null;
+    account_type?: string;
+    server?: string;
+    currency?: string;
+    balance?: number;
+    equity?: number;
+    algo_button?: boolean;
+    open_position?: string;
+    last_action?: string;
+  };
+};
+
 export const Api = {
+  autotrade: (strategy: string) => apiGet<AutotradeState>(`/api/autotrade/${strategy}`),
+  setAutotrade: (strategy: string, enabled: boolean, pin?: string) =>
+    apiPost<AutotradeState>(`/api/autotrade/${strategy}`, { enabled, pin }),
   candles: (tf: string, count = 240) =>
     apiGet<{ candles: Candle[]; granularity: string; source: string }>(
       `/api/candles/${tf}?count=${count}`,

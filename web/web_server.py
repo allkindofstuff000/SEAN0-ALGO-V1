@@ -28,7 +28,7 @@ from typing import Any
 import pandas as pd
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -1804,6 +1804,114 @@ def api_nyorb_eth_start() -> dict[str, Any]:
 @app.post("/api/bot/nyorb-eth/stop", tags=["bot"])
 def api_nyorb_eth_stop() -> dict[str, Any]:
     return _nyorb_bot_control("ETH", "stop")
+
+
+# ── MT5 auto trading switch (ETH NY Open Range) ─────────────────────────────
+# The orders are placed by a program on the owner's PC (mt5_autotrader/), next to MetaTrader 5.
+# The server only stores the ON/OFF switch and shows whether that program is alive.
+# Turning ON needs AUTOTRADE_PIN (the dashboard is public); turning OFF never needs it.
+# The PC program proves itself with AUTOTRADE_PLACER_KEY when it reports its status.
+import hmac as _hmac  # noqa: E402
+
+_AUTOTRADE_FILE = Path(__file__).resolve().parent.parent / "state_autotrade.json"
+_AUTOTRADE_LOCK = threading.Lock()
+_AUTOTRADE_FAILS: list[float] = []
+_AUTOTRADE_STRATEGIES = {"nyorb-eth": "ETH NY Open Range"}
+
+
+def _autotrade_load() -> dict[str, Any]:
+    try:
+        return _json.loads(_AUTOTRADE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _autotrade_save(data: dict[str, Any]) -> None:
+    tmp = _AUTOTRADE_FILE.with_suffix(".tmp")
+    tmp.write_text(_json.dumps(data, indent=1), encoding="utf-8")
+    os.replace(tmp, _AUTOTRADE_FILE)
+
+
+def _autotrade_view(strategy: str) -> dict[str, Any]:
+    d = _autotrade_load().get(strategy) or {}
+    placer = d.get("placer") or {}
+    seen = placer.get("last_seen")
+    age = round(time.time() - seen, 1) if seen else None
+    return {
+        "strategy": strategy, "label": _AUTOTRADE_STRATEGIES[strategy],
+        "enabled": bool(d.get("enabled")), "updated_at": d.get("updated_at"),
+        "pin_configured": bool(os.getenv("AUTOTRADE_PIN", "").strip()),
+        "placer": {**{k: v for k, v in placer.items() if k != "last_seen"}, "age_s": age, "online": age is not None and age < 60},
+    }
+
+
+class AutotradeSwitch(BaseModel):
+    enabled: bool
+    pin: str | None = None
+
+
+class AutotradeHeartbeat(BaseModel):
+    account_type: str | None = None
+    server: str | None = None
+    currency: str | None = None
+    balance: float | None = None
+    equity: float | None = None
+    algo_button: bool | None = None
+    open_position: str | None = None
+    last_action: str | None = None
+    version: str | None = None
+
+
+def _autotrade_check(strategy: str) -> None:
+    if strategy not in _AUTOTRADE_STRATEGIES:
+        raise HTTPException(status_code=404, detail=f"no auto trading for {strategy}")
+
+
+@app.get("/api/autotrade/{strategy}", tags=["autotrade"])
+def api_autotrade_get(strategy: str) -> dict[str, Any]:
+    _autotrade_check(strategy)
+    return _autotrade_view(strategy)
+
+
+@app.post("/api/autotrade/{strategy}", tags=["autotrade"])
+def api_autotrade_set(strategy: str, req: AutotradeSwitch) -> dict[str, Any]:
+    _autotrade_check(strategy)
+    if req.enabled:
+        pin = os.getenv("AUTOTRADE_PIN", "").strip()
+        now = time.time()
+        _AUTOTRADE_FAILS[:] = [t for t in _AUTOTRADE_FAILS if now - t < 900]
+        if len(_AUTOTRADE_FAILS) >= 5:
+            raise HTTPException(status_code=429, detail="Too many wrong PINs. Try again in 15 minutes.")
+        if not pin:
+            raise HTTPException(status_code=403, detail="Auto trading PIN is not set on the server.")
+        if not _hmac.compare_digest((req.pin or "").strip().encode(), pin.encode()):
+            _AUTOTRADE_FAILS.append(now)
+            LOGGER.warning("[AUTOTRADE] %s: wrong PIN", strategy)
+            raise HTTPException(status_code=403, detail="Wrong PIN.")
+    with _AUTOTRADE_LOCK:
+        data = _autotrade_load()
+        d = data.setdefault(strategy, {})
+        d["enabled"] = bool(req.enabled)
+        d["updated_at"] = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+        _autotrade_save(data)
+    LOGGER.info("[AUTOTRADE] %s switched %s", strategy, "ON" if req.enabled else "OFF")
+    return _autotrade_view(strategy)
+
+
+@app.post("/api/autotrade/{strategy}/heartbeat", tags=["autotrade"])
+def api_autotrade_heartbeat(strategy: str, req: AutotradeHeartbeat, request: Request) -> dict[str, Any]:
+    _autotrade_check(strategy)
+    key = os.getenv("AUTOTRADE_PLACER_KEY", "").strip()
+    given = (request.headers.get("x-placer-key") or "").strip()
+    if not key or not _hmac.compare_digest(given.encode(), key.encode()):
+        raise HTTPException(status_code=403, detail="bad placer key")
+    clean = {k: (v[:120] if isinstance(v, str) else v) for k, v in req.model_dump().items() if v is not None}
+    with _AUTOTRADE_LOCK:
+        data = _autotrade_load()
+        d = data.setdefault(strategy, {})
+        d["placer"] = {**clean, "last_seen": time.time()}
+        _autotrade_save(data)
+    return {"enabled": bool(d.get("enabled"))}
 
 
 class NyorbBacktestRequest(BaseModel):

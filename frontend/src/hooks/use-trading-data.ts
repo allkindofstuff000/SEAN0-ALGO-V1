@@ -88,6 +88,14 @@ export function useBotStatus() {
   });
 }
 
+export function useAutotrade(strategy: string) {
+  return useQuery({
+    queryKey: ["autotrade", strategy],
+    queryFn: () => Api.autotrade(strategy),
+    refetchInterval: 5_000,
+  });
+}
+
 export function useBacktestHistory() {
   return useQuery({
     queryKey: ["backtest-history"],
