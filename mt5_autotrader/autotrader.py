@@ -33,7 +33,7 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.11"
+VERSION = "2.12"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -200,6 +200,19 @@ def is_admin(user_id):
 
 
 # ── MetaTrader 5 ─────────────────────────────────────────────────────────────
+def ensure_mt5():
+    """MT5 restarted or lost the link: the old connection keeps answering 'nothing'. Reconnect."""
+    if mt5.terminal_info() is not None and mt5.account_info() is not None:
+        return True
+    mt5.shutdown()
+    for _ in range(3):
+        if mt5.initialize() and mt5.account_info() is not None:
+            log.info("Reconnected to MetaTrader 5.")
+            return True
+        time.sleep(2)
+    return False
+
+
 def account_type():
     a = mt5.account_info()
     return {0: "DEMO", 1: "CONTEST", 2: "REAL"}.get(a.trade_mode, "?") if a else "NOT LOGGED IN"
@@ -226,6 +239,8 @@ def plan(sig, risk_usd):
     """The order for a signal at the live price. Returns (plan, problem text or None)."""
     tag = tag_of(sig)
     sym = STRATS[tag][1]
+    if not ensure_mt5():
+        return None, "MetaTrader 5 is not connected (is it open and logged in?)"
     s, t = symbol_info(sym), mt5.symbol_info_tick(sym)
     if s is None:
         return None, f"{sym} does not exist on this account"
@@ -858,6 +873,9 @@ def main():
                 save_state(st)
                 mt5.shutdown()
                 sys.exit(0)
+            if not ensure_mt5() and time.time() - st.get("_mt5_warn", 0) > 300:
+                st["_mt5_warn"] = time.time()
+                log.warning("MetaTrader 5 is not connected; waiting for it.")
             try:
                 cfgs = heartbeat(st.get("last_actions"))
             except Exception as e:
