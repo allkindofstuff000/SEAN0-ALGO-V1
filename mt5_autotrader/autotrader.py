@@ -583,14 +583,10 @@ def handle_updates(st, cfgs):
             if cmd == "/risk":
                 parts = text_in.lower().split()[1:]
                 if not parts:
-                    tg_say("<b>Auto trading risk per order</b> (used when a strategy is ON)
-" + "
-".join(
-                        f"{STRATS[k][0]}: {cfgs.get(k, {}).get('risk_usd', 20):g} USD" for k in STRATS) +
-                        "
-
-Change: <code>/risk 10</code> (all) or <code>/risk btc 10</code>, <code>/risk vwap 15</code>, <code>/risk ny 20</code>",
-                        reply_to=msg["message_id"])
+                    lines = [f"{STRATS[k][0]}: {cfgs.get(k, {}).get('risk_usd', 20):g} USD" for k in STRATS]
+                    tg_say("<b>Auto trading risk per order</b> (used when a strategy is ON)" + chr(10) + chr(10).join(lines)
+                           + chr(10) + chr(10) + "Change: <code>/risk 10</code> (all) or <code>/risk btc 10</code>, "
+                           "<code>/risk vwap 15</code>, <code>/risk ny 20</code>", reply_to=msg["message_id"])
                     continue
                 if not is_admin((msg.get("from") or {}).get("id")):
                     tg_say("Only group admins can change the risk.", reply_to=msg["message_id"])
