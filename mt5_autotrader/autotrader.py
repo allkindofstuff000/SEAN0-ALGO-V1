@@ -33,7 +33,7 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.12"
+VERSION = "2.13"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -897,6 +897,11 @@ def main():
                 if sent is None or (now() - sent).total_seconds() > CFG["auto_signal_max_age_seconds"]:
                     continue
                 tag = tag_of(sig)
+                si = symbol_info(STRATS[tag][1]) if ensure_mt5() else None
+                if si is not None and si.trade_mode != mt5.SYMBOL_TRADE_MODE_FULL:
+                    log.info("%s signal skipped: %s is not tradable on this account (no buttons posted).", STRATS[tag][0], STRATS[tag][1])
+                    st["last_actions"][tag] = f"{STRATS[tag][1]} not tradable on this account: no buttons"
+                    continue
                 c = cfgs.get(tag, {})
                 risk = float(c.get("risk_usd") or 20)
                 mr = min_risk(sig)
