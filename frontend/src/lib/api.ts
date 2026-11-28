@@ -189,6 +189,11 @@ export type LiveSignal = {
   rsi_filter?: boolean;
   atr_expansion?: boolean;
   marked_at?: string | null;
+  entry_time_utc?: string | null;
+  flat_at_utc?: string | null;
+  range_high?: number | null;
+  range_low?: number | null;
+  tp_r?: number | null;
 };
 
 // ── Crypto pairs (BTC / ETH / SOL) — one registry for charts, bots and pages ─

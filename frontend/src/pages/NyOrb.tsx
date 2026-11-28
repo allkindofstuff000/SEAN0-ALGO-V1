@@ -96,7 +96,7 @@ export default function NyOrb({ symbolKey = "ETH" }: { symbolKey?: CryptoKey }) 
           setResult(res);
           setRanBalance(bal);
           const m = res.metrics;
-          toast({ title: `${sym} NY range backtest complete`, description: `${m.total_trades} trades · ${m.win_rate.toFixed(1)}% win · PF ${m.profit_factor.toFixed(2)}` });
+          toast({ title: `${sym} NY range backtest complete`, description: `${m.total_trades} trades · ${m.win_rate.toFixed(1)}% win · PF ${(m.profit_factor == null ? (m.losses ? "—" : "∞") : m.profit_factor.toFixed(2))}` });
         },
         onError: (e: any) => toast({ title: "Backtest failed", description: String(e.message || e), variant: "destructive" }),
       },
@@ -122,7 +122,7 @@ export default function NyOrb({ symbolKey = "ETH" }: { symbolKey?: CryptoKey }) 
         <span className="text-[11px] text-muted-foreground hidden sm:inline">Range 13:30-14:30 UTC · first M5 close beyond it · stop at the far side · target 1.5R · flat at 21:00 UTC</span>
       </div>
 
-      <div className="mx-4 mt-3 rounded-lg border border-border bg-card px-5 py-3 flex items-center justify-between shrink-0">
+      <div className="mx-4 mt-3 rounded-lg border border-border bg-card px-5 py-3 flex flex-wrap gap-2 items-center justify-between shrink-0">
         <div>
           <div className="flex items-center gap-2">
             <Ruler className="w-4 h-4 text-primary" />
@@ -140,7 +140,7 @@ export default function NyOrb({ symbolKey = "ETH" }: { symbolKey?: CryptoKey }) 
 
       {sym === "ETH" && <AutoTradeCard strategy={strategyTag} />}
 
-      <div className="flex-1 mx-4 mt-2 mb-4 min-h-0 overflow-hidden">
+      <div className="flex-1 mx-4 mt-2 mb-4 min-h-[480px] overflow-hidden">
         {activeTab === "backtest" && (
           <div className="h-full overflow-auto pb-4 space-y-4">
             <div className="rounded-lg border border-border bg-card p-4">
@@ -259,7 +259,7 @@ export default function NyOrb({ symbolKey = "ETH" }: { symbolKey?: CryptoKey }) 
               <div className="flex items-center gap-3 text-[11px] font-mono">
                 <span className="text-accent font-bold">{wins}W</span>
                 <span className="text-destructive font-bold">{losses}L</span>
-                <span className="text-muted-foreground">{signals.length - resolved.length} open</span>
+                <span className="text-muted-foreground">{signals.filter((s) => !s.outcome).length} open</span>
                 <span className="h-3 w-px bg-border/60" />
                 <span className="text-foreground font-bold">{winRate.toFixed(0)}% win</span>
                 <span className={`font-bold ${netR >= 0 ? "text-accent" : "text-destructive"}`}>{netR >= 0 ? "+" : ""}{netR.toFixed(2)}R</span>

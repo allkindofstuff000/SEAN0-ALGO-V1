@@ -97,7 +97,7 @@ export default function VwapSt() {
   const sigWins = sigResolved.filter((s) => s.outcome === "WIN").length;
   const sigLosses = sigResolved.filter((s) => s.outcome === "LOSS").length;
   const sigWinRate = sigResolved.length ? (sigWins / sigResolved.length) * 100 : 0;
-  const sigOpen = vwapSignals.length - sigResolved.length;
+  const sigOpen = vwapSignals.filter((s) => !s.outcome).length;
   const sigNetR = sigResolved.reduce((acc, s) => acc + (signalPnl(s)?.r ?? 0), 0);
 
   const openReport = async (id: string) => {
@@ -149,7 +149,7 @@ export default function VwapSt() {
         const m = res.metrics;
         toast({
           title: "Backtest Complete",
-          description: `${m.total_trades} trades · ${m.win_rate.toFixed(1)}% win · PF ${m.profit_factor.toFixed(2)} · final $${m.ending_balance.toFixed(2)}`,
+          description: `${m.total_trades} trades · ${m.win_rate.toFixed(1)}% win · PF ${(m.profit_factor == null ? (m.losses ? "—" : "∞") : m.profit_factor.toFixed(2))} · final $${m.ending_balance.toFixed(2)}`,
         });
       },
       onError: (e: any) => toast({ title: "Backtest failed", description: String(e.message || e), variant: "destructive" }),
@@ -223,7 +223,7 @@ export default function VwapSt() {
       </div>
 
       {/* Header Card */}
-      <div className="mx-4 mt-3 rounded-lg border border-border bg-card px-5 py-3 flex items-center justify-between shrink-0">
+      <div className="mx-4 mt-3 rounded-lg border border-border bg-card px-5 py-3 flex flex-wrap gap-2 items-center justify-between shrink-0">
         <div>
           <div className="flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-primary" />
@@ -247,7 +247,7 @@ export default function VwapSt() {
 
       <AutoTradeCard strategy="vwap-st" />
 
-      <div className="flex-1 mx-4 mt-2 mb-4 min-h-0 overflow-hidden">
+      <div className="flex-1 mx-4 mt-2 mb-4 min-h-[480px] overflow-hidden">
         {/* BACKTEST TAB */}
         {activeTab === "backtest" && (
           <div className="h-full overflow-auto pb-4 space-y-4">

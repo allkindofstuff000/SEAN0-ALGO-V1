@@ -32,7 +32,7 @@ export function TopNav() {
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-      <div className="flex h-14 items-center gap-2 px-4 md:px-6 w-full">
+      <div className="flex h-14 items-center gap-2 px-4 md:px-6 w-full overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-2 mr-2 md:mr-4 shrink-0">
           <Activity className="h-5 w-5 text-primary" />
           <span className="font-bold tracking-tight text-lg uppercase hidden md:inline-block">
@@ -51,13 +51,14 @@ export function TopNav() {
         <span className="h-6 w-px bg-border shrink-0" aria-hidden="true" />
 
         {/* XAU / gold strategies */}
-        <nav className="flex items-center gap-1 flex-1 overflow-x-auto no-scrollbar">
+        <nav className="flex items-center gap-1 shrink-0">
           {GOLD_ITEMS.map((item) => (
             <Link key={item.href} href={item.href} className={linkClass(item.href)}>
               {item.label}
             </Link>
           ))}
         </nav>
+        <div className="flex-1" aria-hidden="true" />
 
         {/* BTC / crypto strategies — separate pair section on the right */}
         <span className="h-6 w-px bg-border shrink-0" aria-hidden="true" />

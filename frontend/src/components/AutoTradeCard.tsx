@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { useAutotrade } from "@/hooks/use-trading-data";
 import { useToast } from "@/hooks/use-toast";
 import { Api } from "@/lib/api";
+import { fmtLocal } from "@/lib/tz";
 
 const PRESETS = [10, 20, 30, 40];
 
@@ -20,7 +21,7 @@ export function AutoTradeCard({ strategy, symbolNote }: { strategy: string; symb
   const [custom, setCustom] = useState("");
 
   useEffect(() => {
-    if (auto && !PRESETS.includes(auto.risk_usd)) setCustom(String(auto.risk_usd));
+    if (auto) setCustom(PRESETS.includes(auto.risk_usd) ? "" : String(auto.risk_usd));
   }, [auto?.risk_usd]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (body: { enabled?: boolean; risk_usd?: number }, needsPin: boolean, done: string) => {
@@ -50,7 +51,15 @@ export function AutoTradeCard({ strategy, symbolNote }: { strategy: string; symb
   };
 
   const setRisk = (v: number) => {
-    if (!auto || !Number.isFinite(v) || v <= 0 || v === auto.risk_usd) return;
+    if (!auto) return;
+    if (!Number.isFinite(v) || v < 1 || v > 500) {
+      toast({ title: "Risk not changed", description: "Enter an amount between 1 and 500 USD.", variant: "destructive" });
+      return;
+    }
+    if (v === auto.risk_usd) {
+      toast({ title: `Risk is already ${v} USD` });
+      return;
+    }
     save({ risk_usd: v }, v > auto.risk_usd, `${auto.label}: risk set to ${v} USD per order`);
   };
 
@@ -106,7 +115,7 @@ export function AutoTradeCard({ strategy, symbolNote }: { strategy: string; symb
 
       {mr && (
         <div className={`text-[11px] rounded px-2.5 py-1.5 border ${belowMin ? "border-destructive/50 bg-destructive/10 text-destructive" : "border-border/50 text-muted-foreground"}`}>
-          {belowMin ? "⚠️ " : ""}Last signal needed at least <b className="font-mono">{mr.usd.toFixed(2)} USD</b> risk (smallest lot {mr.lots} {mr.symbol}).
+          {belowMin ? "⚠️ " : ""}Last signal{mr.signal_at ? ` (${fmtLocal(mr.signal_at)})` : ""} needed at least <b className="font-mono">{mr.usd.toFixed(2)} USD</b> risk (smallest lot {mr.lots} {mr.symbol}).
           {belowMin ? ` Your risk of ${auto?.risk_usd} USD is below that, so signals like it will not be ordered. Raise the risk or use the "Order smallest lot" button in Telegram.` : ""}
         </div>
       )}

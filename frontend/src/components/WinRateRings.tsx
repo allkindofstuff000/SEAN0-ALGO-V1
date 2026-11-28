@@ -1,3 +1,4 @@
+import { fmtLocalDate } from "@/lib/tz";
 import { useMemo } from "react";
 import type { LiveSignal } from "@/lib/api";
 import { computeStrategyStats, type StrategyStats } from "@/lib/strategy-stats";
@@ -48,7 +49,7 @@ function RingSvg({ st, size, idBase }: { st: StrategyStats; size: number; idBase
   const mono = "ui-monospace, SFMono-Regular, Menlo, monospace";
 
   return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${st.label} win rate ${pct ?? 0} percent`}>
+    <svg width={size} height={size} style={{ maxWidth: "100%", height: "auto" }} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${st.label} win rate ${pct ?? 0} percent`}>
       <defs>
         <radialGradient id={`${idBase}-disc`} cx="35%" cy="30%" r="80%">
           <stop offset="0%" stopColor={DISC_LIGHT} />
@@ -166,7 +167,7 @@ export function WinRateRings({ signals, variant = "full" }: { signals: LiveSigna
     const first = stats.map((s) => s.firstAt).filter(Boolean).sort()[0];
     return { wins, losses, netR: Math.round(netR * 10) / 10, first };
   }, [stats]);
-  const since = totals.first ? String(totals.first).slice(0, 10) : null;
+  const since = totals.first ? fmtLocalDate(totals.first) : null;
   const closed = totals.wins + totals.losses;
   const overall = closed ? Math.round((totals.wins / closed) * 100) : null;
 

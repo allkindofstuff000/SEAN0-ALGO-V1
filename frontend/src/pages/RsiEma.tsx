@@ -97,8 +97,7 @@ export default function RsiEma() {
   // MACD, each shown on its own page), BTC, and any legacy XAU Scalp runs.
   const rsiReports = (history?.reports || []).filter((r) => {
     const strat = r.params?.strategy;
-    return strat !== "xau-scalp" && strat !== "vwap-st" && strat !== "macd-gold"
-      && strat !== "rsi-btc" && r.metrics?.total_trades != null;
+    return (!strat || strat === "rsi-ema" || strat === "RSI-EMA") && r.metrics?.total_trades != null;
   });
 
   // RSI EMA gold signals only — exclude ETH/BTC/crypto AND the other XAU
@@ -120,7 +119,7 @@ export default function RsiEma() {
   const sigWins = sigResolved.filter((s) => s.outcome === "WIN").length;
   const sigLosses = sigResolved.filter((s) => s.outcome === "LOSS").length;
   const sigWinRate = sigResolved.length ? (sigWins / sigResolved.length) * 100 : 0;
-  const sigOpen = forexSignals.length - sigResolved.length;
+  const sigOpen = forexSignals.filter((s) => !s.outcome).length;
   const sigNetR = sigResolved.reduce((acc, s) => acc + (signalPnl(s)?.r ?? 0), 0);
 
   const ind = useMemo(() => computeIndicators(candleData?.candles ?? []), [candleData]);
@@ -217,7 +216,7 @@ export default function RsiEma() {
       </div>
 
       {/* Header Card */}
-      <div className="mx-4 mt-3 rounded-lg border border-border bg-card px-5 py-3 flex items-center justify-between shrink-0">
+      <div className="mx-4 mt-3 rounded-lg border border-border bg-card px-5 py-3 flex flex-wrap gap-2 items-center justify-between shrink-0">
         <div>
           <div className="flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-primary" />
@@ -236,7 +235,7 @@ export default function RsiEma() {
       </div>
 
       {/* Stats Row */}
-      <div className="mx-4 mt-2 grid grid-cols-4 border border-border rounded-lg overflow-hidden shrink-0">
+      <div className="mx-4 mt-2 grid grid-cols-2 md:grid-cols-4 border border-border rounded-lg overflow-hidden shrink-0">
         {stats.map((s, i) => (
           <div key={s.label} className={`px-4 py-3 flex flex-col gap-1 bg-card ${i > 0 ? "border-l border-border" : ""}`}>
             <span className="text-[10px] text-muted-foreground uppercase font-bold">{s.label}</span>
@@ -247,11 +246,11 @@ export default function RsiEma() {
 
       <AutoTradeCard strategy="rsi-ema" />
 
-      <div className="flex-1 mx-4 mt-2 mb-4 min-h-0 overflow-hidden">
+      <div className="flex-1 mx-4 mt-2 mb-4 min-h-[480px] overflow-hidden">
         {/* CHART TAB */}
         {activeTab === "chart" && (
           <div className="h-full min-h-[400px] flex flex-col rounded-lg border border-border bg-[#131722] overflow-hidden">
-            <div className="flex items-center gap-3 px-3 py-2 border-b border-[#2A2E39] bg-[#1E222D] shrink-0">
+            <div className="flex items-center gap-3 px-3 py-2 border-b border-[#2A2E39] bg-[#1E222D] shrink-0 overflow-x-auto no-scrollbar">
               <span className="font-bold text-white text-sm">XAUUSD</span>
               <span className={`text-xs font-mono ${changePct >= 0 ? "text-accent" : "text-destructive"}`}>{changePct >= 0 ? "+" : ""}{changePct.toFixed(2)}%</span>
               <div className="h-3 w-px bg-[#2A2E39]" />

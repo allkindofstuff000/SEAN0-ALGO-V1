@@ -127,6 +127,8 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
 
 ## Frontend layout
 Routes: `/` & `/live-bot` → `LiveBot`; `/rsi-ema` → `RsiEma`; `/vwap-st` → `VwapSt`.
+**Styling gotcha:** there is NO Tailwind compiler in `frontend/` (vite.config.ts has only the React plugin). `src/index.css` is a frozen, pre-built Tailwind v4 file from the Replit era, so a class that is not already in it does nothing. New utilities go hand-written into `src/extra-utilities.css` (imported in main.tsx); check with the class diff before relying on a class. The page shell scrolls (`main` is `overflow-y-auto`) and each strategy page's tab area has `min-h-[480px]`.
+
 Both strategy pages share the same shape: a **Backtest** tab (config sliders +
 results + a nested Backtest History table) and a **Signal History** tab (fired
 signals with win/loss summary, P&L per row, click-to-expand detail). Timezone

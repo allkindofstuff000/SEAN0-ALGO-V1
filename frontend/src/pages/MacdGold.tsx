@@ -96,7 +96,7 @@ export default function MacdGold() {
   const sigWins = sigResolved.filter((s) => s.outcome === "WIN").length;
   const sigLosses = sigResolved.filter((s) => s.outcome === "LOSS").length;
   const sigWinRate = sigResolved.length ? (sigWins / sigResolved.length) * 100 : 0;
-  const sigOpen = macdSignals.length - sigResolved.length;
+  const sigOpen = macdSignals.filter((s) => !s.outcome).length;
   const sigNetR = sigResolved.reduce((acc, s) => acc + (signalPnl(s)?.r ?? 0), 0);
 
   const ind = useMemo(() => computeIndicators(candleData?.candles ?? []), [candleData]);
@@ -193,7 +193,7 @@ export default function MacdGold() {
       </div>
 
       {/* Header Card */}
-      <div className="mx-4 mt-3 rounded-lg border border-border bg-card px-5 py-3 flex items-center justify-between shrink-0">
+      <div className="mx-4 mt-3 rounded-lg border border-border bg-card px-5 py-3 flex flex-wrap gap-2 items-center justify-between shrink-0">
         <div>
           <div className="flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-primary" />
@@ -212,7 +212,7 @@ export default function MacdGold() {
       </div>
 
       {/* Stats Row */}
-      <div className="mx-4 mt-2 grid grid-cols-4 border border-border rounded-lg overflow-hidden shrink-0">
+      <div className="mx-4 mt-2 grid grid-cols-2 md:grid-cols-4 border border-border rounded-lg overflow-hidden shrink-0">
         {stats.map((s, i) => (
           <div key={s.label} className={`px-4 py-3 flex flex-col gap-1 bg-card ${i > 0 ? "border-l border-border" : ""}`}>
             <span className="text-[10px] text-muted-foreground uppercase font-bold">{s.label}</span>
@@ -223,7 +223,7 @@ export default function MacdGold() {
 
       <AutoTradeCard strategy="macd-gold" />
 
-      <div className="flex-1 mx-4 mt-2 mb-4 min-h-0 overflow-hidden">
+      <div className="flex-1 mx-4 mt-2 mb-4 min-h-[480px] overflow-hidden">
         {/* BACKTEST TAB */}
         {activeTab === "backtest" && (
           <div className="h-full overflow-auto pb-4 space-y-4">
