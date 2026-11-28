@@ -96,29 +96,14 @@ export function AutoTradeCard({ strategy, symbolNote }: { strategy: string; symb
         </Button>
       </div>
 
-      <div className="flex items-center gap-2 flex-wrap border-t border-border/50 pt-2.5">
-        <Shield className="w-3.5 h-3.5 text-muted-foreground" />
-        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mr-1">Risk per order</span>
-        {PRESETS.map((v) => (
-          <button key={v} disabled={busy || !auto} onClick={() => setRisk(v)}
-            className={`h-7 px-3 rounded text-xs font-bold border font-mono ${auto?.risk_usd === v ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground hover:text-foreground"}`}>
-            ${v}
-          </button>
-        ))}
-        <div className="flex items-center gap-1">
-          <Input value={custom} onChange={(e) => setCustom(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="other"
-            className={`h-7 w-20 text-xs font-mono bg-background ${auto && !PRESETS.includes(auto.risk_usd) ? "border-primary" : ""}`} />
-          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy || !custom} onClick={() => setRisk(Number(custom))}>Set</Button>
-        </div>
-        <span className="text-[10px] text-muted-foreground">Stop and target stay as in the signal · lot size changes with the risk · raising risk asks for the PIN</span>
+      <div className="flex items-center gap-2 flex-wrap border-t border-border/50 pt-2.5 text-[11px] text-muted-foreground">
+        <Shield className="w-3.5 h-3.5" />
+        <span>
+          Risk is chosen in the Telegram group: tap <b className="font-mono">$5 / $10 / $20 / $40</b> or <b>Other amount</b> under each signal.
+          {auto?.enabled ? <> When ON, signals are ordered at <b className="font-mono">{auto.risk_usd} USD</b> (change it with <span className="font-mono">/risk</span> in Telegram).</> : null}
+          {mr ? <> Last signal{mr.signal_at ? ` (${fmtLocal(mr.signal_at)})` : ""} needed at least <b className="font-mono">{mr.usd.toFixed(2)} USD</b> (smallest lot {mr.lots} {mr.symbol}).</> : null}
+        </span>
       </div>
-
-      {mr && (
-        <div className={`text-[11px] rounded px-2.5 py-1.5 border ${belowMin ? "border-destructive/50 bg-destructive/10 text-destructive" : "border-border/50 text-muted-foreground"}`}>
-          {belowMin ? "⚠️ " : ""}Last signal{mr.signal_at ? ` (${fmtLocal(mr.signal_at)})` : ""} needed at least <b className="font-mono">{mr.usd.toFixed(2)} USD</b> risk (smallest lot {mr.lots} {mr.symbol}).
-          {belowMin ? ` Your risk of ${auto?.risk_usd} USD is below that, so signals like it will not be ordered. Raise the risk or use the "Order smallest lot" button in Telegram.` : ""}
-        </div>
-      )}
     </div>
   );
 }

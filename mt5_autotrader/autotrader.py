@@ -33,7 +33,7 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.7"
+VERSION = "2.9"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -132,6 +132,14 @@ def sig_id(s):
 
 # ── SEAN ALGO server ─────────────────────────────────────────────────────────
 API = CFG["api_base"].rstrip("/")
+
+
+RISK_WORDS = {"rsi-ema": ("rsi", "gold rsi", "rsi-ema"), "vwap-st": ("vwap", "vwap-st"), "macd-gold": ("macd",),
+              "rsi-btc": ("btc",), "rsi-eth": ("eth",), "rsi-sol": ("sol",), "nyorb-eth": ("ny", "nyorb", "range")}
+
+
+def server_set_risk(tag, amount):
+    return http_json(f"{API}/api/autotrade/{tag}", {"risk_usd": amount, "pin": CFG["pin"]})
 
 
 def server_set(tag, enabled):
@@ -426,7 +434,9 @@ def signal_text(sig, header, risk_usd):
 
 
 def order_buttons(sid, min_lot_usd=None):
-    rows = [[{"text": "✅ Order automatically", "callback_data": f"auto|{sid}"},
+    amounts = CFG.get("risk_buttons") or [5, 10, 20, 40]
+    rows = [[{"text": f"${a:g}", "callback_data": f"r|{sid}|{a:g}"} for a in amounts],
+            [{"text": "✏️ Other amount", "callback_data": f"rc|{sid}"},
              {"text": "✍️ Order manually", "callback_data": f"man|{sid}"}]]
     if min_lot_usd:
         rows.append([{"text": f"Order smallest lot (risk {min_lot_usd:.2f} USD)", "callback_data": f"minl|{sid}"}])
@@ -461,6 +471,28 @@ def manual_ticket(sig, risk_usd):
     return "\n".join(lines)
 
 
+def order_from_telegram(st, sid, pend, risk, smallest_lot, name):
+    """Place a signal's order at the chosen risk and report it under the signal."""
+    sig = pend["sig"]
+    if smallest_lot:
+        mr = min_risk(sig)
+        risk = mr[1] / CFG["min_lot_overshoot"] + 0.01 if mr else risk
+    else:
+        alert = min_risk_alert(sig, risk)
+        if alert:
+            mr = min_risk(sig)
+            tg_say(alert + " Tap a bigger amount, or the smallest-lot button.", reply_to=pend["msg"],
+                   reply_markup=order_buttons(sid, mr[1] if mr else None))
+            return
+    out = place(sig, risk, f"telegram by {name}, risk {risk:g} USD")
+    log.info(out)
+    sound("placed" if out.startswith("PLACED") else "failed")
+    tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})
+    tg_say(("🟢 " if out.startswith("PLACED") else "⚠️ ") + out + f"\n(risk {risk:g} USD, chosen by {name})", reply_to=pend["msg"])
+    st.setdefault("last_actions", {})[tag_of(sig)] = out
+    st["pending"].pop(sid, None)
+
+
 def handle_updates(st, cfgs):
     r = tg("getUpdates", offset=st.get("tg_offset", 0), timeout=0, allowed_updates=["message", "callback_query"])
     for u in r.get("result", []):
@@ -487,8 +519,15 @@ def handle_updates(st, cfgs):
                 except Exception as e:
                     tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"Could not switch: {type(e).__name__}", show_alert=True)
                 continue
+            chosen = None
+            if kind == "r":
+                arg, _, amt = arg.partition("|")
+                try:
+                    chosen = float(amt)
+                except ValueError:
+                    chosen = None
             pend = st.get("pending", {}).get(arg)
-            if kind not in ("auto", "man", "minl") or not pend:
+            if kind not in ("auto", "man", "minl", "r", "rc") or not pend:
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="This signal is no longer active.", show_alert=True)
                 continue
             if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > button_minutes(tag_of(pend["sig"])):
@@ -496,30 +535,88 @@ def handle_updates(st, cfgs):
                 tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})
                 st["pending"].pop(arg, None)
                 continue
-            risk = float(pend["sig"].get("_risk_usd") or cfgs.get(tag_of(pend["sig"]), {}).get("risk_usd") or 20)
-            if kind in ("auto", "minl"):
-                if kind == "auto":
-                    alert = min_risk_alert(pend["sig"], risk)
-                    if alert:
-                        tg("answerCallbackQuery", callback_query_id=cq["id"], text="Below the minimum risk for this entry.", show_alert=True)
-                        tg_say(alert, reply_to=pend["msg"])
-                        continue
-                else:
-                    mr = min_risk(pend["sig"])
-                    risk = mr[1] / CFG["min_lot_overshoot"] + 0.01 if mr else risk
+            risk = float(chosen or pend["sig"].get("_risk_usd") or cfgs.get(tag_of(pend["sig"]), {}).get("risk_usd") or 20)
+            if kind == "rc":
+                tg("answerCallbackQuery", callback_query_id=cq["id"], text="Reply with the amount.")
+                label = STRATS[tag_of(pend["sig"])][0]
+                qid = tg_say(f"How many USD do you want to risk on this {label} {pend['sig'].get('direction')}? "
+                             f"Reply to this message with a number, e.g. 15", reply_to=pend["msg"],
+                             reply_markup={"force_reply": True, "selective": True, "input_field_placeholder": "USD risk, e.g. 15"})
+                if qid:
+                    st.setdefault("ask", {})[str(qid)] = {"sid": arg, "user": user["id"]}
+                continue
+            if kind in ("auto", "minl", "r"):
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="Placing the order…")
-                out = place(pend["sig"], risk, f"telegram button by {name}")
-                log.info(out)
-                sound("placed" if out.startswith("PLACED") else "failed")
-                tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})
-                tg_say(("🟢 " if out.startswith("PLACED") else "⚠️ ") + out + f"\n(pressed by {name})", reply_to=pend["msg"])
-                st.setdefault("last_actions", {})[tag_of(pend["sig"])] = out
-                st["pending"].pop(arg, None)
+                order_from_telegram(st, arg, pend, risk, kind == "minl", name)
             else:
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="Ticket posted.")
                 tg_say(manual_ticket(pend["sig"], risk), reply_to=pend["msg"])
         elif msg and str((msg.get("chat") or {}).get("id")) == CHAT:
-            cmd = (msg.get("text") or "").split("@")[0].strip().lower()
+            asked = (st.get("ask") or {}).get(str(((msg.get("reply_to_message") or {}).get("message_id"))))
+            if asked:
+                uid = (msg.get("from") or {}).get("id")
+                if not is_admin(uid):
+                    tg_say("Only group admins can place orders.", reply_to=msg["message_id"])
+                    continue
+                pend = st.get("pending", {}).get(asked["sid"])
+                if not pend:
+                    tg_say("This signal is no longer active.", reply_to=msg["message_id"])
+                    st["ask"].pop(str(msg["reply_to_message"]["message_id"]), None)
+                    continue
+                txt = (msg.get("text") or "").replace("$", "").replace(",", ".").strip().split()[0] if (msg.get("text") or "").strip() else ""
+                try:
+                    amount = float(txt)
+                except ValueError:
+                    amount = 0
+                if not 1 <= amount <= 500:
+                    tg_say("Please reply with a number between 1 and 500, e.g. 15", reply_to=msg["message_id"])
+                    continue
+                if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > button_minutes(tag_of(pend["sig"])):
+                    tg_say("Too late: this signal expired.", reply_to=msg["message_id"])
+                    st["ask"].pop(str(msg["reply_to_message"]["message_id"]), None)
+                    continue
+                st["ask"].pop(str(msg["reply_to_message"]["message_id"]), None)
+                order_from_telegram(st, asked["sid"], pend, amount, False, (msg.get("from") or {}).get("first_name") or "admin")
+                continue
+            text_in = (msg.get("text") or "").strip()
+            cmd = text_in.split()[0].split("@")[0].lower() if text_in else ""
+            if cmd == "/risk":
+                parts = text_in.lower().split()[1:]
+                if not parts:
+                    tg_say("<b>Auto trading risk per order</b> (used when a strategy is ON)
+" + "
+".join(
+                        f"{STRATS[k][0]}: {cfgs.get(k, {}).get('risk_usd', 20):g} USD" for k in STRATS) +
+                        "
+
+Change: <code>/risk 10</code> (all) or <code>/risk btc 10</code>, <code>/risk vwap 15</code>, <code>/risk ny 20</code>",
+                        reply_to=msg["message_id"])
+                    continue
+                if not is_admin((msg.get("from") or {}).get("id")):
+                    tg_say("Only group admins can change the risk.", reply_to=msg["message_id"])
+                    continue
+                try:
+                    amount = float(parts[-1].replace("$", ""))
+                except ValueError:
+                    amount = 0
+                if not 1 <= amount <= 500:
+                    tg_say("Use a number between 1 and 500, e.g. <code>/risk btc 10</code>", reply_to=msg["message_id"])
+                    continue
+                word = " ".join(parts[:-1])
+                tags = list(STRATS) if not word else [k for k, ws in RISK_WORDS.items() if any(word == w or word.startswith(w) for w in ws)]
+                if not tags:
+                    tg_say("Unknown strategy. Use rsi, vwap, macd, btc, eth, sol or ny.", reply_to=msg["message_id"])
+                    continue
+                done = []
+                for k in tags:
+                    try:
+                        server_set_risk(k, amount)
+                        cfgs.setdefault(k, {})["risk_usd"] = amount
+                        done.append(STRATS[k][0])
+                    except Exception as e:
+                        log.warning("risk change %s failed: %s", k, type(e).__name__)
+                tg_say(f"✅ Risk set to {amount:g} USD for: {', '.join(done) or 'nothing'}", reply_to=msg["message_id"])
+                continue
             if cmd == "/autotrade":
                 text, kb = panel(cfgs)
                 tg_say(text, reply_markup=kb, reply_to=msg["message_id"])
