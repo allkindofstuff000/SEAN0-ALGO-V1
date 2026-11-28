@@ -33,7 +33,7 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.5"
+VERSION = "2.6"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -261,6 +261,21 @@ def place(sig, risk_usd, who):
     p, problem = plan(sig, risk_usd)
     if problem:
         return f"NOT placed: {problem}."
+    shrink_note = ""
+    s_info = symbol_info(p["sym"])
+    need = mt5.order_calc_margin(p["type"], p["sym"], p["lots"], p["price"]) or 0
+    free = (a.margin_free or 0) * 0.95                       # keep 5% spare so the broker accepts it
+    if need > free:
+        per_lot = need / p["lots"] if p["lots"] else 0
+        fit = math.floor(free / per_lot / s_info.volume_step + 1e-9) * s_info.volume_step if per_lot > 0 else 0
+        fit = round(fit, 2)
+        if fit < s_info.volume_min:
+            return (f"NOT placed: not enough margin even for the smallest lot ({s_info.volume_min:g} needs "
+                    f"{per_lot * s_info.volume_min:.2f} USD, free margin {a.margin_free:.2f} USD).")
+        old_risk = p["risk_usd"]
+        p["risk_usd"] = old_risk * fit / p["lots"]
+        p["lots"] = fit
+        shrink_note = f" · risk cut to {p['risk_usd']:.2f} USD (margin limit)"
     req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": p["sym"], "volume": p["lots"], "type": p["type"], "price": p["price"],
            "sl": p["sl"], "tp": p["tp"], "deviation": int(CFG["deviation_points"]), "magic": STRATS[tag][2],
            "comment": f"SEAN {tag}"[:31], "type_time": mt5.ORDER_TIME_GTC, "type_filling": p["fill"]}
@@ -280,7 +295,7 @@ def place(sig, risk_usd, who):
         st.setdefault("flat_at", {})[str(res.order)] = flat
         save_state(st)
     return (f"PLACED: {side} {res.volume:g} {p['sym']} @ {res.price:g} · SL {p['sl']} · TP {p['tp']} · risk {p['risk_usd']:.2f} USD · "
-            f"ticket {res.order}" + (f" · closes {flat[5:16]} UTC if still open" if flat else ""))
+            f"ticket {res.order}" + shrink_note + (f" · closes {flat[5:16]} UTC if still open" if flat else ""))
 
 
 def close_at_flat_time():
@@ -574,6 +589,7 @@ def main():
     cfgs, last_err = {}, 0.0
     cfg_path = HERE / "autotrader.local.json"
     cfg_mtime = cfg_path.stat().st_mtime
+    code_mtime = Path(__file__).stat().st_mtime
     while True:
         try:
             try:                                              # settings changed on disk: reload, no restart needed
@@ -586,6 +602,11 @@ def main():
                     log.info("Settings reloaded.")
             except Exception as e:
                 log.warning("settings reload failed (%s), keeping the old settings", type(e).__name__)
+            if Path(__file__).stat().st_mtime != code_mtime:         # program updated: restart into the new version
+                log.info("Program updated on disk. Restarting into the new version...")
+                save_state(st)
+                mt5.shutdown()
+                sys.exit(0)
             try:
                 cfgs = heartbeat(st.get("last_actions"))
             except Exception as e:
