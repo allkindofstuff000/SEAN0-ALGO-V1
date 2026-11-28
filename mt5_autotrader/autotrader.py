@@ -33,7 +33,7 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.10"
+VERSION = "2.11"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -471,10 +471,12 @@ def manual_ticket(sig, risk_usd):
     return "\n".join(lines)
 
 
-def order_from_telegram(st, sid, pend, risk, smallest_lot, name):
+def order_from_telegram(st, sid, pend, risk, smallest_lot, name, checked=False):
     """Place a signal's order at the chosen risk and report it under the signal."""
     sig = pend["sig"]
-    if smallest_lot:
+    if checked:
+        pass
+    elif smallest_lot:
         mr = min_risk(sig)
         risk = mr[1] / CFG["min_lot_overshoot"] + 0.01 if mr else risk
     else:
@@ -491,6 +493,95 @@ def order_from_telegram(st, sid, pend, risk, smallest_lot, name):
     tg_say(("🟢 " if out.startswith("PLACED") else "⚠️ ") + out + f"\n(risk {risk:g} USD, chosen by {name})", reply_to=pend["msg"])
     st.setdefault("last_actions", {})[tag_of(sig)] = out
     st["pending"].pop(sid, None)
+    for k_, v_ in list((st.get("previews") or {}).items()):     # other previews of this signal are void now
+        if v_.get("sid") == sid:
+            tg("editMessageReplyMarkup", chat_id=CHAT, message_id=v_["msg"], reply_markup={"inline_keyboard": []})
+            st["previews"].pop(k_, None)
+
+
+TARGETS = [1.0, 1.5, 2.0, 3.0]
+
+
+def signal_rr(sig):
+    risk = abs(float(sig["entry_price"]) - float(sig["stop_loss"]))
+    return round(abs(float(sig["take_profit"]) - float(sig["entry_price"])) / risk, 2) if risk else 1.0
+
+
+def with_target(sig, k):
+    """Same entry and stop as the signal, target moved to k x the stop distance."""
+    e, sl = float(sig["entry_price"]), float(sig["stop_loss"])
+    d = abs(e - sl)
+    tp = e - k * d if (sig.get("direction") or "").upper() == "SELL" else e + k * d
+    return {**sig, "take_profit": round(tp, 5)}
+
+
+def preview_numbers(sig, risk):
+    """What the order would look like right now: lots, $ at stop, $ at target (after any margin cut)."""
+    p, problem = plan(sig, risk)
+    if p is None:
+        return None, problem
+    a = mt5.account_info()
+    need = mt5.order_calc_margin(p["type"], p["sym"], p["lots"], p["price"]) or 0
+    free = (a.margin_free or 0) * 0.95
+    cut = ""
+    if need > free and p["lots"]:
+        info = symbol_info(p["sym"])
+        per_lot = need / p["lots"]
+        fit = round(math.floor(free / per_lot / info.volume_step + 1e-9) * info.volume_step, 2)
+        if fit < info.volume_min:
+            return p, f"not enough margin even for the smallest lot (free margin {a.margin_free:.2f} USD)"
+        scale = fit / p["lots"]
+        p.update(lots=fit, risk_usd=p["risk_usd"] * scale, reward_usd=p["reward_usd"] * scale)
+        cut = " (cut to fit your margin)"
+        need = per_lot * fit
+    p["margin"] = need
+    p["cut"] = cut
+    return p, problem
+
+
+def preview_text(sig, risk, k):
+    tag = tag_of(sig)
+    s2 = with_target(sig, k)
+    p, problem = preview_numbers(s2, risk)
+    head = f"<b>Confirm order</b> · {STRATS[tag][0]} {sig.get('direction')} {STRATS[tag][1]}"
+    if p is None:
+        return head + f"\n⚠️ {problem}", False
+    lines = [head,
+             f"Risk you chose: <b>{risk:g} USD</b> · target 1:{k:g}" + (" (signal's own)" if abs(k - signal_rr(sig)) < 0.01 else ""),
+             f"Lot: <b>{p['lots']:g}</b>{p['cut']} · price now {p['price']}",
+             f"🔴 Stop loss {p['sl']} → <b>-{p['risk_usd']:.2f} USD</b>",
+             f"🟢 Take profit {p['tp']} → <b>+{p['reward_usd']:.2f} USD</b>",
+             f"Reward from the current price: {p['rr']:.2f} x the risk · margin used {p['margin']:.2f} USD"]
+    if problem:
+        lines.append(f"⚠️ {problem}")
+    return "\n".join(lines), problem is None
+
+
+def preview_buttons(pid, k):
+    row = [{"text": ("• " if abs(k - t) < 0.01 else "") + f"1:{t:g}", "callback_data": f"tk|{pid}|{t:g}"} for t in TARGETS]
+    return {"inline_keyboard": [[{"text": "✅ Confirm order", "callback_data": f"cf|{pid}"}], row,
+                                [{"text": "✖ Cancel", "callback_data": f"cx|{pid}"}]]}
+
+
+def show_preview(st, sid, pend, risk, smallest_lot):
+    sig = pend["sig"]
+    if smallest_lot:
+        mr = min_risk(sig)
+        risk = mr[1] / CFG["min_lot_overshoot"] + 0.01 if mr else risk
+    else:
+        alert = min_risk_alert(sig, risk)
+        if alert:
+            mr = min_risk(sig)
+            tg_say(alert + " Tap a bigger amount, or the smallest-lot button.", reply_to=pend["msg"],
+                   reply_markup=order_buttons(sid, mr[1] if mr else None))
+            return
+    k = float((CFG.get("tp_r") or {}).get(tag_of(sig)) or signal_rr(sig))
+    text, ok = preview_text(sig, risk, k)
+    pid = f"{sid[:8]}{int(time.time()) % 100000}"
+    mid = tg_say(text, reply_to=pend["msg"], reply_markup=preview_buttons(pid, k) if ok else
+                 {"inline_keyboard": [[{"text": "✖ Cancel", "callback_data": f"cx|{pid}"}]]})
+    if mid:
+        st.setdefault("previews", {})[pid] = {"sid": sid, "risk": risk, "k": k, "msg": mid}
 
 
 def handle_updates(st, cfgs):
@@ -519,6 +610,37 @@ def handle_updates(st, cfgs):
                 except Exception as e:
                     tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"Could not switch: {type(e).__name__}", show_alert=True)
                 continue
+            if kind in ("cf", "tk", "cx"):
+                pid, _, val = arg.partition("|")
+                pv = (st.get("previews") or {}).get(pid)
+                pend = st.get("pending", {}).get(pv["sid"]) if pv else None
+                if not pv or not pend:
+                    tg("answerCallbackQuery", callback_query_id=cq["id"], text="This preview is no longer active.", show_alert=True)
+                    continue
+                if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > button_minutes(tag_of(pend["sig"])):
+                    tg("answerCallbackQuery", callback_query_id=cq["id"], text="Too late: this signal expired.", show_alert=True)
+                    tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pv["msg"], reply_markup={"inline_keyboard": []})
+                    continue
+                if kind == "cx":
+                    tg("answerCallbackQuery", callback_query_id=cq["id"], text="Cancelled.")
+                    tg("editMessageText", chat_id=CHAT, message_id=pv["msg"], text="✖ Cancelled. Tap an amount under the signal to start again.")
+                    st["previews"].pop(pid, None)
+                    continue
+                if kind == "tk":
+                    try:
+                        pv["k"] = float(val)
+                    except ValueError:
+                        pass
+                    text, ok = preview_text(pend["sig"], pv["risk"], pv["k"])
+                    tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"Target 1:{pv['k']:g}")
+                    tg("editMessageText", chat_id=CHAT, message_id=pv["msg"], text=text, parse_mode="HTML",
+                       reply_markup=preview_buttons(pid, pv["k"]) if ok else {"inline_keyboard": [[{"text": "✖ Cancel", "callback_data": f"cx|{pid}"}]]})
+                    continue
+                tg("answerCallbackQuery", callback_query_id=cq["id"], text="Placing the order…")
+                tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pv["msg"], reply_markup={"inline_keyboard": []})
+                order_from_telegram(st, pv["sid"], {**pend, "sig": with_target(pend["sig"], pv["k"])}, pv["risk"], False, name, checked=True)
+                st["previews"].pop(pid, None)
+                continue
             chosen = None
             if kind == "r":
                 arg, _, amt = arg.partition("|")
@@ -546,8 +668,8 @@ def handle_updates(st, cfgs):
                     st.setdefault("ask", {})[str(qid)] = {"sid": arg, "user": user["id"]}
                 continue
             if kind in ("auto", "minl", "r"):
-                tg("answerCallbackQuery", callback_query_id=cq["id"], text="Placing the order…")
-                order_from_telegram(st, arg, pend, risk, kind == "minl", name)
+                tg("answerCallbackQuery", callback_query_id=cq["id"], text="Check the numbers, then confirm.")
+                show_preview(st, arg, pend, risk, kind == "minl")
             else:
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="Ticket posted.")
                 tg_say(manual_ticket(pend["sig"], risk), reply_to=pend["msg"])
@@ -576,7 +698,7 @@ def handle_updates(st, cfgs):
                     st["ask"].pop(str(msg["reply_to_message"]["message_id"]), None)
                     continue
                 st["ask"].pop(str(msg["reply_to_message"]["message_id"]), None)
-                order_from_telegram(st, asked["sid"], pend, amount, False, (msg.get("from") or {}).get("first_name") or "admin")
+                show_preview(st, asked["sid"], pend, amount, False)
                 continue
             text_in = (msg.get("text") or "").strip()
             cmd = text_in.split()[0].split("@")[0].lower() if text_in else ""
