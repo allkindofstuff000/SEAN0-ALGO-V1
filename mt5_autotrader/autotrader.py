@@ -33,7 +33,7 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.9"
+VERSION = "2.10"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -726,6 +726,12 @@ def main():
             except Exception as e:
                 log.warning("settings reload failed (%s), keeping the old settings", type(e).__name__)
             if Path(__file__).stat().st_mtime != code_mtime:         # program updated: restart into the new version
+                code_mtime = Path(__file__).stat().st_mtime
+                try:                                                  # only if the new code is valid
+                    compile(Path(__file__).read_text(encoding="utf-8"), __file__, "exec")
+                except SyntaxError as e:
+                    log.error("New program version has an error (line %s); staying on the running version.", e.lineno)
+                    raise Exception("skip restart")
                 log.info("Program updated on disk. Restarting into the new version...")
                 save_state(st)
                 mt5.shutdown()
