@@ -33,7 +33,7 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.6"
+VERSION = "2.7"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -61,6 +61,7 @@ log = logging.getLogger("autotrader")
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 SOUND_DIR = Path(r"C:\Program Files\MetaTrader 5\Sounds")
+MY_SOUNDS = Path(__file__).resolve().parent / "sounds"
 
 
 def sound(event):
@@ -70,7 +71,8 @@ def sound(event):
         return
     try:
         import winsound
-        winsound.PlaySound(str(SOUND_DIR / name), winsound.SND_FILENAME | winsound.SND_ASYNC)
+        f = MY_SOUNDS / name if (MY_SOUNDS / name).exists() else SOUND_DIR / name
+        winsound.PlaySound(str(f), winsound.SND_FILENAME | winsound.SND_ASYNC)
     except Exception:
         pass
 
@@ -323,6 +325,34 @@ def close_at_flat_time():
         if ok:
             flats.pop(str(pos.ticket), None)
             save_state(st)
+
+
+def watch_closes(st):
+    """Sound when any position on the account closes: take profit, stop loss, or other close."""
+    now_open = {str(p.ticket): p.symbol for p in (mt5.positions_get() or ())}
+    before = st.get("open_positions")
+    st["open_positions"] = now_open
+    if before is None:
+        return
+    for ticket, sym in before.items():
+        if ticket in now_open:
+            continue
+        deals = mt5.history_deals_get(position=int(ticket)) or ()
+        out = [d for d in deals if d.entry in (mt5.DEAL_ENTRY_OUT, mt5.DEAL_ENTRY_INOUT, mt5.DEAL_ENTRY_OUT_BY)]
+        if not out:
+            continue
+        d = out[-1]
+        pl = sum(x.profit + x.swap + x.commission for x in out)
+        if d.reason == mt5.DEAL_REASON_TP:
+            sound("tp")
+            how = "TAKE PROFIT hit"
+        elif d.reason == mt5.DEAL_REASON_SL:
+            sound("sl")
+            how = "stop loss hit"
+        else:
+            sound("tp" if pl > 0 else "closed")
+            how = "closed"
+        log.info("%s %s ticket %s: %s, P/L %.2f", "💰" if pl > 0 else "▫", sym, ticket, how, pl)
 
 
 # ── Telegram texts and handlers ──────────────────────────────────────────────
@@ -654,6 +684,7 @@ def main():
                     st["pending"].pop(sid, None)
             post_test_signal(st)
             close_at_flat_time()
+            watch_closes(st)
             save_state(st)
         except KeyboardInterrupt:
             raise
