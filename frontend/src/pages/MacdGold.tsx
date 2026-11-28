@@ -330,7 +330,7 @@ export default function MacdGold() {
 
         {/* SIGNAL HISTORY TAB */}
         {activeTab === "signals" && (
-          <div className="rounded-lg border border-border bg-card overflow-hidden">
+          <div className="rounded-lg border border-border bg-card h-full overflow-y-auto">
             <div className="px-4 py-3 border-b border-border bg-secondary/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Send className="w-3.5 h-3.5 text-muted-foreground" />
