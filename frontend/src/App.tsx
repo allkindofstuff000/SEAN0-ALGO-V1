@@ -4,15 +4,18 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 
-// Pages
-import LiveBot from "./pages/LiveBot";
-import RsiEma from "./pages/RsiEma";
-import VwapSt from "./pages/VwapSt";
-import BtcRsiEma from "./pages/BtcRsiEma";
-import MacdGold from "./pages/MacdGold";
-import Charts from "./pages/Charts";
-import NyOrb from "./pages/NyOrb";
-import Plans from "./pages/Plans";
+import { lazy, Suspense } from "react";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+
+// Pages: each one loads on first visit (smaller first download on a phone).
+const LiveBot = lazy(() => import("./pages/LiveBot"));
+const RsiEma = lazy(() => import("./pages/RsiEma"));
+const VwapSt = lazy(() => import("./pages/VwapSt"));
+const BtcRsiEma = lazy(() => import("./pages/BtcRsiEma"));
+const MacdGold = lazy(() => import("./pages/MacdGold"));
+const Charts = lazy(() => import("./pages/Charts"));
+const NyOrb = lazy(() => import("./pages/NyOrb"));
+const Plans = lazy(() => import("./pages/Plans"));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -47,7 +50,11 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
-          <Router />
+          <ErrorBoundary>
+            <Suspense fallback={<div className="h-screen h-svh bg-background" />}>
+              <Router />
+            </Suspense>
+          </ErrorBoundary>
         </WouterRouter>
         <Toaster />
       </TooltipProvider>

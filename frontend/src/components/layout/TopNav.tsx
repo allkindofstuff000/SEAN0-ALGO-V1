@@ -29,7 +29,7 @@ export function TopNav() {
 
   const linkClass = (href: string) =>
     clsx(
-      "px-3 py-2 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap",
+      "tap px-3 py-2 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap",
       location === href
         ? "text-primary border-b-2 border-primary"
         : "text-muted-foreground hover:text-foreground hover:bg-secondary/50 rounded-t-md",

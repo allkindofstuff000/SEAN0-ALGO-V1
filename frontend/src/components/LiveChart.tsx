@@ -75,6 +75,22 @@ export function LiveChart({ tf, showEMA = true, className, candlesFn, streamFn }
   const candlesRef = useRef<Candle[]>([]);
   const [ohlc, setOhlc] = useState<string>("");
   const [status, setStatus] = useState<"loading" | "live" | "error">("loading");
+  // iOS kills the stream when the tab goes to the background: reload candles + reopen it on return.
+  const [epoch, setEpoch] = useState(0);
+  useEffect(() => {
+    let hiddenAt = 0;
+    const onVis = () => {
+      if (document.visibilityState === "hidden") hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt > 5000) setEpoch((n) => n + 1);
+    };
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted) setEpoch((n) => n + 1); };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pageshow", onShow);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pageshow", onShow);
+    };
+  }, []);
 
   // Build chart once
   useEffect(() => {
@@ -92,6 +108,7 @@ export function LiveChart({ tf, showEMA = true, className, candlesFn, streamFn }
       rightPriceScale: { borderColor: "#2A2E39" },
       timeScale: { borderColor: "#2A2E39", timeVisible: true, secondsVisible: false },
       crosshair: { mode: 1 },
+      handleScroll: { vertTouchDrag: false }, // a vertical swipe scrolls the page on phones
       autoSize: true,
     });
     // Black & white candles: solid-white up, white-outlined (hollow) down —
@@ -152,6 +169,7 @@ export function LiveChart({ tf, showEMA = true, className, candlesFn, streamFn }
           tf,
           (e) => {
             if (!candleSeriesRef.current) return;
+            setStatus("live");
             try {
               if (e.type === "init" && e.candles) {
                 const arr = e.candles[tf] || Object.values(e.candles)[0];
@@ -187,7 +205,7 @@ export function LiveChart({ tf, showEMA = true, className, candlesFn, streamFn }
       cancelled = true;
       es?.close();
     };
-  }, [tf, showEMA]);
+  }, [tf, showEMA, epoch]);
 
   return (
     <div className={`relative h-full w-full ${className || ""}`}>

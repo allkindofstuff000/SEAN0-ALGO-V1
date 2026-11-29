@@ -96,7 +96,7 @@ export default function NyOrb({ symbolKey = "ETH" }: { symbolKey?: CryptoKey }) 
           setResult(res);
           setRanBalance(bal);
           const m = res.metrics;
-          toast({ title: `${sym} NY range backtest complete`, description: `${m.total_trades} trades · ${m.win_rate.toFixed(1)}% win · PF ${(m.profit_factor == null ? (m.losses ? "—" : "∞") : m.profit_factor.toFixed(2))}` });
+          toast({ title: `${sym} NY range backtest complete`, description: `${m.total_trades} trades · ${(m.win_rate ?? 0).toFixed(1)}% win · PF ${(m.profit_factor == null ? (m.losses ? "—" : "∞") : m.profit_factor.toFixed(2))}` });
         },
         onError: (e: any) => toast({ title: "Backtest failed", description: String(e.message || e), variant: "destructive" }),
       },

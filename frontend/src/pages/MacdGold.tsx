@@ -137,7 +137,7 @@ export default function MacdGold() {
         const m = res.metrics;
         toast({
           title: "Gold MACD Backtest Complete",
-          description: `${m.total_trades} trades · ${m.win_rate.toFixed(1)}% win · final $${m.ending_balance.toFixed(2)}`,
+          description: `${m.total_trades} trades · ${(m.win_rate ?? 0).toFixed(1)}% win · final $${(m.ending_balance ?? 0).toFixed(2)}`,
         });
       },
       onError: (e: any) => toast({ title: "Backtest failed", description: String(e.message || e), variant: "destructive" }),
