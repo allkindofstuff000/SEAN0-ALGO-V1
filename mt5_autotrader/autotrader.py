@@ -35,7 +35,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.20"
+VERSION = "2.21"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -902,6 +902,38 @@ def post_repost(st):
 
 
 # ── zone alerts (zone_alerts.json in this folder) ────────────────────────────
+def _cond_text(c):
+    k, v = next(iter(c.items()))
+    return {"close_above": "a 5M candle closes above", "close_below": "a 5M candle closes below",
+            "touch_above": "price reaches", "touch_below": "price drops to"}.get(k, k) + f" {float(v):g}"
+
+
+def _zone_cond(c, sym, since, px, live_touch=False):
+    """One condition on M5 candles since `since`: {"close_above": x} / {"close_below": x} (a CLOSED
+    candle ending after `since`), {"touch_above": x} / {"touch_below": x} (any high/low since then,
+    or only the live price when live_touch=True)."""
+    k, v = next(iter(c.items()))
+    v = float(v)
+    if live_touch and k.startswith("touch"):
+        return px >= v if k == "touch_above" else px <= v
+    if k == "touch_above" and px >= v or k == "touch_below" and px <= v:
+        return True
+    rates = mt5.copy_rates_range(sym, mt5.TIMEFRAME_M5, since - dt.timedelta(minutes=10),
+                                 now() + dt.timedelta(minutes=10))
+    if rates is None:
+        return False
+    t0, t_now = since.timestamp(), now().timestamp()
+    for r in rates:
+        end = float(r["time"]) + 300
+        if end <= t0:
+            continue                                   # candle finished before the alert existed
+        if k == "touch_above" and r["high"] >= v or k == "touch_below" and r["low"] <= v:
+            return True
+        if end <= t_now and (k == "close_above" and r["close"] > v or k == "close_below" and r["close"] < v):
+            return True
+    return False
+
+
 def post_zone_alerts(st):
     """Watch hand-made trade plans and post an order signal when price reaches the zone.
     File: a list of {"name", "strategy" (symbol mapping, e.g. "rsi-btc"), "direction", "zone_low",
@@ -951,12 +983,34 @@ def post_zone_alerts(st):
             log.info("zone alert cancelled (price %s hit cancel %s): %s", px, cancel, name)
             changed = True
             continue
+        if not a.get("created_utc"):
+            a["created_utc"] = now().isoformat()
+            changed = True
+        created = parse_ts(a["created_utc"])
+        void = next((c for c in (a.get("void") or []) if _zone_cond(c, sym, created, px)), None)
+        if void:
+            tg_say(f"✖ {name}: cancelled. {a.get('void_msg') or 'The plan is no longer valid (' + _cond_text(void) + ').'} No trade.")
+            log.info("zone alert void (%s): %s", _cond_text(void), name)
+            changed = True
+            continue
+        if a.get("arm") and not a.get("armed_utc"):
+            if _zone_cond(a["arm"], sym, created, px):
+                a["armed_utc"] = now().isoformat()
+                changed = True
+                tg_say(f"👀 {name}: set-up confirmed ({_cond_text(a['arm'])}). "
+                       f"Now waiting for {_cond_text(a['fire'])} to send the order buttons.", plain=True)
+                log.info("zone alert armed: %s", name)
+            keep.append(a)
+            continue
         if (sell and px >= sl) or (not sell and px <= sl):
             tg_say(f"✖ {name}: cancelled. Price {px:g} is already past the stop {sl:g}. No trade.")
             log.info("zone alert cancelled (price past stop): %s", name)
             changed = True
             continue
-        hit = px >= float(a["zone_low"]) if sell else px <= float(a["zone_high"])
+        if a.get("fire"):
+            hit = _zone_cond(a["fire"], sym, parse_ts(a.get("armed_utc")) or created, px, live_touch=True)
+        else:
+            hit = px >= float(a["zone_low"]) if sell else px <= float(a["zone_high"])
         if not hit:
             keep.append(a)
             continue
@@ -967,10 +1021,11 @@ def post_zone_alerts(st):
                "_risk_usd": risk, "_zone": name}
         sid = "zn" + sig_id(sig)[:10]
         dist = abs(px - sl)
-        lines = [f"🎯 {name}: PRICE IS IN THE {'SELL' if sell else 'BUY'} ZONE",
-                 f"{'🔴 SELL' if sell else '🟢 BUY'} {sym}  ·  now {px:g}",
-                 f"Zone: {float(a['zone_low']):g} – {float(a['zone_high']):g}",
-                 f"SL: {sl:g}  ({dist:.0f} points)",
+        lines = [f"🎯 {name}: " + (a.get("title") or f"PRICE IS IN THE {'SELL' if sell else 'BUY'} ZONE"),
+                 f"{'🔴 SELL' if sell else '🟢 BUY'} {sym}  ·  now {px:g}"]
+        if a.get("zone_low") is not None and a.get("zone_high") is not None:
+            lines.append(f"Zone: {float(a['zone_low']):g} – {float(a['zone_high']):g}")
+        lines += [f"SL: {sl:g}  ({dist:.0f} points)",
                  f"TP: {tp:g}  (1:{abs(tp - px) / dist:.1f})" if dist else f"TP: {tp:g}"]
         if a.get("tp1"):
             lines.append(f"TP1: {float(a['tp1']):g}  → take half there and move the SL to entry")
