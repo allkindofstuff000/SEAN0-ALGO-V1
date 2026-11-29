@@ -35,7 +35,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.18"
+VERSION = "2.19"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -93,6 +93,11 @@ def sound(event):
 def button_minutes(tag):
     v = CFG["button_valid_minutes"]
     return float(v.get(tag, v.get("default", 10))) if isinstance(v, dict) else float(v)
+
+
+def pend_minutes(pend):
+    """How long a posted signal's buttons stay valid (a zone alert can set its own time)."""
+    return float(pend.get("minutes") or button_minutes(tag_of(pend["sig"])))
 
 
 def now():
@@ -474,11 +479,13 @@ def signal_text(sig, header, risk_usd):
             f"Risk per order: {risk_usd:g} USD")
 
 
-def order_buttons(sid, min_lot_usd=None):
+def order_buttons(sid, min_lot_usd=None, first=None):
     amounts = CFG.get("risk_buttons") or [5, 10, 20, 40]
     rows = [[{"text": f"${a:g}", "callback_data": f"r|{sid}|{a:g}"} for a in amounts],
             [{"text": "✏️ Other amount", "callback_data": f"rc|{sid}"},
              {"text": "✍️ Order manually", "callback_data": f"man|{sid}"}]]
+    if first:                                   # one big button for the planned risk on top
+        rows.insert(0, [{"text": f"✅ Order with ${first:g} risk", "callback_data": f"r|{sid}|{first:g}"}])
     if min_lot_usd:
         rows.append([{"text": f"Order smallest lot (risk {min_lot_usd:.2f} USD)", "callback_data": f"minl|{sid}"}])
     return {"inline_keyboard": rows}
@@ -620,7 +627,7 @@ def show_preview(st, sid, pend, risk, smallest_lot):
             tg_say(alert + " Tap a bigger amount, or the smallest-lot button.", reply_to=pend["msg"],
                    reply_markup=order_buttons(sid, mr[1] if mr else None))
             return
-    k = float((CFG.get("tp_r") or {}).get(tag_of(sig)) or signal_rr(sig))
+    k = signal_rr(sig) if sig.get("_zone") else float((CFG.get("tp_r") or {}).get(tag_of(sig)) or signal_rr(sig))
     text, ok = preview_text(sig, risk, k)
     pid = f"{sid[:8]}{int(time.time()) % 100000}"
     mid = tg_say(text, reply_to=pend["msg"], reply_markup=preview_buttons(pid, k) if ok else
@@ -662,7 +669,7 @@ def handle_updates(st, cfgs):
                 if not pv or not pend:
                     tg("answerCallbackQuery", callback_query_id=cq["id"], text="This preview is no longer active.", show_alert=True)
                     continue
-                if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > button_minutes(tag_of(pend["sig"])):
+                if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > pend_minutes(pend):
                     tg("answerCallbackQuery", callback_query_id=cq["id"], text="Too late: this signal expired.", show_alert=True)
                     tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pv["msg"], reply_markup={"inline_keyboard": []})
                     continue
@@ -697,7 +704,7 @@ def handle_updates(st, cfgs):
             if kind not in ("auto", "man", "minl", "r", "rc") or not pend:
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="This signal is no longer active.", show_alert=True)
                 continue
-            if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > button_minutes(tag_of(pend["sig"])):
+            if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > pend_minutes(pend):
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="Too late: this signal expired.", show_alert=True)
                 tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})
                 st["pending"].pop(arg, None)
@@ -738,7 +745,7 @@ def handle_updates(st, cfgs):
                 if not 1 <= amount <= 500:
                     tg_say("Please reply with a number between 1 and 500, e.g. 15", reply_to=msg["message_id"])
                     continue
-                if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > button_minutes(tag_of(pend["sig"])):
+                if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > pend_minutes(pend):
                     tg_say("Too late: this signal expired.", reply_to=msg["message_id"])
                     st["ask"].pop(str(msg["reply_to_message"]["message_id"]), None)
                     continue
@@ -894,6 +901,95 @@ def post_repost(st):
     sound("signal")
 
 
+# ── zone alerts (zone_alerts.json in this folder) ────────────────────────────
+def post_zone_alerts(st):
+    """Watch hand-made trade plans and post an order signal when price reaches the zone.
+    File: a list of {"name", "strategy" (symbol mapping, e.g. "rsi-btc"), "direction", "zone_low",
+    "zone_high", "stop_loss", "take_profit", "tp1" (optional), "cancel_price" (optional: plan is
+    void if price gets there first), "risk_usd", "expires_utc", "valid_minutes"}.
+    SELL triggers when the bid rises to zone_low or higher (still below the stop); BUY when the ask
+    falls to zone_high or lower (still above the stop). Each alert fires once and is removed.
+    The order itself still goes through the usual preview + Confirm, at the live price."""
+    f = HERE / "zone_alerts.json"
+    if not f.exists():
+        return
+    try:
+        alerts = json.loads(f.read_text(encoding="utf-8") or "[]")
+    except Exception as e:
+        if time.time() - st.get("_zone_warn", 0) > 600:
+            st["_zone_warn"] = time.time()
+            log.warning("zone_alerts.json could not be read (%s)", type(e).__name__)
+        return
+    keep, changed = [], False
+    for a in alerts:
+        tag = a.get("strategy")
+        if tag not in STRATS:
+            changed = True
+            continue
+        name = a.get("name") or f"{STRATS[tag][1]} {a.get('direction')} zone"
+        sell = (a.get("direction") or "").upper() == "SELL"
+        sl, tp = float(a["stop_loss"]), float(a["take_profit"])
+        exp = parse_ts(a.get("expires_utc"))
+        if exp and now() > exp:
+            tg_say(f"⌛ {name}: expired. Price never reached the zone, no trade.")
+            log.info("zone alert expired: %s", name)
+            changed = True
+            continue
+        sym = sym_of(tag)
+        tick = None if BB.handles(tag) else mt5.symbol_info_tick(sym)
+        if tick is None or not tick.bid:
+            keep.append(a)
+            continue
+        px = tick.bid if sell else tick.ask
+        cancel = a.get("cancel_price")
+        if cancel is not None and ((sell and px <= float(cancel)) or (not sell and px >= float(cancel))):
+            tg_say(f"✖ {name}: cancelled. Price reached {float(cancel):g} before the zone, the move is gone. No trade.")
+            log.info("zone alert cancelled (price %s hit cancel %s): %s", px, cancel, name)
+            changed = True
+            continue
+        if (sell and px >= sl) or (not sell and px <= sl):
+            tg_say(f"✖ {name}: cancelled. Price {px:g} is already past the stop {sl:g}. No trade.")
+            log.info("zone alert cancelled (price past stop): %s", name)
+            changed = True
+            continue
+        hit = px >= float(a["zone_low"]) if sell else px <= float(a["zone_high"])
+        if not hit:
+            keep.append(a)
+            continue
+        stamp = now()
+        risk = float(a.get("risk_usd") or 10)
+        sig = {"strategy": tag, "direction": "SELL" if sell else "BUY", "entry_price": round(px, 2),
+               "stop_loss": sl, "take_profit": tp, "candle_time_utc": stamp.isoformat(), "sent_at": stamp.isoformat(),
+               "_risk_usd": risk, "_zone": name}
+        sid = "zn" + sig_id(sig)[:10]
+        dist = abs(px - sl)
+        lines = [f"🎯 {name}: PRICE IS IN THE {'SELL' if sell else 'BUY'} ZONE",
+                 f"{'🔴 SELL' if sell else '🟢 BUY'} {sym}  ·  now {px:g}",
+                 f"Zone: {float(a['zone_low']):g} – {float(a['zone_high']):g}",
+                 f"SL: {sl:g}  ({dist:.0f} points)",
+                 f"TP: {tp:g}  (1:{abs(tp - px) / dist:.1f})" if dist else f"TP: {tp:g}"]
+        if a.get("tp1"):
+            lines.append(f"TP1: {float(a['tp1']):g}  → take half there and move the SL to entry")
+        if a.get("note"):
+            lines.append(str(a["note"]))
+        lines.append(f"Tap ✅ to order with {risk:g} USD risk, check the numbers, then Confirm. "
+                     f"Buttons valid {float(a.get('valid_minutes') or 15):g} min.")
+        mid = tg_say("\n".join(lines), reply_markup=order_buttons(sid, None, first=risk), plain=True)
+        if mid:
+            st["pending"][sid] = {"msg": mid, "sig": sig, "posted": stamp.isoformat(),
+                                  "minutes": float(a.get("valid_minutes") or 15)}
+            sound("signal")
+            log.info("zone alert fired: %s at %s (SL %s TP %s, risk %s USD)", name, px, sl, tp, risk)
+            changed = True
+            continue
+        keep.append(a)                                  # Telegram failed: try again next cycle
+    if changed:
+        if keep:
+            f.write_text(json.dumps(keep, indent=1), encoding="utf-8")
+        else:
+            f.unlink(missing_ok=True)
+
+
 # ── main loop ────────────────────────────────────────────────────────────────
 _LOCK = None
 
@@ -1020,11 +1116,12 @@ def main():
                             tg_say(alert, reply_to=mid)
                     st["last_actions"][tag] = f"signal {sig.get('direction')} posted with buttons" + (" (below minimum risk)" if alert else "")
             for sid, pend in list(st["pending"].items()):       # remove expired buttons
-                if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > button_minutes(tag_of(pend["sig"])):
+                if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > pend_minutes(pend):
                     tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})
                     st["pending"].pop(sid, None)
             post_test_signal(st)
             post_repost(st)
+            post_zone_alerts(st)
             for key, d in list(_STASH.items()):              # merge what helpers recorded
                 st.setdefault(key, {}).update(d)
             _STASH.clear()
