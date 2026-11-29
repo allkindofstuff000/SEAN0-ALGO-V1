@@ -177,3 +177,10 @@ editing.
   BREAKEVEN, or CANCELLED / EXPIRED / MISSED / REPLACED / NOT_TAKEN (drawn only).
 - Server stores them in `/opt/sean0algo/state_plans.json`; `GET /api/plans`; dashboard page `/plans`
   (`Plans.tsx`) with the **MY PLANS** button first in the navbar (active-plan count badge).
+- **Trade journal PDF** (`mt5_autotrader/journal.py`): when a plan trade closes the program builds a 2-page journal
+  (trade card, chart, candle-measured checklist, mistakes/lessons, analysis, timeline), sends it to Telegram and
+  uploads it (`POST /api/plans/{id}/journal`, stored in `/opt/sean0algo/journals/`, `GET /api/plans/{id}/journal.pdf`).
+  Rebuild with review notes: drop `mt5_autotrader/journal_request.json` = `{"plan_id": "...", "notes": "..."}`.
+- Plan safety settings (per plan or global in autotrader.local.json): min_rr_live / plan_min_rr_live (1.2),
+  max_entry_slip, max_spread, fire_max_age_min (10), valid_from_utc, paused / plans_paused,
+  plan_max_fires_per_day (3), TP1 management tp1_close_pct / plan_tp1_close_pct (50) + be_at_tp1 / plan_be_at_tp1 (true).

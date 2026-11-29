@@ -278,6 +278,8 @@ export type TradePlan = {
   result?: { outcome: string; pnl?: number | null; exit_price?: number; how?: string; closed_at?: string; hypothetical?: boolean };
   last_price?: number | null;
   last_price_at?: string | null;
+  journal?: { url: string; at?: string; bytes?: number } | null;
+  journal_notes?: string;
   settings?: { min_rr_live?: number; max_entry_slip?: number; fire_max_age_min?: number; max_spread?: number;
     tp1_close_pct?: number; be_at_tp1?: boolean; paused?: boolean; valid_from_utc?: string };
 };

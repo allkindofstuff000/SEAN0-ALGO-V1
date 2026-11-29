@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { clsx } from "clsx";
-import { ChevronDown, ChevronRight, Crosshair, Radio } from "lucide-react";
+import { ChevronDown, ChevronRight, Crosshair, FileText, Radio } from "lucide-react";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { Badge } from "@/components/ui/badge";
 import { usePlans } from "@/hooks/use-trading-data";
-import type { PlanCondition, TradePlan } from "@/lib/api";
+import { apiUrl, type PlanCondition, type TradePlan } from "@/lib/api";
 import { fmtLocal, toUtcDate, TZ_LABEL } from "@/lib/tz";
 
 // Own analysis: trade plans we made in chat and set as Telegram zone alerts. The PC program watches
@@ -147,6 +147,12 @@ function PlanCard({ p, featured }: { p: TradePlan; featured?: boolean }) {
         <span className="text-[11px] font-mono text-muted-foreground shrink-0">{p.symbol}</span>
         <div className="flex-1" />
         <span className="text-[11px] text-muted-foreground font-mono shrink-0">{fmtLocal(p.created_utc)}</span>
+        {p.journal?.url && <FileText className="w-3.5 h-3.5 text-muted-foreground shrink-0" aria-label="journal available" />}
+        {p.result?.pnl != null && !p.result.hypothetical && (
+          <span className={clsx("text-[11px] font-mono font-bold shrink-0", p.result.pnl > 0 ? "text-accent" : p.result.pnl < 0 ? "text-destructive" : "text-muted-foreground")}>
+            {p.result.pnl > 0 ? "+" : ""}{p.result.pnl.toFixed(2)}
+          </span>
+        )}
         <Badge variant="outline" className={clsx("text-[10px] font-bold px-2 shrink-0", st.cls)} title={st.hint}>
           {st.label}
         </Badge>
@@ -194,6 +200,21 @@ function PlanCard({ p, featured }: { p: TradePlan; featured?: boolean }) {
               {p.result?.hypothetical && <span className="text-muted-foreground"> (what would have happened, no money involved)</span>}
               {p.result?.pnl != null && <span className="font-mono font-semibold"> · P/L {p.result.pnl > 0 ? "+" : ""}{p.result.pnl.toFixed(2)} USD</span>}
             </div>
+          )}
+
+          {p.journal?.url && (
+            <a
+              href={apiUrl(p.journal.url)}
+              target="_blank"
+              rel="noopener"
+              className={clsx(
+                "tap inline-flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-bold",
+                p.status === "LOSS" ? "border-destructive/40 text-destructive bg-destructive/10" : "border-primary/40 text-primary bg-primary/10",
+              )}
+            >
+              <FileText className="w-4 h-4" />
+              {p.status === "LOSS" ? "Download loss journal (PDF): why it lost + lessons" : "Download trade journal (PDF)"}
+            </a>
           )}
 
           {p.analysis && (

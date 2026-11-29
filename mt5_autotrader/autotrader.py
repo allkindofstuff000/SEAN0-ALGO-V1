@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.27"
+VERSION = "2.28"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -413,6 +413,7 @@ def watch_closes(st):
             res = "WIN" if pl > band else ("LOSS" if pl < -band else "BREAKEVEN")
             plan_event(pid, res, f"Trade closed: {how} at {d.price:g}, P/L {pl:+.2f} USD.",
                        result={"outcome": res, "pnl": round(pl, 2), "exit_price": d.price, "how": how, "closed_at": now().isoformat()})
+            plan_journal(pid)
     st["open_positions"] = now_open
 
 
@@ -1183,6 +1184,51 @@ def plans_manage_tp1():
         log.info("%s: %s", p.get("name"), msg)
 
 
+def plan_journal(pid, notes=None):
+    """Build the trade-journal PDF of a closed plan trade, send it to the group and upload it to the dashboard."""
+    p = plans().get(pid)
+    if p is None:
+        return
+    if notes:
+        p["journal_notes"] = notes
+        _PLANS_DIRTY.add(pid)
+        plans_save()
+    try:
+        import journal as JR
+        pdf = JR.build(p)
+        res = (p.get("result") or {}).get("outcome") or p.get("status")
+        pnl = (p.get("result") or {}).get("pnl")
+        cap = (f"📓 Trade journal: {p.get('name')} · {res}" + (f" {pnl:+.2f} USD" if pnl is not None else "")
+               + (" Why it lost, the checklist and lessons are inside." if res == "LOSS" else ""))
+        try:
+            JR.send_telegram(CFG, pdf, cap)
+        except Exception as e:
+            log.warning("journal: telegram send failed (%s)", type(e).__name__)
+        try:
+            JR.upload(CFG, pid, pdf)
+            plan_event(pid, None, "Trade journal PDF created (download it on the My Plans page).", kind="journal")
+        except Exception as e:
+            log.warning("journal: upload failed (%s)", type(e).__name__)
+        log.info("journal written: %s", pdf)
+    except Exception as e:
+        log.exception("journal for %s failed: %s", pid, e)
+
+
+def journal_requests():
+    """journal_request.json = {"plan_id": "...", "notes": "optional review notes"}: (re)build that journal."""
+    f = HERE / "journal_request.json"
+    if not f.exists():
+        return
+    try:
+        req = json.loads(f.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    finally:
+        f.unlink(missing_ok=True)
+    if req.get("plan_id") in plans():
+        plan_journal(req["plan_id"], req.get("notes"))
+
+
 def _alerts_merge_write(handled, removed):
     """Write the alert file without losing edits made while we were busy: re-read it, replace only the
     entries we changed (matched by their original key), drop the ones that finished, keep everything else."""
@@ -1477,7 +1523,7 @@ def main():
     cfgs, last_err = {}, 0.0
     cfg_path = HERE / "autotrader.local.json"
     cfg_mtime = cfg_path.stat().st_mtime
-    code_files = [Path(__file__), HERE / "bybit_broker.py"]
+    code_files = [Path(__file__), HERE / "bybit_broker.py", HERE / "journal.py"]
     code_mtime = max(f.stat().st_mtime for f in code_files)
     while True:
         try:
@@ -1565,6 +1611,7 @@ def main():
             post_zone_alerts(st)
             plans_check_orders(st)
             plans_manage_tp1()
+            journal_requests()
             plans_sync()
             for key, d in list(_STASH.items()):              # merge what helpers recorded
                 st.setdefault(key, {}).update(d)

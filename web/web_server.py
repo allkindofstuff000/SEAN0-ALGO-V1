@@ -1966,7 +1966,7 @@ _PLANS_LOCK = threading.Lock()
 _PLANS_MAX = 500
 _PLAN_FIELDS = {"id", "name", "symbol", "strategy", "direction", "status", "status_text", "created_utc", "updated_utc",
                 "expires_utc", "group", "risk_usd", "levels", "conditions", "analysis", "note", "events", "signal",
-                "order", "result", "last_price", "last_price_at", "source", "settings", "armed_utc"}
+                "order", "result", "last_price", "last_price_at", "source", "settings", "armed_utc", "journal_notes"}
 
 
 def _plans_load() -> dict[str, Any]:
@@ -1994,6 +1994,8 @@ def api_plans_sync(req: PlansSync, request: Request) -> dict[str, Any]:
             if not pid:
                 continue
             clean = {k: v for k, v in p.items() if k in _PLAN_FIELDS}
+            if "journal" in (data.get(pid) or {}):        # the PDF link is set by the server, keep it
+                clean["journal"] = data[pid]["journal"]
             if len(_json.dumps(clean)) > 40_000:          # keep one plan small
                 clean["events"] = (clean.get("events") or [])[-40:]
                 clean["analysis"] = str(clean.get("analysis") or "")[:6000]
@@ -2006,6 +2008,59 @@ def api_plans_sync(req: PlansSync, request: Request) -> dict[str, Any]:
         tmp.write_text(_json.dumps(data), encoding="utf-8")
         tmp.replace(_PLANS_FILE)
     return {"ok": True, "stored": n}
+
+
+_JOURNAL_DIR = Path(__file__).resolve().parent.parent / "journals"
+
+
+class PlanJournal(BaseModel):
+    pdf_b64: str
+
+
+def _safe_plan_id(plan_id: str) -> str:
+    if not plan_id or len(plan_id) > 80 or not all(ch.isalnum() or ch in "-_" for ch in plan_id):
+        raise HTTPException(status_code=400, detail="bad plan id")
+    return plan_id
+
+
+@app.post("/api/plans/{plan_id}/journal", tags=["plans"])
+def api_plan_journal_upload(plan_id: str, req: PlanJournal, request: Request) -> dict[str, Any]:
+    """The PC program uploads the trade-journal PDF of a closed plan trade."""
+    key = os.getenv("AUTOTRADE_PLACER_KEY", "").strip()
+    given = (request.headers.get("x-placer-key") or "").strip()
+    if not key or not _hmac.compare_digest(given.encode(), key.encode()):
+        raise HTTPException(status_code=403, detail="bad placer key")
+    pid = _safe_plan_id(plan_id)
+    import base64 as _b64
+    try:
+        pdf = _b64.b64decode(req.pdf_b64, validate=True)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="bad pdf data")
+    if not pdf.startswith(b"%PDF") or len(pdf) > 8_000_000:
+        raise HTTPException(status_code=400, detail="not a PDF or too big")
+    _JOURNAL_DIR.mkdir(exist_ok=True)
+    tmp = _JOURNAL_DIR / f"{pid}.tmp"
+    tmp.write_bytes(pdf)
+    tmp.replace(_JOURNAL_DIR / f"{pid}.pdf")
+    with _PLANS_LOCK:
+        data = _plans_load()
+        if pid in data:
+            data[pid]["journal"] = {"url": f"/api/plans/{pid}/journal.pdf",
+                                    "at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"), "bytes": len(pdf)}
+            t = _PLANS_FILE.with_suffix(".tmp")
+            t.write_text(_json.dumps(data), encoding="utf-8")
+            t.replace(_PLANS_FILE)
+    return {"ok": True, "url": f"/api/plans/{pid}/journal.pdf"}
+
+
+@app.get("/api/plans/{plan_id}/journal.pdf", tags=["plans"])
+def api_plan_journal_pdf(plan_id: str):
+    pid = _safe_plan_id(plan_id)
+    f = _JOURNAL_DIR / f"{pid}.pdf"
+    if not f.exists():
+        raise HTTPException(status_code=404, detail="no journal for this plan yet")
+    return FileResponse(str(f), media_type="application/pdf", filename=f"journal-{pid}.pdf",
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/plans", tags=["plans"])
