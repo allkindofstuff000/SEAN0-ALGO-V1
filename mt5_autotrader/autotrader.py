@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.22"
+VERSION = "2.23"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -1088,6 +1088,14 @@ def post_zone_alerts(st):
         had_id = bool(a.get("id"))
         plan_register(a, sym)
         changed = changed or not had_id
+        rec = plans().get(a["id"])
+        if rec is not None:                              # analysis / group edited in the alert file: refresh the plan
+            upd = {k: a[k] for k in ("analysis", "group", "note") if a.get(k) is not None and rec.get(k) != a[k]}
+            if upd:
+                rec.update(upd)
+                rec["updated_utc"] = now().isoformat()
+                _PLANS_DIRTY.add(a["id"])
+                plans_save()
         name = a.get("name") or f"{STRATS[tag][1]} {a.get('direction')} zone"
         if a.get("group") and a["group"] in fired_groups:    # one alert of this group already fired
             drop(a, "REPLACED", f"Not needed: {fired_names[a['group']]} fired first (same group).")
