@@ -35,7 +35,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.17"
+VERSION = "2.18"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -811,8 +811,15 @@ def post_test_signal(st):
     finally:
         f.unlink(missing_ok=True)
     tag = t.get("strategy", "rsi-btc")
-    sym = STRATS[tag][1]
-    tick = mt5.symbol_info_tick(sym)
+    sym = sym_of(tag)
+    if BB.handles(tag):
+        try:
+            bt = BB.ticker(sym)
+        except Exception:
+            bt = None
+        tick = type("T", (), {"bid": bt[0], "ask": bt[1]})() if bt else None
+    else:
+        tick = mt5.symbol_info_tick(sym)
     if tick is None or not tick.bid:
         log.warning("test signal: no price for %s", sym)
         return
