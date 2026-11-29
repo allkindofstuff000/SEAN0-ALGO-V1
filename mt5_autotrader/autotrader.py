@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.24"
+VERSION = "2.25"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -375,10 +375,14 @@ def close_at_flat_time(st):
 
 def watch_closes(st):
     """Sound when any position on the account closes: take profit, stop loss, or other close."""
-    now_open = {str(p.ticket): p.symbol for p in (mt5.positions_get() or ())}
+    positions = mt5.positions_get()
+    if positions is None:                                # MT5 not answering: decide nothing this cycle
+        return
+    now_open = {str(p.ticket): p.symbol for p in positions}
     before = st.get("open_positions")
-    st["open_positions"] = now_open
+    retry = st.setdefault("close_retry", {})
     if before is None:
+        st["open_positions"] = now_open
         return
     for ticket, sym in before.items():
         if ticket in now_open:
@@ -386,7 +390,11 @@ def watch_closes(st):
         deals = mt5.history_deals_get(position=int(ticket)) or ()
         out = [d for d in deals if d.entry in (mt5.DEAL_ENTRY_OUT, mt5.DEAL_ENTRY_INOUT, mt5.DEAL_ENTRY_OUT_BY)]
         if not out:
+            retry[ticket] = retry.get(ticket, 0) + 1
+            if retry[ticket] <= 60:                       # history not loaded yet: look again next cycles
+                now_open[ticket] = sym
             continue
+        retry.pop(ticket, None)
         d = out[-1]
         pl = sum(x.profit + x.swap + x.commission for x in out)
         if d.reason == mt5.DEAL_REASON_TP:
@@ -401,9 +409,11 @@ def watch_closes(st):
         log.info("%s %s ticket %s: %s, P/L %.2f", "💰" if pl > 0 else "▫", sym, ticket, how, pl)
         pid = plan_for_ticket(ticket)
         if pid:
-            res = "WIN" if pl > 0.005 else ("LOSS" if pl < -0.005 else "BREAKEVEN")
+            band = 0.1 * float((plans()[pid].get("order") or {}).get("risk_usd") or 1)   # stop at entry = breakeven
+            res = "WIN" if pl > band else ("LOSS" if pl < -band else "BREAKEVEN")
             plan_event(pid, res, f"Trade closed: {how} at {d.price:g}, P/L {pl:+.2f} USD.",
                        result={"outcome": res, "pnl": round(pl, 2), "exit_price": d.price, "how": how, "closed_at": now().isoformat()})
+    st["open_positions"] = now_open
 
 
 def bybit_closed(r, how, pnl):
@@ -921,25 +931,40 @@ def _cond_text(c):
             "touch_above": "price reaches", "touch_below": "price drops to"}.get(k, k) + f" {float(v):g}"
 
 
-def _zone_cond(c, sym, since, px, live_touch=False):
-    """One condition on M5 candles since `since`: {"close_above": x} / {"close_below": x} (a CLOSED
-    candle ending after `since`), {"touch_above": x} / {"touch_below": x} (any high/low since then,
-    or only the live price when live_touch=True)."""
+def _cond_ok(c):
+    """A condition is one {kind: price} pair with a known kind."""
+    if not isinstance(c, dict) or len(c) != 1:
+        return False
+    k, v = next(iter(c.items()))
+    try:
+        float(v)
+    except (TypeError, ValueError):
+        return False
+    return k in ("close_above", "close_below", "touch_above", "touch_below")
+
+
+def _zone_cond(c, sym, since, px, live_touch=False, max_age_min=None):
+    """One condition on M5 candles since `since`: {"close_above": x} / {"close_below": x} (a CLOSED candle
+    that STARTED at or after `since`), {"touch_above": x} / {"touch_below": x} (the live price, or a high/low
+    of a candle that started at or after `since`; live_touch=True = live price only).
+    max_age_min: only candles that ended within the last N minutes count (no late fire after the PC was off).
+    The broker's server time is UTC (checked at start-up)."""
     k, v = next(iter(c.items()))
     v = float(v)
-    if live_touch and k.startswith("touch"):
-        return px >= v if k == "touch_above" else px <= v
     if k == "touch_above" and px >= v or k == "touch_below" and px <= v:
         return True
-    rates = mt5.copy_rates_range(sym, mt5.TIMEFRAME_M5, since - dt.timedelta(minutes=10),
-                                 now() + dt.timedelta(minutes=10))
+    if live_touch and k.startswith("touch"):
+        return False
+    rates = mt5.copy_rates_range(sym, mt5.TIMEFRAME_M5, since - dt.timedelta(minutes=10), now() + dt.timedelta(minutes=10))
     if rates is None:
         return False
     t0, t_now = since.timestamp(), now().timestamp()
+    oldest = t_now - max_age_min * 60 if max_age_min else 0
     for r in rates:
-        end = float(r["time"]) + 300
-        if end <= t0:
-            continue                                   # candle finished before the alert existed
+        start = float(r["time"])
+        end = start + 300
+        if start < t0 - 1 or end < oldest:
+            continue                                   # candle began before the plan existed / too old
         if k == "touch_above" and r["high"] >= v or k == "touch_below" and r["low"] <= v:
             return True
         if end <= t_now and (k == "close_above" and r["close"] > v or k == "close_below" and r["close"] < v):
@@ -949,9 +974,11 @@ def _zone_cond(c, sym, since, px, live_touch=False):
 
 # ── trade plans: history of every zone alert, synced to the dashboard (/plans) ─────────────
 PLANS_FILE = HERE / "plans.json"
+ZONES_FILE = HERE / "zone_alerts.json"
 _PLANS = None
 _PLANS_DIRTY = set()
 _PLANS_SYNC_ALL = [True]          # push every plan once after each start
+ACTIVE = {"WAITING", "CONFIRMED"}
 FINAL = {"WIN", "LOSS", "BREAKEVEN", "CANCELLED", "EXPIRED", "MISSED", "REPLACED", "NOT_TAKEN"}
 
 
@@ -959,23 +986,54 @@ def plans():
     global _PLANS
     if _PLANS is None:
         try:
-            _PLANS = json.loads(PLANS_FILE.read_text(encoding="utf-8"))
+            _PLANS = json.loads(PLANS_FILE.read_text(encoding="utf-8")) if PLANS_FILE.exists() else {}
         except Exception:
+            bad = PLANS_FILE.with_suffix(f".corrupt-{int(time.time())}")
+            try:
+                PLANS_FILE.replace(bad)                  # keep the broken file instead of overwriting history
+            except OSError:
+                pass
+            log.error("plans.json was unreadable; moved to %s and started a new one", bad.name)
             _PLANS = {}
     return _PLANS
 
 
+def _write_json(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    for _ in range(5):                                   # Windows: the file can be open in an editor for a moment
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            time.sleep(0.2)
+    tmp.replace(path)
+
+
 def plans_save():
-    tmp = PLANS_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(plans(), indent=1), encoding="utf-8")
-    tmp.replace(PLANS_FILE)
+    _write_json(PLANS_FILE, plans())
 
 
 def plan_id_for(a):
+    """Stable id from the plan's content, so a lost id field never creates a second plan."""
     if not a.get("id"):
+        key = "|".join(str(a.get(k)) for k in ("name", "strategy", "direction", "stop_loss", "take_profit"))
         slug = "".join(ch if ch.isalnum() else "-" for ch in (a.get("name") or "plan").lower()).strip("-")[:40]
-        a["id"] = f"{now():%Y%m%d-%H%M%S}-{slug}"
+        a["id"] = f"{slug}-{hashlib.sha1(key.encode()).hexdigest()[:8]}"
     return a["id"]
+
+
+def _levels(a):
+    return {k: a.get(k) for k in ("zone_low", "zone_high", "entry", "stop_loss", "take_profit", "tp1") if a.get(k) is not None}
+
+
+def _conds(a):
+    return {k: a.get(k) for k in ("arm", "fire", "void", "cancel_price") if a.get(k) is not None}
+
+
+def _settings(a):
+    keys = ("min_rr_live", "max_entry_slip", "fire_max_age_min", "max_spread", "tp1_close_pct", "be_at_tp1", "paused", "valid_from_utc")
+    return {k: a.get(k) for k in keys if a.get(k) is not None}
 
 
 def plan_register(a, sym):
@@ -983,14 +1041,13 @@ def plan_register(a, sym):
     pid = plan_id_for(a)
     if pid in plans():
         return pid
-    lv = {k: a.get(k) for k in ("zone_low", "zone_high", "entry", "stop_loss", "take_profit", "tp1")}
     plans()[pid] = {
         "id": pid, "name": a.get("name"), "symbol": sym, "strategy": a.get("strategy"),
         "direction": (a.get("direction") or "").upper(), "status": "WAITING",
         "status_text": "Waiting for price", "created_utc": a.get("created_utc") or now().isoformat(),
         "updated_utc": now().isoformat(), "expires_utc": a.get("expires_utc"), "group": a.get("group"),
-        "risk_usd": a.get("risk_usd") or CFG.get("plan_risk_usd") or 25, "levels": {k: v for k, v in lv.items() if v is not None},
-        "conditions": {k: a.get(k) for k in ("arm", "fire", "void", "cancel_price") if a.get(k) is not None},
+        "risk_usd": a.get("risk_usd") or CFG.get("plan_risk_usd") or 25, "levels": _levels(a),
+        "conditions": _conds(a), "settings": _settings(a),
         "analysis": a.get("analysis") or "", "note": a.get("note") or "", "source": a.get("source") or "zone alert",
         "events": [{"t": now().isoformat(), "kind": "created", "text": "Plan created and watched by the PC program."}],
     }
@@ -1048,151 +1105,315 @@ def plan_for_ticket(ticket):
     return None
 
 
+def _plan_tick(tag, sym):
+    """(bid, ask, age_seconds) for the plan's symbol, from Bybit or MT5; None when there is no price."""
+    if BB.handles(tag):
+        try:
+            bt = BB.ticker(sym)
+        except Exception:
+            bt = None
+        return (bt[0], bt[1], 0.0) if bt else None
+    t = mt5.symbol_info_tick(sym)
+    if t is None or not t.bid:
+        return None
+    return t.bid, t.ask, max(0.0, time.time() - float(t.time))
+
+
+def plans_check_orders(st):
+    """Signals whose buttons are gone without an order (expired, rejected, failed) become MISSED."""
+    for pid, p in list(plans().items()):
+        if p.get("status") != "SIGNAL_SENT":
+            continue
+        sid = (p.get("signal") or {}).get("sid")
+        if sid and sid in st.get("pending", {}):
+            continue
+        sent = parse_ts((p.get("signal") or {}).get("at"))
+        if sent and (now() - sent).total_seconds() < 60:
+            continue
+        plan_event(pid, "MISSED", "The order buttons are gone and no order was placed (expired, rejected or failed).")
+
+
+def plans_manage_tp1():
+    """Plans with tp1_close_pct / be_at_tp1: when TP1 trades, close part of the position and move the stop to entry."""
+    for pid, p in list(plans().items()):
+        if p.get("status") != "ORDER_PLACED" or (p.get("order") or {}).get("tp1_done"):
+            continue
+        s_ = p.get("settings") or {}
+        pct, be = float(s_.get("tp1_close_pct") or 0), bool(s_.get("be_at_tp1"))
+        tp1 = (p.get("levels") or {}).get("tp1")
+        ticket = (p.get("order") or {}).get("ticket")
+        if not tp1 or not ticket or not (pct or be):
+            continue
+        pos = next(iter(mt5.positions_get(ticket=int(ticket)) or ()), None)
+        if pos is None:
+            continue
+        t = mt5.symbol_info_tick(pos.symbol)
+        buy = pos.type == 0
+        if t is None or not ((buy and t.bid >= tp1) or (not buy and t.ask <= tp1)):
+            continue
+        s = symbol_info(pos.symbol)
+        done = []
+        if pct and not CFG.get("dry_run"):
+            vol = math.floor(pos.volume * pct / 100 / s.volume_step + 1e-9) * s.volume_step
+            vol = round(vol, 2)
+            if vol >= s.volume_min and pos.volume - vol >= s.volume_min - 1e-9:
+                r = mt5.order_send({"action": mt5.TRADE_ACTION_DEAL, "symbol": pos.symbol, "volume": vol, "position": pos.ticket,
+                                    "type": mt5.ORDER_TYPE_SELL if buy else mt5.ORDER_TYPE_BUY, "price": t.bid if buy else t.ask,
+                                    "deviation": int(CFG["deviation_points"]), "magic": pos.magic, "comment": "SEAN TP1",
+                                    "type_time": mt5.ORDER_TIME_GTC, "type_filling": filling(s)})
+                done.append(f"closed {vol:g} of {pos.volume:g}" if r is not None and r.retcode == mt5.TRADE_RETCODE_DONE
+                            else f"partial close FAILED ({getattr(r, 'comment', mt5.last_error())})")
+            else:
+                done.append("position too small to split")
+        if be and not CFG.get("dry_run"):
+            r = mt5.order_send({"action": mt5.TRADE_ACTION_SLTP, "symbol": pos.symbol, "position": pos.ticket,
+                                "sl": pos.price_open, "tp": pos.tp})
+            done.append("stop moved to entry" if r is not None and r.retcode == mt5.TRADE_RETCODE_DONE
+                        else f"stop move FAILED ({getattr(r, 'comment', mt5.last_error())})")
+        p.setdefault("order", {})["tp1_done"] = True
+        msg = f"TP1 {tp1:g} reached: " + ", ".join(done or ["dry run, nothing changed"])
+        plan_event(pid, None, msg, kind="tp1")
+        tg_say(f"🎯 {p.get('name')}: {msg}")
+        log.info("%s: %s", p.get("name"), msg)
+
+
+def _alerts_merge_write(handled, removed):
+    """Write the alert file without losing edits made while we were busy: re-read it, replace only the
+    entries we changed (matched by their original key), drop the ones that finished, keep everything else."""
+    try:
+        fresh = json.loads(ZONES_FILE.read_text(encoding="utf-8") or "[]") if ZONES_FILE.exists() else []
+    except Exception:
+        return                                          # being edited right now: try again next cycle
+    out = []
+    for e in fresh:
+        k = _alert_key(e)
+        if k in removed:
+            continue
+        out.append(handled.get(k, e))
+    if out:
+        _write_json(ZONES_FILE, out)
+    else:
+        ZONES_FILE.unlink(missing_ok=True)
+
+
+def _alert_key(a):
+    return a.get("id") or "|".join(str(a.get(k)) for k in ("name", "strategy", "direction", "stop_loss", "take_profit"))
+
+
 def post_zone_alerts(st):
     """Watch hand-made trade plans and post an order signal when the plan triggers.
     zone_alerts.json = a list of {"name", "strategy" (symbol mapping, e.g. "rsi-btc"), "direction",
     "stop_loss", "take_profit", "tp1", "zone_low"/"zone_high", optional "arm" / "fire" / "void"
     conditions (see _zone_cond), "cancel_price", "group" (only one alert of a group fires),
-    "risk_usd", "expires_utc", "valid_minutes", "analysis" (shown on the dashboard), "note"}.
+    "risk_usd", "expires_utc", "valid_minutes", "analysis" (shown on the dashboard), "note",
+    safety settings: "min_rr_live", "max_entry_slip", "fire_max_age_min", "max_spread", "valid_from_utc",
+    "paused", and trade management "tp1_close_pct" / "be_at_tp1"}.
+    Global: autotrader.local.json "plans_paused", "plan_risk_usd", "plan_max_fires_per_day".
     Without "fire": SELL fires when the bid reaches zone_low, BUY when the ask reaches zone_high.
     Every alert is also a plan record (plans.json, dashboard /plans) with its status and timeline.
     The order itself still goes through the usual preview + Confirm, at the live price."""
-    f = HERE / "zone_alerts.json"
-    if not f.exists():
-        return
-    try:
-        alerts = json.loads(f.read_text(encoding="utf-8") or "[]")
-    except Exception as e:
-        if time.time() - st.get("_zone_warn", 0) > 600:
-            st["_zone_warn"] = time.time()
-            log.warning("zone_alerts.json could not be read (%s)", type(e).__name__)
-        return
-    keep, changed, fired_groups, fired_names = [], False, set(), {}
+    alerts = []
+    if ZONES_FILE.exists():
+        try:
+            alerts = json.loads(ZONES_FILE.read_text(encoding="utf-8") or "[]")
+            if not isinstance(alerts, list):
+                raise ValueError("not a list")
+        except Exception as e:
+            if time.time() - st.get("_zone_warn", 0) > 600:
+                st["_zone_warn"] = time.time()
+                log.warning("zone_alerts.json could not be read (%s)", type(e).__name__)
+            return
+    handled, removed, fired_groups, fired_names, seen = {}, set(), set(), {}, set()
+    today = now().strftime("%Y-%m-%d")
+    fires_today = sum(1 for p in plans().values() if str((p.get("signal") or {}).get("at", ""))[:10] == today)
 
-    def drop(a, status, text, tg_text=None):
+    def finish(a, key, status, text, tg_text=None):
         if tg_text:
             tg_say(tg_text)
         log.info("zone alert %s: %s (%s)", status.lower(), a.get("name"), text)
         if a.get("id"):
             plan_event(a["id"], status, text)
+        removed.add(key)
 
+    snaps, _alert_key_orig = {}, {}
     for a in alerts:
-        tag = a.get("strategy")
-        if tag not in STRATS:
-            changed = True
-            continue
-        if not a.get("created_utc"):
-            a["created_utc"] = now().isoformat()
-            changed = True
-        sym = sym_of(tag)
-        had_id = bool(a.get("id"))
-        plan_register(a, sym)
-        changed = changed or not had_id
-        rec = plans().get(a["id"])
-        if rec is not None:                              # analysis / group edited in the alert file: refresh the plan
-            upd = {k: a[k] for k in ("analysis", "group", "note", "risk_usd") if a.get(k) is not None and rec.get(k) != a[k]}
-            if upd:
+        key = _alert_key(a)
+        snaps[key] = json.dumps(a, sort_keys=True)
+        _alert_key_orig[id(a)] = key
+        handled[key] = a
+        try:
+            tag = a.get("strategy")
+            name = a.get("name") or f"{a.get('strategy')} {a.get('direction')} plan"
+            if tag not in STRATS:
+                if time.time() - st.get("_zone_bad", 0) > 600:
+                    st["_zone_bad"] = time.time()
+                    log.warning("zone alert '%s': unknown strategy %r (left in the file, not watched)", name, tag)
+                continue
+            sym = sym_of(tag)
+            pid = plan_register(a, sym)
+            seen.add(pid)
+            rec = plans()[pid]
+            if not a.get("created_utc"):
+                a["created_utc"] = rec.get("created_utc") or now().isoformat()
+            if not a.get("armed_utc") and rec.get("armed_utc"):
+                a["armed_utc"] = rec["armed_utc"]
+            upd = {k: v for k, v in (("analysis", a.get("analysis")), ("group", a.get("group")), ("note", a.get("note")),
+                                     ("risk_usd", a.get("risk_usd")), ("levels", _levels(a)), ("conditions", _conds(a)),
+                                     ("settings", _settings(a)), ("expires_utc", a.get("expires_utc")))
+                   if v not in (None, "", {}) and rec.get(k) != v}
+            if upd:                                        # the alert was edited by hand: refresh the plan
                 rec.update(upd)
                 rec["updated_utc"] = now().isoformat()
-                _PLANS_DIRTY.add(a["id"])
+                _PLANS_DIRTY.add(pid)
                 plans_save()
-        name = a.get("name") or f"{STRATS[tag][1]} {a.get('direction')} zone"
-        if a.get("group") and a["group"] in fired_groups:    # one alert of this group already fired
-            drop(a, "REPLACED", f"Not needed: {fired_names[a['group']]} fired first (same group).")
-            changed = True
-            continue
-        sell = (a.get("direction") or "").upper() == "SELL"
-        sl, tp = float(a["stop_loss"]), float(a["take_profit"])
-        exp = parse_ts(a.get("expires_utc"))
-        if exp and now() > exp:
-            drop(a, "EXPIRED", "Expired: the set-up never triggered, no trade.",
-                 f"⌛ {name}: expired. Price never reached the zone, no trade.")
-            changed = True
-            continue
-        tick = None if BB.handles(tag) else mt5.symbol_info_tick(sym)
-        if tick is None or not tick.bid:
-            keep.append(a)
-            continue
-        px = tick.bid if sell else tick.ask
-        plan_price(a["id"], px)
-        cancel = a.get("cancel_price")
-        if cancel is not None and ((sell and px <= float(cancel)) or (not sell and px >= float(cancel))):
-            drop(a, "CANCELLED", f"Price reached {float(cancel):g} before the entry; the move happened without us. No trade.",
-                 f"✖ {name}: cancelled. Price reached {float(cancel):g} before the zone, the move is gone. No trade.")
-            changed = True
-            continue
-        created = parse_ts(a["created_utc"])
-        void = next((c for c in (a.get("void") or []) if _zone_cond(c, sym, created, px)), None)
-        if void:
-            why = a.get("void_msg") or f"The plan is no longer valid ({_cond_text(void)})."
-            drop(a, "CANCELLED", f"{why} ({_cond_text(void)})", f"✖ {name}: cancelled. {why} No trade.")
-            changed = True
-            continue
-        if a.get("arm") and not a.get("armed_utc"):
-            if _zone_cond(a["arm"], sym, created, px):
-                a["armed_utc"] = now().isoformat()
-                changed = True
-                msg = f"Set-up confirmed ({_cond_text(a['arm'])}). Waiting for {_cond_text(a['fire'])}."
-                tg_say(f"👀 {name}: set-up confirmed ({_cond_text(a['arm'])}). "
-                       f"Now waiting for {_cond_text(a['fire'])} to send the order buttons.", plain=True)
-                log.info("zone alert armed: %s", name)
-                plan_event(a["id"], "CONFIRMED", msg)
-            keep.append(a)
-            continue
-        if (sell and px >= sl) or (not sell and px <= sl):
-            drop(a, "CANCELLED", f"Price {px:g} was already past the stop {sl:g}. No trade.",
-                 f"✖ {name}: cancelled. Price {px:g} is already past the stop {sl:g}. No trade.")
-            changed = True
-            continue
-        if a.get("fire"):
-            hit = _zone_cond(a["fire"], sym, parse_ts(a.get("armed_utc")) or created, px, live_touch=True)
-        else:
-            hit = px >= float(a["zone_low"]) if sell else px <= float(a["zone_high"])
-        if not hit:
-            keep.append(a)
-            continue
-        stamp = now()
-        risk = float(a.get("risk_usd") or CFG.get("plan_risk_usd") or 25)
-        sig = {"strategy": tag, "direction": "SELL" if sell else "BUY", "entry_price": round(px, 2),
-               "stop_loss": sl, "take_profit": tp, "candle_time_utc": stamp.isoformat(), "sent_at": stamp.isoformat(),
-               "_risk_usd": risk, "_zone": name}
-        sid = "zn" + sig_id(sig)[:10]
-        dist = abs(px - sl)
-        lines = [f"🎯 {name}: " + (a.get("title") or f"PRICE IS IN THE {'SELL' if sell else 'BUY'} ZONE"),
-                 f"{'🔴 SELL' if sell else '🟢 BUY'} {sym}  ·  now {px:g}"]
-        if a.get("zone_low") is not None and a.get("zone_high") is not None:
-            lines.append(f"Zone: {float(a['zone_low']):g} – {float(a['zone_high']):g}")
-        lines += [f"SL: {sl:g}  ({dist:.0f} points)",
-                  f"TP: {tp:g}  (1:{abs(tp - px) / dist:.1f})" if dist else f"TP: {tp:g}"]
-        if a.get("tp1"):
-            lines.append(f"TP1: {float(a['tp1']):g}  → take half there and move the SL to entry")
-        if a.get("note"):
-            lines.append(str(a["note"]))
-        lines.append(f"Tap ✅ to order with {risk:g} USD risk, check the numbers, then Confirm. "
-                     f"Buttons valid {float(a.get('valid_minutes') or 15):g} min.")
-        mid = tg_say("\n".join(lines), reply_markup=order_buttons(sid, None, first=risk), plain=True)
-        if mid:
+            if rec.get("status") not in ACTIVE:           # already fired / finished: never fire twice
+                removed.add(key)
+                continue
+            if a.get("group") and a["group"] in fired_groups:
+                finish(a, key, "REPLACED", f"Not needed: {fired_names[a['group']]} fired first (same group).")
+                continue
+            for c in [a.get("arm"), a.get("fire")] + list(a.get("void") or []):
+                if c is not None and not _cond_ok(c):
+                    raise ValueError(f"bad condition {c!r}")
+            if a.get("arm") and not a.get("fire"):
+                raise ValueError("'arm' needs a 'fire' condition")
+            sell = (a.get("direction") or "").upper() == "SELL"
+            sl, tp = float(a["stop_loss"]), float(a["take_profit"])
+            exp = parse_ts(a.get("expires_utc"))
+            if exp and now() > exp:
+                finish(a, key, "EXPIRED", "Expired: the set-up never triggered, no trade.",
+                       f"⌛ {name}: expired. The set-up never triggered, no trade.")
+                continue
+            if CFG.get("plans_paused") or a.get("paused"):
+                continue
+            vf = parse_ts(a.get("valid_from_utc"))
+            if vf and now() < vf:
+                handled[key] = a
+                continue
+            tk = _plan_tick(tag, sym)
+            if tk is None or tk[2] > 120:                 # no price / frozen feed (weekend, disconnect)
+                handled[key] = a
+                continue
+            bid, ask, _age = tk
+            px = bid if sell else ask
+            plan_price(pid, px)
+            created = parse_ts(a["created_utc"])
+            cancel = a.get("cancel_price")
+            if cancel is not None and _zone_cond({"touch_below" if sell else "touch_above": cancel}, sym, created, px):
+                finish(a, key, "CANCELLED", f"Price reached {float(cancel):g} before the entry; the move happened without us. No trade.",
+                       f"✖ {name}: cancelled. Price reached {float(cancel):g} before the entry, the move is gone. No trade.")
+                continue
+            void = next((c for c in (a.get("void") or []) if _zone_cond(c, sym, created, px)), None)
+            if void:
+                why = a.get("void_msg") or f"The plan is no longer valid ({_cond_text(void)})."
+                finish(a, key, "CANCELLED", f"{why} ({_cond_text(void)})", f"✖ {name}: cancelled. {why} No trade.")
+                continue
+            if a.get("arm") and not a.get("armed_utc"):
+                if _zone_cond(a["arm"], sym, created, px):
+                    a["armed_utc"] = now().isoformat()
+                    rec["armed_utc"] = a["armed_utc"]
+                    msg = f"Set-up confirmed ({_cond_text(a['arm'])}). Waiting for {_cond_text(a['fire'])}."
+                    tg_say(f"👀 {name}: set-up confirmed ({_cond_text(a['arm'])}). "
+                           f"Now waiting for {_cond_text(a['fire'])} to send the order buttons.", plain=True)
+                    log.info("zone alert armed: %s", name)
+                    plan_event(pid, "CONFIRMED", msg)
+                handled[key] = a
+                continue
+            if (sell and px >= sl) or (not sell and px <= sl):
+                finish(a, key, "CANCELLED", f"Price {px:g} was already past the stop {sl:g}. No trade.",
+                       f"✖ {name}: cancelled. Price {px:g} is already past the stop {sl:g}. No trade.")
+                continue
+            max_age = float(a.get("fire_max_age_min") or 10)
+            if a.get("fire"):
+                hit = _zone_cond(a["fire"], sym, parse_ts(a.get("armed_utc")) or created, px, live_touch=True, max_age_min=max_age)
+            else:
+                hit = px >= float(a["zone_low"]) if sell else px <= float(a["zone_high"])
+            if not hit:
+                handled[key] = a
+                continue
+            # ── safety checks at the moment of firing ──
+            dist = abs(px - sl)
+            rr_now = abs(tp - px) / dist if dist else 0
+            min_rr = float(a.get("min_rr_live") if a.get("min_rr_live") is not None else CFG.get("plan_min_rr_live", 1.2))
+            planned = a.get("entry")
+            if planned is None and a.get("fire"):
+                planned = next(iter(a["fire"].values()))
+            if planned is None:
+                planned = a.get("zone_low") if sell else a.get("zone_high")
+            slip_max = float(a.get("max_entry_slip") or 0) or (0.35 * abs(float(planned) - sl) if planned is not None else 0)
+            spread_max = float(a.get("max_spread") or 0)
+            problem = None
+            if rr_now < min_rr:
+                problem = f"reward:risk at the live price is only 1:{rr_now:.2f} (minimum 1:{min_rr:g})"
+            elif planned is not None and slip_max and (float(planned) - px if sell else px - float(planned)) > slip_max:
+                problem = f"price {px:g} is too far from the planned entry {float(planned):g} (max {slip_max:.0f} points)"
+            elif spread_max and (ask - bid) > spread_max:
+                problem = f"spread {ask - bid:.2f} is wider than {spread_max:g}"
+            cap = int(CFG.get("plan_max_fires_per_day") or 0)
+            if not problem and cap and fires_today >= cap:
+                problem = f"{fires_today} plan signals already today (limit plan_max_fires_per_day {cap})"
+            if problem:
+                if st.get("_plan_skip", {}).get(pid) != problem:     # say it once, keep watching
+                    st.setdefault("_plan_skip", {})[pid] = problem
+                    plan_event(pid, None, f"Trigger seen but no signal: {problem}. Still watching.", kind="skipped")
+                    tg_say(f"⏸ {name}: trigger seen but NO signal, {problem}. Still watching.")
+                handled[key] = a
+                continue
+            stamp = now()
+            risk = float(a.get("risk_usd") or CFG.get("plan_risk_usd") or 25)
+            sig = {"strategy": tag, "direction": "SELL" if sell else "BUY", "entry_price": round(px, 2),
+                   "stop_loss": sl, "take_profit": tp, "candle_time_utc": stamp.isoformat(), "sent_at": stamp.isoformat(),
+                   "_risk_usd": risk, "_zone": name}
+            sid = "zn" + sig_id(sig)[:10]
+            lines = [f"🎯 {name}: " + (a.get("title") or f"PRICE IS IN THE {'SELL' if sell else 'BUY'} ZONE"),
+                     f"{'🔴 SELL' if sell else '🟢 BUY'} {sym}  ·  now {px:g}"]
+            if a.get("zone_low") is not None and a.get("zone_high") is not None:
+                lines.append(f"Zone: {float(a['zone_low']):g} – {float(a['zone_high']):g}")
+            lines += [f"SL: {sl:g}  ({dist:.0f} points)", f"TP: {tp:g}  (1:{rr_now:.1f})"]
+            if a.get("tp1"):
+                auto = []
+                if a.get("tp1_close_pct"):
+                    auto.append(f"auto-close {float(a['tp1_close_pct']):g}%")
+                if a.get("be_at_tp1"):
+                    auto.append("stop to entry")
+                lines.append(f"TP1: {float(a['tp1']):g}  → " + (" + ".join(auto) + " (automatic)" if auto else "take half there and move the SL to entry"))
+            if a.get("note"):
+                lines.append(str(a["note"]))
+            lines.append(f"Tap ✅ to order with {risk:g} USD risk, check the numbers, then Confirm. "
+                         f"Buttons valid {float(a.get('valid_minutes') or 15):g} min.")
+            mid = tg_say("\n".join(lines), reply_markup=order_buttons(sid, None, first=risk), plain=True)
+            if not mid:
+                handled[key] = a                           # Telegram failed: try again next cycle
+                continue
             st["pending"][sid] = {"msg": mid, "sig": sig, "posted": stamp.isoformat(),
-                                  "minutes": float(a.get("valid_minutes") or 15), "plan": a["id"]}
+                                  "minutes": float(a.get("valid_minutes") or 15), "plan": pid}
+            removed.add(key)                               # out of the file first: it can never fire twice
+            _alerts_merge_write(handled, removed)
             sound("signal")
+            fires_today += 1
             log.info("zone alert fired: %s at %s (SL %s TP %s, risk %s USD)", name, px, sl, tp, risk)
-            plan_event(a["id"], "SIGNAL_SENT", f"Signal sent to Telegram at {px:g} with order buttons ({risk:g} USD).",
-                       signal={"price": round(px, 2), "at": stamp.isoformat(), "risk_usd": risk})
-            changed = True
+            plan_event(pid, "SIGNAL_SENT", f"Signal sent to Telegram at {px:g} with order buttons ({risk:g} USD).",
+                       signal={"price": round(px, 2), "at": stamp.isoformat(), "risk_usd": risk, "sid": sid})
             if a.get("group"):
                 fired_groups.add(a["group"])
                 fired_names[a["group"]] = name
-            continue
-        keep.append(a)                                  # Telegram failed: try again next cycle
-    if fired_groups:                                    # drop the rest of a fired group (also ones checked earlier)
-        for a in [x for x in keep if x.get("group") in fired_groups]:
-            drop(a, "REPLACED", f"Not needed: {fired_names[a['group']]} fired first (same group).")
-            keep.remove(a)
-    if changed:
-        if keep:
-            f.write_text(json.dumps(keep, indent=1), encoding="utf-8")
-        else:
-            f.unlink(missing_ok=True)
+        except Exception as e:                             # one bad plan must never stop the others
+            msg = f"{type(e).__name__}: {e}"
+            if st.setdefault("_plan_err", {}).get(key) != msg:
+                st["_plan_err"][key] = msg
+                log.warning("zone alert '%s' has a problem and is not watched: %s", a.get("name"), msg)
+                if a.get("id") and a["id"] in plans():
+                    plan_event(a["id"], None, f"Problem in the plan settings, not watched: {msg}", kind="error")
+            handled.setdefault(key, a)
+    for a in alerts:                                       # the rest of a group that fired this cycle
+        k = _alert_key(a)
+        if a.get("group") in fired_groups and k not in removed and (plans().get(a.get("id") or "") or {}).get("status") in ACTIVE:
+            finish(a, k, "REPLACED", f"Not needed: {fired_names[a['group']]} fired first (same group).")
+    for pid, p in list(plans().items()):                   # plans deleted from the file by hand
+        if p.get("status") in ACTIVE and pid not in seen and p.get("source", "zone alert") == "zone alert":
+            plan_event(pid, "CANCELLED", "Removed from the alert file by hand. No trade.")
+    if removed or any(json.dumps(a, sort_keys=True) != snaps.get(_alert_key_orig.get(id(a)), "") for a in alerts):
+        _alerts_merge_write(handled, removed)
 
 
 # ── main loop ────────────────────────────────────────────────────────────────
@@ -1237,6 +1458,13 @@ def main():
         st["seen_v2"] = True
     save_state(st)
     a = mt5.account_info()
+    try:                                                  # plan timing assumes the broker clock is UTC
+        last = mt5.copy_rates_from_pos(CFG["symbols"].get("btc") or "BTCUSDm", mt5.TIMEFRAME_M5, 0, 1)
+        if last is not None and len(last) and abs(time.time() - float(last[0]["time"])) > 900:
+            log.warning("Broker clock is %.1f h away from UTC: plan conditions may use the wrong candles.",
+                        (float(last[0]["time"]) - time.time()) / 3600)
+    except Exception:
+        pass
     log.info("Started v%s. MT5 %s %s, balance %.2f %s | dry_run=%s", VERSION, account_type(), a.server, a.balance, a.currency, CFG.get("dry_run"))
     cfgs, last_err = {}, 0.0
     cfg_path = HERE / "autotrader.local.json"
@@ -1324,11 +1552,11 @@ def main():
                 if (now() - parse_ts(pend["posted"])).total_seconds() / 60 > pend_minutes(pend):
                     tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})
                     st["pending"].pop(sid, None)
-                    if pend.get("plan") and (plans().get(pend["plan"]) or {}).get("status") == "SIGNAL_SENT":
-                        plan_event(pend["plan"], "MISSED", "The order buttons expired before an order was placed.")
             post_test_signal(st)
             post_repost(st)
             post_zone_alerts(st)
+            plans_check_orders(st)
+            plans_manage_tp1()
             plans_sync()
             for key, d in list(_STASH.items()):              # merge what helpers recorded
                 st.setdefault(key, {}).update(d)
