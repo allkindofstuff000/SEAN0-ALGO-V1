@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.23"
+VERSION = "2.24"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -989,7 +989,7 @@ def plan_register(a, sym):
         "direction": (a.get("direction") or "").upper(), "status": "WAITING",
         "status_text": "Waiting for price", "created_utc": a.get("created_utc") or now().isoformat(),
         "updated_utc": now().isoformat(), "expires_utc": a.get("expires_utc"), "group": a.get("group"),
-        "risk_usd": a.get("risk_usd"), "levels": {k: v for k, v in lv.items() if v is not None},
+        "risk_usd": a.get("risk_usd") or CFG.get("plan_risk_usd") or 25, "levels": {k: v for k, v in lv.items() if v is not None},
         "conditions": {k: a.get(k) for k in ("arm", "fire", "void", "cancel_price") if a.get(k) is not None},
         "analysis": a.get("analysis") or "", "note": a.get("note") or "", "source": a.get("source") or "zone alert",
         "events": [{"t": now().isoformat(), "kind": "created", "text": "Plan created and watched by the PC program."}],
@@ -1090,7 +1090,7 @@ def post_zone_alerts(st):
         changed = changed or not had_id
         rec = plans().get(a["id"])
         if rec is not None:                              # analysis / group edited in the alert file: refresh the plan
-            upd = {k: a[k] for k in ("analysis", "group", "note") if a.get(k) is not None and rec.get(k) != a[k]}
+            upd = {k: a[k] for k in ("analysis", "group", "note", "risk_usd") if a.get(k) is not None and rec.get(k) != a[k]}
             if upd:
                 rec.update(upd)
                 rec["updated_utc"] = now().isoformat()
@@ -1152,7 +1152,7 @@ def post_zone_alerts(st):
             keep.append(a)
             continue
         stamp = now()
-        risk = float(a.get("risk_usd") or 10)
+        risk = float(a.get("risk_usd") or CFG.get("plan_risk_usd") or 25)
         sig = {"strategy": tag, "direction": "SELL" if sell else "BUY", "entry_price": round(px, 2),
                "stop_loss": sl, "take_profit": tp, "candle_time_utc": stamp.isoformat(), "sent_at": stamp.isoformat(),
                "_risk_usd": risk, "_zone": name}
