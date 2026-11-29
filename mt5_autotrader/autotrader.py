@@ -33,7 +33,7 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.14"
+VERSION = "2.15"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -281,8 +281,9 @@ def place(sig, risk_usd, who):
         return "NOT placed: REAL account and allow_real_account is false."
     if not t.trade_allowed:
         return "NOT placed: the Algo Trading button in MT5 is OFF."
-    if positions_of(tag):
-        return f"NOT placed: a {STRATS[tag][0]} trade is already open."
+    cap = int(CFG.get("max_open_per_strategy", 0) or 0)      # 0 = no limit: every signal can be ordered
+    if cap and len(positions_of(tag)) >= cap:
+        return f"NOT placed: {cap} {STRATS[tag][0]} trade(s) already open (limit max_open_per_strategy)."
     p, problem = plan(sig, risk_usd)
     if problem:
         return f"NOT placed: {problem}."
