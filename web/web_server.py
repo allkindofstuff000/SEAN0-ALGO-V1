@@ -1966,7 +1966,7 @@ _PLANS_LOCK = threading.Lock()
 _PLANS_MAX = 500
 _PLAN_FIELDS = {"id", "name", "symbol", "strategy", "direction", "status", "status_text", "created_utc", "updated_utc",
                 "expires_utc", "group", "risk_usd", "levels", "conditions", "analysis", "note", "events", "signal",
-                "order", "result", "last_price", "last_price_at", "source"}
+                "order", "result", "last_price", "last_price_at", "source", "settings", "armed_utc"}
 
 
 def _plans_load() -> dict[str, Any]:

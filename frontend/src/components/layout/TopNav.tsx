@@ -2,6 +2,7 @@ import { Link, useLocation } from "wouter";
 import { Activity, Crosshair } from "lucide-react";
 import { clsx } from "clsx";
 import { usePlans } from "@/hooks/use-trading-data";
+import { toUtcDate } from "@/lib/tz";
 
 const ACTIVE_PLAN = new Set(["WAITING", "CONFIRMED", "SIGNAL_SENT", "ORDER_PLACED"]);
 
@@ -25,7 +26,9 @@ const CRYPTO_ITEMS = [
 export function TopNav() {
   const [location] = useLocation();
   const { data: planData } = usePlans();
-  const activeCount = (planData?.plans ?? []).filter((p) => ACTIVE_PLAN.has(p.status)).length;
+  const activeCount = (planData?.plans ?? []).filter(
+    (p) => ACTIVE_PLAN.has(p.status) && !((p.status === "WAITING" || p.status === "CONFIRMED") && p.expires_utc && (toUtcDate(p.expires_utc)?.getTime() ?? Infinity) < Date.now()),
+  ).length;
 
   const linkClass = (href: string) =>
     clsx(

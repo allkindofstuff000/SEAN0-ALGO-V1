@@ -5,7 +5,7 @@ import { PageLayout } from "@/components/layout/PageLayout";
 import { Badge } from "@/components/ui/badge";
 import { usePlans } from "@/hooks/use-trading-data";
 import type { PlanCondition, TradePlan } from "@/lib/api";
-import { fmtLocal, TZ_LABEL } from "@/lib/tz";
+import { fmtLocal, toUtcDate, TZ_LABEL } from "@/lib/tz";
 
 // Own analysis: trade plans we made in chat and set as Telegram zone alerts. The PC program watches
 // them (mt5_autotrader zone_alerts.json), records every step and pushes them to /api/plans.
@@ -76,6 +76,20 @@ function cancelLine(p: TradePlan) {
   const c = p.conditions || {};
   const parts = (c.void || []).map(condText);
   if (c.cancel_price != null) parts.push(`price reaches ${num(c.cancel_price)} first`);
+  return parts.join(" · ");
+}
+
+function rulesLine(p: TradePlan) {
+  const s = p.settings || {};
+  const parts: string[] = [];
+  parts.push(`min reward:risk 1:${s.min_rr_live ?? 1.2} at the live price`);
+  if (s.max_entry_slip) parts.push(`max ${num(s.max_entry_slip)} points from the planned entry`);
+  else parts.push("no chasing far from the planned entry");
+  if (s.max_spread) parts.push(`spread under ${num(s.max_spread)}`);
+  if (s.tp1_close_pct || s.be_at_tp1)
+    parts.push(`at TP1: ${[s.tp1_close_pct ? `close ${s.tp1_close_pct}%` : "", s.be_at_tp1 ? "stop to entry" : ""].filter(Boolean).join(" + ")} (automatic)`);
+  if (s.valid_from_utc) parts.push(`starts ${fmtLocal(s.valid_from_utc)}`);
+  if (s.paused) parts.push("PAUSED");
   return parts.join(" · ");
 }
 
@@ -156,6 +170,9 @@ function PlanCard({ p, featured }: { p: TradePlan; featured?: boolean }) {
             {cancelLine(p) && (
               <p><span className="font-semibold text-foreground">Cancelled if:</span> {cancelLine(p)}</p>
             )}
+            {rulesLine(p) && (
+              <p><span className="font-semibold text-foreground">Safety rules:</span> {rulesLine(p)}</p>
+            )}
             <p>
               <span className="font-semibold text-foreground">Risk:</span>{" "}
               {p.risk_usd != null ? `${p.risk_usd} USD (button in Telegram)` : "not set as an alert"}
@@ -215,7 +232,14 @@ const FILTERS = [
 export default function Plans() {
   const { data, isLoading, error } = usePlans();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("all");
-  const plans = data?.plans ?? [];
+  const serverNow = toUtcDate(data?.server_time)?.getTime() ?? Date.now();
+  // A plan past its end time while the PC was off is shown as expired, not active.
+  const plans = (data?.plans ?? []).map((p) => {
+    const end = toUtcDate(p.expires_utc)?.getTime();
+    return (p.status === "WAITING" || p.status === "CONFIRMED") && end && end < serverNow
+      ? { ...p, status: "EXPIRED", status_text: "Ended while the PC program was not updating it." }
+      : p;
+  });
   const active = plans.filter((p) => ACTIVE.has(p.status));
   const past = plans.filter((p) => !ACTIVE.has(p.status));
 
