@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.25"
+VERSION = "2.27"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -1033,7 +1033,12 @@ def _conds(a):
 
 def _settings(a):
     keys = ("min_rr_live", "max_entry_slip", "fire_max_age_min", "max_spread", "tp1_close_pct", "be_at_tp1", "paused", "valid_from_utc")
-    return {k: a.get(k) for k in keys if a.get(k) is not None}
+    out = {k: a.get(k) for k in keys if a.get(k) is not None}
+    if a.get("tp1") is not None:                     # global TP1 handling applies unless the plan says otherwise
+        out.setdefault("tp1_close_pct", CFG.get("plan_tp1_close_pct") or 0)
+        out.setdefault("be_at_tp1", bool(CFG.get("plan_be_at_tp1")))
+    out.setdefault("min_rr_live", CFG.get("plan_min_rr_live", 1.2))
+    return out
 
 
 def plan_register(a, sym):
@@ -1139,7 +1144,8 @@ def plans_manage_tp1():
         if p.get("status") != "ORDER_PLACED" or (p.get("order") or {}).get("tp1_done"):
             continue
         s_ = p.get("settings") or {}
-        pct, be = float(s_.get("tp1_close_pct") or 0), bool(s_.get("be_at_tp1"))
+        pct = float(s_["tp1_close_pct"] if s_.get("tp1_close_pct") is not None else CFG.get("plan_tp1_close_pct") or 0)
+        be = bool(s_["be_at_tp1"] if s_.get("be_at_tp1") is not None else CFG.get("plan_be_at_tp1"))
         tp1 = (p.get("levels") or {}).get("tp1")
         ticket = (p.get("order") or {}).get("ticket")
         if not tp1 or not ticket or not (pct or be):
@@ -1372,9 +1378,11 @@ def post_zone_alerts(st):
             lines += [f"SL: {sl:g}  ({dist:.0f} points)", f"TP: {tp:g}  (1:{rr_now:.1f})"]
             if a.get("tp1"):
                 auto = []
-                if a.get("tp1_close_pct"):
-                    auto.append(f"auto-close {float(a['tp1_close_pct']):g}%")
-                if a.get("be_at_tp1"):
+                pct_ = a.get("tp1_close_pct") if a.get("tp1_close_pct") is not None else CFG.get("plan_tp1_close_pct")
+                be_ = a.get("be_at_tp1") if a.get("be_at_tp1") is not None else CFG.get("plan_be_at_tp1")
+                if pct_:
+                    auto.append(f"auto-close {float(pct_):g}%")
+                if be_:
                     auto.append("stop to entry")
                 lines.append(f"TP1: {float(a['tp1']):g}  → " + (" + ".join(auto) + " (automatic)" if auto else "take half there and move the SL to entry"))
             if a.get("note"):
