@@ -13,7 +13,7 @@ What it does, every few seconds:
   4. Closes a trade at the signal's flat time (ETH NY range 21:00 UTC, Gold MACD 24 h) if still open.
 
 Every order: the signal's exact stop and target. The lot size is worked out so that hitting the
-stop loses the strategy's risk (10, 20, 30, 40 USD ...). One open trade per strategy. Skipped if
+stop loses the chosen risk. No limit on open trades. SOL goes to Bybit (bybit_broker.py). Skipped if
 price already ran too far (reward under min_rr x risk) or the smallest lot risks too much.
 Settings and keys: autotrader.local.json (private, never committed).
 """
@@ -30,10 +30,12 @@ from pathlib import Path
 
 import MetaTrader5 as mt5
 
+import bybit_broker as BB
+
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.15"
+VERSION = "2.17"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -48,6 +50,17 @@ STRATS = {
     "nyorb-eth": ("ETH NY Open Range", SYMS["eth"],  CFG["magic_base"] + 7),
 }
 MAGIC_TO_TAG = {m: k for k, (_, _, m) in STRATS.items()}
+BB.setup(CFG)
+_STASH = {}                  # state updates made inside helpers, merged into the main loop's state
+
+
+def stash(key, k, v):
+    _STASH.setdefault(key, {})[k] = v
+
+
+def sym_of(tag):
+    """Where this strategy is ordered: Bybit symbol if routed there, else the MT5 symbol."""
+    return BB.symbol_for(tag) or STRATS[tag][1]
 
 (HERE / "logs").mkdir(exist_ok=True)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s",
@@ -238,6 +251,8 @@ def filling(s):
 def plan(sig, risk_usd):
     """The order for a signal at the live price. Returns (plan, problem text or None)."""
     tag = tag_of(sig)
+    if BB.handles(tag):
+        return BB.plan(sig, risk_usd, tag)
     sym = STRATS[tag][1]
     if not ensure_mt5():
         return None, "MetaTrader 5 is not connected (is it open and logged in?)"
@@ -274,6 +289,11 @@ def plan(sig, risk_usd):
 def place(sig, risk_usd, who):
     """Place the order for a signal. Returns a text for Telegram and the log."""
     tag = tag_of(sig)
+    if BB.handles(tag):
+        out, rec = BB.place(sig, risk_usd, tag, who, dry_run=bool(CFG.get("dry_run")))
+        if rec:
+            stash("bybit_open", str(rec["order"]), rec)
+        return out
     t, a = mt5.terminal_info(), mt5.account_info()
     if a is None:
         return "NOT placed: MT5 is not logged in."
@@ -317,15 +337,12 @@ def place(sig, risk_usd, who):
         return f"REJECTED by broker: {res.comment} (code {res.retcode})"
     flat = sig.get("flat_at_utc")
     if flat:
-        st = load_state()
-        st.setdefault("flat_at", {})[str(res.order)] = flat
-        save_state(st)
+        stash("flat_at", str(res.order), flat)
     return (f"PLACED: {side} {res.volume:g} {p['sym']} @ {res.price:g} · SL {p['sl']} · TP {p['tp']} · risk {p['risk_usd']:.2f} USD · "
             f"ticket {res.order}" + shrink_note + (f" · closes {flat[5:16]} UTC if still open" if flat else ""))
 
 
-def close_at_flat_time():
-    st = load_state()
+def close_at_flat_time(st):
     flats = st.get("flat_at", {})
     for pos in (mt5.positions_get() or ()):
         if pos.magic not in MAGIC_TO_TAG:
@@ -348,7 +365,6 @@ def close_at_flat_time():
         tg_say(("⏰ " if ok else "⚠️ ") + msg)
         if ok:
             flats.pop(str(pos.ticket), None)
-            save_state(st)
 
 
 def watch_closes(st):
@@ -377,6 +393,13 @@ def watch_closes(st):
             sound("tp" if pl > 0 else "closed")
             how = "closed"
         log.info("%s %s ticket %s: %s, P/L %.2f", "💰" if pl > 0 else "▫", sym, ticket, how, pl)
+
+
+def bybit_closed(r, how, pnl):
+    label = STRATS[r["tag"]][0]
+    sound("tp" if "TAKE PROFIT" in how or pnl > 0 else ("sl" if "stop" in how else "closed"))
+    log.info("%s Bybit %s %s: %s, P/L %.2f", "💰" if pnl > 0 else "▫", label, r["sym"], how, pnl)
+    tg_say(f"{'💰' if pnl > 0 else '▫️'} {label} on {BB.account_label()}: {how}, P/L {pnl:+.2f} USD")
 
 
 # ── Telegram texts and handlers ──────────────────────────────────────────────
@@ -424,6 +447,8 @@ def engine_text(sig):
 
 def min_risk(sig):
     """(smallest lot, money it risks on this entry's stop) at the live price, or None."""
+    if BB.handles(tag_of(sig)):
+        return BB.min_risk(sig, tag_of(sig))
     sym = STRATS[tag_of(sig)][1]
     s, t = symbol_info(sym), mt5.symbol_info_tick(sym)
     if s is None or t is None or not t.bid:
@@ -437,7 +462,7 @@ def min_risk(sig):
 def min_risk_alert(sig, risk_usd):
     mr = min_risk(sig)
     if mr and mr[1] > risk_usd * CFG["min_lot_overshoot"]:
-        return (f"⚠️ Minimum risk for this entry: {mr[1]:.2f} USD (smallest lot {mr[0]:g} {STRATS[tag_of(sig)][1]}). "
+        return (f"⚠️ Minimum risk for this entry: {mr[1]:.2f} USD (smallest lot {mr[0]:g} {sym_of(tag_of(sig))}). "
                 f"Your risk is {risk_usd:g} USD, so it cannot be ordered at your risk.")
     return None
 
@@ -477,7 +502,9 @@ def manual_ticket(sig, risk_usd):
     p, problem = plan(sig, risk_usd)
     if p is None:
         return f"No ticket: {problem}"
-    lines = [f"<b>Manual ticket</b> (MT5: click the {p['sym']} chart, press F9)", f"Symbol: {p['sym']}",
+    where = (f"Bybit: {p['sym']} Perpetual, Market, {BB.conf().get('leverage') or 5}x" if p.get("broker") == "bybit"
+             else f"MT5: click the {p['sym']} chart, press F9")
+    lines = [f"<b>Manual ticket</b> ({where})", f"Symbol: {p['sym']}",
              f"Type: {'Buy' if p['buy'] else 'Sell'} by Market", f"Volume: {p['lots']:g}", f"Stop Loss: {p['sl']}",
              f"Take Profit: {p['tp']}", f"Now {p['price']} · risk {p['risk_usd']:.2f} USD · reward {p['reward_usd']:.2f} USD"]
     if sig.get("flat_at_utc"):
@@ -536,6 +563,8 @@ def preview_numbers(sig, risk):
     p, problem = plan(sig, risk)
     if p is None:
         return None, problem
+    if p.get("broker") == "bybit":                 # Bybit plan already holds margin + any cut
+        return p, problem
     a = mt5.account_info()
     need = mt5.order_calc_margin(p["type"], p["sym"], p["lots"], p["price"]) or 0
     free = (a.margin_free or 0) * 0.95
@@ -559,12 +588,12 @@ def preview_text(sig, risk, k):
     tag = tag_of(sig)
     s2 = with_target(sig, k)
     p, problem = preview_numbers(s2, risk)
-    head = f"<b>Confirm order</b> · {STRATS[tag][0]} {sig.get('direction')} {STRATS[tag][1]}"
+    head = f"<b>Confirm order</b> · {STRATS[tag][0]} {sig.get('direction')} {sym_of(tag)}" + (f" · {BB.account_label()}" if BB.handles(tag) else "")
     if p is None:
         return head + f"\n⚠️ {problem}", False
     lines = [head,
              f"Risk you chose: <b>{risk:g} USD</b> · target 1:{k:g}" + (" (signal's own)" if abs(k - signal_rr(sig)) < 0.01 else ""),
-             f"Lot: <b>{p['lots']:g}</b>{p['cut']} · price now {p['price']}",
+             (f"Size: <b>{p['lots']:g} {p['unit']}</b>" if p.get("broker") == "bybit" else f"Lot: <b>{p['lots']:g}</b>") + f"{p['cut']} · price now {p['price']}",
              f"🔴 Stop loss {p['sl']} → <b>-{p['risk_usd']:.2f} USD</b>",
              f"🟢 Take profit {p['tp']} → <b>+{p['reward_usd']:.2f} USD</b>",
              f"Reward from the current price: {p['rr']:.2f} x the risk · margin used {p['margin']:.2f} USD"]
@@ -829,14 +858,25 @@ def post_repost(st):
         if sig.get("outcome"):
             tg_say(f"🔁 {name} {sig.get('direction')}: already closed ({sig['outcome']}), not re-posted.")
             continue
-        si = symbol_info(sym) if ensure_mt5() else None
+        if BB.handles(tag):
+            sym = sym_of(tag)
+            if not BB.has_keys():
+                tg_say(f"🔁 {name} {sig.get('direction')}: Bybit API key not set yet, not re-posted.")
+                continue
+        si = None if BB.handles(tag) else (symbol_info(sym) if ensure_mt5() else None)
         if si is not None and si.trade_mode != mt5.SYMBOL_TRADE_MODE_FULL:
             tg_say(f"🔁 {name} {sig.get('direction')}: {sym} is not tradable on this account, not re-posted.")
             continue
         sid = "rp" + sig_id(sig)[:10]
         mr = min_risk(sig)
         sent = parse_ts(sig.get("sent_at"))
-        tick = mt5.symbol_info_tick(sym)
+        tick = None if BB.handles(tag) else mt5.symbol_info_tick(sym)
+        try:
+            bt = BB.ticker(sym) if BB.handles(tag) else None
+        except Exception:
+            bt = None
+        if bt:
+            tick = type("T", (), {"bid": bt[0], "ask": bt[1]})()
         px = (tick.ask if (sig.get("direction") or "").upper() == "BUY" else tick.bid) if tick else None
         age = f"{int((now() - sent).total_seconds() // 60)} min ago" if sent else "earlier"
         tg_say(f"🔁 Re-posted (missed while the PC was off). Fired {age}" + (f" · price now {px:g}" if px else "") + ".")
@@ -893,7 +933,8 @@ def main():
     cfgs, last_err = {}, 0.0
     cfg_path = HERE / "autotrader.local.json"
     cfg_mtime = cfg_path.stat().st_mtime
-    code_mtime = Path(__file__).stat().st_mtime
+    code_files = [Path(__file__), HERE / "bybit_broker.py"]
+    code_mtime = max(f.stat().st_mtime for f in code_files)
     while True:
         try:
             try:                                              # settings changed on disk: reload, no restart needed
@@ -906,10 +947,11 @@ def main():
                     log.info("Settings reloaded.")
             except Exception as e:
                 log.warning("settings reload failed (%s), keeping the old settings", type(e).__name__)
-            if Path(__file__).stat().st_mtime != code_mtime:         # program updated: restart into the new version
-                code_mtime = Path(__file__).stat().st_mtime
+            if max(f.stat().st_mtime for f in code_files) != code_mtime:   # program updated: restart into the new version
+                code_mtime = max(f.stat().st_mtime for f in code_files)
                 try:                                                  # only if the new code is valid
-                    compile(Path(__file__).read_text(encoding="utf-8"), __file__, "exec")
+                    for f in code_files:
+                        compile(f.read_text(encoding="utf-8"), str(f), "exec")
                 except SyntaxError as e:
                     log.error("New program version has an error (line %s); staying on the running version.", e.lineno)
                     raise Exception("skip restart")
@@ -941,7 +983,11 @@ def main():
                 if sent is None or (now() - sent).total_seconds() > CFG["auto_signal_max_age_seconds"]:
                     continue
                 tag = tag_of(sig)
-                si = symbol_info(STRATS[tag][1]) if ensure_mt5() else None
+                si = None if BB.handles(tag) else (symbol_info(STRATS[tag][1]) if ensure_mt5() else None)
+                if BB.handles(tag) and not BB.has_keys():
+                    log.info("%s signal: Bybit API key not set yet, no buttons posted.", STRATS[tag][0])
+                    st["last_actions"][tag] = "Bybit API key not set: no buttons"
+                    continue
                 if si is not None and si.trade_mode != mt5.SYMBOL_TRADE_MODE_FULL:
                     log.info("%s signal skipped: %s is not tradable on this account (no buttons posted).", STRATS[tag][0], STRATS[tag][1])
                     st["last_actions"][tag] = f"{STRATS[tag][1]} not tradable on this account: no buttons"
@@ -950,7 +996,7 @@ def main():
                 risk = float(c.get("risk_usd") or 20)
                 mr = min_risk(sig)
                 if mr:
-                    st.setdefault("min_risk", {})[tag] = {"usd": round(mr[1], 2), "lots": mr[0], "symbol": STRATS[tag][1], "signal_at": sig.get("sent_at")}
+                    st.setdefault("min_risk", {})[tag] = {"usd": round(mr[1], 2), "lots": mr[0], "symbol": sym_of(tag), "signal_at": sig.get("sent_at")}
                 alert = min_risk_alert(sig, risk)
                 if c.get("enabled"):
                     out = ("NOT placed: " + alert.replace("⚠️ ", "")) if alert else place(sig, risk, "auto trading ON")
@@ -972,7 +1018,11 @@ def main():
                     st["pending"].pop(sid, None)
             post_test_signal(st)
             post_repost(st)
-            close_at_flat_time()
+            for key, d in list(_STASH.items()):              # merge what helpers recorded
+                st.setdefault(key, {}).update(d)
+            _STASH.clear()
+            close_at_flat_time(st)
+            BB.check_closes(st, bybit_closed)
             watch_closes(st)
             save_state(st)
         except KeyboardInterrupt:
