@@ -35,7 +35,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.19"
+VERSION = "2.20"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -920,8 +920,12 @@ def post_zone_alerts(st):
             st["_zone_warn"] = time.time()
             log.warning("zone_alerts.json could not be read (%s)", type(e).__name__)
         return
-    keep, changed = [], False
+    keep, changed, fired_groups = [], False, set()
     for a in alerts:
+        if a.get("group") and a["group"] in fired_groups:    # one alert of this group already fired
+            log.info("zone alert dropped (its group already fired): %s", a.get("name"))
+            changed = True
+            continue
         tag = a.get("strategy")
         if tag not in STRATS:
             changed = True
@@ -981,8 +985,14 @@ def post_zone_alerts(st):
             sound("signal")
             log.info("zone alert fired: %s at %s (SL %s TP %s, risk %s USD)", name, px, sl, tp, risk)
             changed = True
+            if a.get("group"):
+                fired_groups.add(a["group"])
             continue
         keep.append(a)                                  # Telegram failed: try again next cycle
+    if fired_groups:                                    # drop the rest of a fired group (also ones checked earlier)
+        for a in [x for x in keep if x.get("group") in fired_groups]:
+            log.info("zone alert dropped (its group already fired): %s", a.get("name"))
+            keep.remove(a)
     if changed:
         if keep:
             f.write_text(json.dumps(keep, indent=1), encoding="utf-8")
