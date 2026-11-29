@@ -22,13 +22,27 @@ input string InpFile = "sean_levels.csv";
 datetime g_mtime = 0;
 long     g_size  = -1;
 
+// StringToInteger does not read hex, so parse two hex digits by hand.
+int Hex2(string s)
+{
+   StringToUpper(s);
+   int v = 0;
+   for(int i = 0; i < StringLen(s); i++)
+   {
+      ushort ch = StringGetCharacter(s, i);
+      int d = (ch >= '0' && ch <= '9') ? ch - '0' : (ch >= 'A' && ch <= 'F') ? ch - 'A' + 10 : 0;
+      v = v * 16 + d;
+   }
+   return v;
+}
+
 color HexColor(string s)
 {
    StringReplace(s, "#", "");
    if(StringLen(s) != 6) return clrSilver;
-   int r = (int)StringToInteger("0x" + StringSubstr(s, 0, 2));
-   int g = (int)StringToInteger("0x" + StringSubstr(s, 2, 2));
-   int b = (int)StringToInteger("0x" + StringSubstr(s, 4, 2));
+   int r = Hex2(StringSubstr(s, 0, 2));
+   int g = Hex2(StringSubstr(s, 2, 2));
+   int b = Hex2(StringSubstr(s, 4, 2));
    return (color)((b << 16) | (g << 8) | r);
 }
 
