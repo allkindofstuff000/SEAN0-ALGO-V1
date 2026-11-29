@@ -251,7 +251,38 @@ export type AutotradeState = {
   };
 };
 
+// Own analysis: hand-made trade plans watched by the PC program (zone alerts).
+export type PlanCondition = Record<string, number>;
+export type PlanEvent = { t: string; kind: string; text: string };
+export type TradePlan = {
+  id: string;
+  name: string;
+  symbol: string;
+  strategy?: string;
+  direction: "BUY" | "SELL" | string;
+  status: string;
+  status_text?: string;
+  created_utc: string;
+  updated_utc?: string;
+  expires_utc?: string | null;
+  group?: string | null;
+  risk_usd?: number | null;
+  levels: { zone_low?: number; zone_high?: number; entry?: number; stop_loss?: number; take_profit?: number; tp1?: number };
+  conditions?: { arm?: PlanCondition; fire?: PlanCondition; void?: PlanCondition[]; cancel_price?: number };
+  analysis?: string;
+  note?: string;
+  source?: string;
+  events?: PlanEvent[];
+  signal?: { price: number; at: string; risk_usd?: number };
+  order?: { ticket?: string | null; text?: string; risk_usd?: number; at?: string };
+  result?: { outcome: string; pnl?: number | null; exit_price?: number; how?: string; closed_at?: string; hypothetical?: boolean };
+  last_price?: number | null;
+  last_price_at?: string | null;
+};
+export type PlansResponse = { plans: TradePlan[]; placer: AutotradeState["placer"]; server_time: string };
+
 export const Api = {
+  plans: (limit = 200) => apiGet<PlansResponse>(`/api/plans?limit=${limit}`),
   autotrade: (strategy: string) => apiGet<AutotradeState>(`/api/autotrade/${strategy}`),
   setAutotrade: (strategy: string, body: { enabled?: boolean; risk_usd?: number; pin?: string }) =>
     apiPost<AutotradeState>(`/api/autotrade/${strategy}`, body),

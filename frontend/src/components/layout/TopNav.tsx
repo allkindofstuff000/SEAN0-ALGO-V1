@@ -1,6 +1,9 @@
 import { Link, useLocation } from "wouter";
-import { Activity } from "lucide-react";
+import { Activity, Crosshair } from "lucide-react";
 import { clsx } from "clsx";
+import { usePlans } from "@/hooks/use-trading-data";
+
+const ACTIVE_PLAN = new Set(["WAITING", "CONFIRMED", "SIGNAL_SENT", "ORDER_PLACED"]);
 
 // Strategies grouped by traded pair so the navbar reads as separate sections:
 // XAU / gold strategies on the left, the BTC / crypto strategy in its own
@@ -21,6 +24,8 @@ const CRYPTO_ITEMS = [
 
 export function TopNav() {
   const [location] = useLocation();
+  const { data: planData } = usePlans();
+  const activeCount = (planData?.plans ?? []).filter((p) => ACTIVE_PLAN.has(p.status)).length;
 
   const linkClass = (href: string) =>
     clsx(
@@ -39,6 +44,34 @@ export function TopNav() {
             Sean Algo
           </span>
         </div>
+
+        {/* Own analysis: our hand-made plans and their alerts */}
+        <div className="shrink-0">
+          <Link
+            href="/plans"
+            className={clsx(
+              "flex items-center gap-2 px-3 py-1.5 rounded-md border text-xs font-bold uppercase transition-all duration-200",
+              location === "/plans"
+                ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                : "border-primary/40 text-primary bg-primary/10 hover:bg-primary/15",
+            )}
+          >
+            <Crosshair className="h-3.5 w-3.5" />
+            MY PLANS
+            {activeCount > 0 && (
+              <span
+                className={clsx(
+                  "min-w-[18px] h-[18px] px-1 rounded-full text-[10px] leading-[18px] text-center font-bold",
+                  location === "/plans" ? "bg-primary-foreground text-primary" : "bg-primary text-primary-foreground",
+                )}
+              >
+                {activeCount}
+              </span>
+            )}
+          </Link>
+        </div>
+
+        <span className="h-6 w-px bg-border shrink-0" aria-hidden="true" />
 
         {/* Charts workspace */}
         <div className="flex items-center gap-1 shrink-0">

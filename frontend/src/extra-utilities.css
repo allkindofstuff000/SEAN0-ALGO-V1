@@ -65,3 +65,16 @@
   .lg\:grid-cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .lg\:grid-cols-7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 }
+
+/* My Plans page + navbar button */
+.max-w-6xl { max-width: 72rem; }
+.py-5 { padding-block: calc(var(--spacing) * 5); }
+.whitespace-pre-line { white-space: pre-line; }
+.min-w-\[18px\] { min-width: 18px; }
+.h-\[18px\] { height: 18px; }
+.leading-\[18px\] { line-height: 18px; }
+.bg-primary-foreground { background-color: hsl(var(--primary-foreground)); }
+.bg-primary\/15 { background-color: color-mix(in oklab, hsl(var(--primary)) 15%, transparent); }
+.bg-destructive\/15 { background-color: color-mix(in oklab, hsl(var(--destructive)) 15%, transparent); }
+.bg-secondary\/40 { background-color: color-mix(in oklab, hsl(var(--secondary)) 40%, transparent); }
+.hover\:bg-primary\/15:hover { background-color: color-mix(in oklab, hsl(var(--primary)) 15%, transparent); }

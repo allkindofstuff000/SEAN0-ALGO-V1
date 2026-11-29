@@ -12,6 +12,7 @@ import BtcRsiEma from "./pages/BtcRsiEma";
 import MacdGold from "./pages/MacdGold";
 import Charts from "./pages/Charts";
 import NyOrb from "./pages/NyOrb";
+import Plans from "./pages/Plans";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -35,6 +36,7 @@ function Router() {
       <Route path="/sol-rsi-ema">{() => <BtcRsiEma symbolKey="SOL" />}</Route>
       <Route path="/nyorb-eth">{() => <NyOrb symbolKey="ETH" />}</Route>
       <Route path="/macd-gold" component={MacdGold} />
+      <Route path="/plans" component={Plans} />
       <Route component={NotFound} />
     </Switch>
   );

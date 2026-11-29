@@ -166,3 +166,14 @@ ssh -o BatchMode=yes -o IdentitiesOnly=yes -i ~/.ssh/sean_vps_key root@179.66.14
 Read `git log --oneline -10`, confirm the 4 VPS services are `active` (if you have
 VPS access) and `http://179.66.144.239:8080/` loads, then summarize the state before
 editing.
+
+## My Plans (own analysis, added 2026-11-30)
+- Hand-made trade plans = zone alerts in `mt5_autotrader/zone_alerts.json` (PC, git-excluded). Fields: name,
+  strategy (symbol mapping, e.g. `rsi-btc` → BTCUSDm), direction, zone_low/high, stop_loss, take_profit, tp1,
+  `arm` / `fire` / `void` conditions (`close_above|close_below|touch_above|touch_below` on M5), cancel_price,
+  group (only one of a group fires), risk_usd (the ✅ button), expires_utc, `analysis` (shown on the page).
+- The auto trader (v2.22+) keeps every plan with status + timeline in `mt5_autotrader/plans.json` and pushes it
+  to `POST /api/plans/sync` (X-Placer-Key). Statuses: WAITING → CONFIRMED → SIGNAL_SENT → ORDER_PLACED → WIN/LOSS/
+  BREAKEVEN, or CANCELLED / EXPIRED / MISSED / REPLACED / NOT_TAKEN (drawn only).
+- Server stores them in `/opt/sean0algo/state_plans.json`; `GET /api/plans`; dashboard page `/plans`
+  (`Plans.tsx`) with the **MY PLANS** button first in the navbar (active-plan count badge).

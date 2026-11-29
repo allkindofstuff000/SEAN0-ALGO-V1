@@ -1957,6 +1957,65 @@ def api_autotrade_heartbeat(req: AutotradeHeartbeat, request: Request) -> dict[s
     return _autotrade_heartbeat_store(req, request)
 
 
+# ─── Own analysis: trade plans ──────────────────────────────────────────────────
+# Hand-made trade plans (analysis + entry zone + trigger conditions) are watched by the PC program
+# (mt5_autotrader zone alerts). It pushes every plan with its status and timeline here; the dashboard
+# page /plans shows them. Writes need the placer key; reads are public like the rest of the dashboard.
+_PLANS_FILE = Path(__file__).resolve().parent.parent / "state_plans.json"
+_PLANS_LOCK = threading.Lock()
+_PLANS_MAX = 500
+_PLAN_FIELDS = {"id", "name", "symbol", "strategy", "direction", "status", "status_text", "created_utc", "updated_utc",
+                "expires_utc", "group", "risk_usd", "levels", "conditions", "analysis", "note", "events", "signal",
+                "order", "result", "last_price", "last_price_at", "source"}
+
+
+def _plans_load() -> dict[str, Any]:
+    try:
+        return _json.loads(_PLANS_FILE.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+class PlansSync(BaseModel):
+    plans: list[dict[str, Any]]
+
+
+@app.post("/api/plans/sync", tags=["plans"])
+def api_plans_sync(req: PlansSync, request: Request) -> dict[str, Any]:
+    key = os.getenv("AUTOTRADE_PLACER_KEY", "").strip()
+    given = (request.headers.get("x-placer-key") or "").strip()
+    if not key or not _hmac.compare_digest(given.encode(), key.encode()):
+        raise HTTPException(status_code=403, detail="bad placer key")
+    n = 0
+    with _PLANS_LOCK:
+        data = _plans_load()
+        for p in req.plans[:100]:
+            pid = str(p.get("id") or "")[:80]
+            if not pid:
+                continue
+            clean = {k: v for k, v in p.items() if k in _PLAN_FIELDS}
+            if len(_json.dumps(clean)) > 40_000:          # keep one plan small
+                clean["events"] = (clean.get("events") or [])[-40:]
+                clean["analysis"] = str(clean.get("analysis") or "")[:6000]
+            data[pid] = clean
+            n += 1
+        if len(data) > _PLANS_MAX:
+            for pid in sorted(data, key=lambda k: str(data[k].get("created_utc") or ""))[: len(data) - _PLANS_MAX]:
+                data.pop(pid, None)
+        tmp = _PLANS_FILE.with_suffix(".tmp")
+        tmp.write_text(_json.dumps(data), encoding="utf-8")
+        tmp.replace(_PLANS_FILE)
+    return {"ok": True, "stored": n}
+
+
+@app.get("/api/plans", tags=["plans"])
+def api_plans(limit: int = 100) -> dict[str, Any]:
+    data = _plans_load()
+    plans = sorted(data.values(), key=lambda p: str(p.get("created_utc") or ""), reverse=True)[: max(1, min(limit, _PLANS_MAX))]
+    placer = _autotrade_placer(_autotrade_load())
+    return {"plans": plans, "placer": placer, "server_time": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")}
+
+
 class NyorbBacktestRequest(BaseModel):
     start_date: str | None = None
     end_date: str | None = None
