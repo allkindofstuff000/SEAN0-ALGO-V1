@@ -33,7 +33,7 @@ import MetaTrader5 as mt5
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.13"
+VERSION = "2.14"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -803,6 +803,49 @@ def post_test_signal(st):
     log.info("Test signal posted: %s %s %s SL %s TP %s risk %s USD", tag, sig["direction"], sig["entry_price"], sig["stop_loss"], sig["take_profit"], sig["_risk_usd"])
 
 
+# ── re-post missed signals (drop repost.json in this folder) ─────────────────
+def post_repost(st):
+    """Re-post the latest signals with order buttons, e.g. after the PC was off. File: {"last": 3}.
+    Skips signals that already closed (WIN/LOSS) and symbols the broker does not allow.
+    Orders still go through the normal preview at the live price with the signal's own SL/TP."""
+    f = HERE / "repost.json"
+    if not f.exists():
+        return
+    try:
+        n = int(json.loads(f.read_text(encoding="utf-8") or "{}").get("last", 3))
+    except Exception:
+        n = 3
+    finally:
+        f.unlink(missing_ok=True)
+    try:
+        sigs = sorted(fetch_signals(), key=lambda s: str(s.get("sent_at") or ""), reverse=True)[:n]
+    except Exception as e:
+        log.warning("re-post: could not read signals (%s)", type(e).__name__)
+        return
+    for sig in reversed(sigs):
+        tag = tag_of(sig)
+        name, sym = STRATS[tag][0], STRATS[tag][1]
+        if sig.get("outcome"):
+            tg_say(f"🔁 {name} {sig.get('direction')}: already closed ({sig['outcome']}), not re-posted.")
+            continue
+        si = symbol_info(sym) if ensure_mt5() else None
+        if si is not None and si.trade_mode != mt5.SYMBOL_TRADE_MODE_FULL:
+            tg_say(f"🔁 {name} {sig.get('direction')}: {sym} is not tradable on this account, not re-posted.")
+            continue
+        sid = "rp" + sig_id(sig)[:10]
+        mr = min_risk(sig)
+        sent = parse_ts(sig.get("sent_at"))
+        tick = mt5.symbol_info_tick(sym)
+        px = (tick.ask if (sig.get("direction") or "").upper() == "BUY" else tick.bid) if tick else None
+        age = f"{int((now() - sent).total_seconds() // 60)} min ago" if sent else "earlier"
+        tg_say(f"🔁 Re-posted (missed while the PC was off). Fired {age}" + (f" · price now {px:g}" if px else "") + ".")
+        mid = tg_say(engine_text(sig), reply_markup=order_buttons(sid, None), plain=True)
+        if mid:
+            st["pending"][sid] = {"msg": mid, "sig": sig, "posted": now().isoformat()}
+        log.info("Re-posted %s %s (%s)", name, sig.get("direction"), age)
+    sound("signal")
+
+
 # ── main loop ────────────────────────────────────────────────────────────────
 _LOCK = None
 
@@ -927,6 +970,7 @@ def main():
                     tg("editMessageReplyMarkup", chat_id=CHAT, message_id=pend["msg"], reply_markup={"inline_keyboard": []})
                     st["pending"].pop(sid, None)
             post_test_signal(st)
+            post_repost(st)
             close_at_flat_time()
             watch_closes(st)
             save_state(st)
