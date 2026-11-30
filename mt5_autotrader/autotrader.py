@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.28"
+VERSION = "2.29"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -929,6 +929,7 @@ def post_repost(st):
 def _cond_text(c):
     k, v = next(iter(c.items()))
     return {"close_above": "a 5M candle closes above", "close_below": "a 5M candle closes below",
+            "h1_close_above": "an H1 candle closes above", "h1_close_below": "an H1 candle closes below",
             "touch_above": "price reaches", "touch_below": "price drops to"}.get(k, k) + f" {float(v):g}"
 
 
@@ -941,7 +942,7 @@ def _cond_ok(c):
         float(v)
     except (TypeError, ValueError):
         return False
-    return k in ("close_above", "close_below", "touch_above", "touch_below")
+    return k in ("close_above", "close_below", "h1_close_above", "h1_close_below", "touch_above", "touch_below")
 
 
 def _zone_cond(c, sym, since, px, live_touch=False, max_age_min=None):
@@ -956,14 +957,18 @@ def _zone_cond(c, sym, since, px, live_touch=False, max_age_min=None):
         return True
     if live_touch and k.startswith("touch"):
         return False
-    rates = mt5.copy_rates_range(sym, mt5.TIMEFRAME_M5, since - dt.timedelta(minutes=10), now() + dt.timedelta(minutes=10))
+    span = 300
+    if k.startswith("h1_"):                            # {"h1_close_above": x}: a CLOSED H1 candle
+        k, span = k[3:], 3600
+    tf = mt5.TIMEFRAME_H1 if span == 3600 else mt5.TIMEFRAME_M5
+    rates = mt5.copy_rates_range(sym, tf, since - dt.timedelta(seconds=span + 600), now() + dt.timedelta(minutes=10))
     if rates is None:
         return False
     t0, t_now = since.timestamp(), now().timestamp()
     oldest = t_now - max_age_min * 60 if max_age_min else 0
     for r in rates:
         start = float(r["time"])
-        end = start + 300
+        end = start + span
         if start < t0 - 1 or end < oldest:
             continue                                   # candle began before the plan existed / too old
         if k == "touch_above" and r["high"] >= v or k == "touch_below" and r["low"] <= v:
