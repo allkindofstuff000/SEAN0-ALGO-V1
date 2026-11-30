@@ -2124,6 +2124,69 @@ def api_nyorb_backtest(symbol: str, req: NyorbBacktestRequest) -> dict[str, Any]
         _backtest_lock.release()
 
 
+class OrbBacktestRequest(BaseModel):
+    start_date: str | None = None
+    end_date: str | None = None
+    tp_r: float | None = None
+    range_minutes: int = 60
+    stop: str | None = None            # "far" | "mid" (default per market)
+    long_only: bool = False
+    starting_balance: float = 5_000.0
+    risk_per_trade_pct: float = 5.0
+
+
+@app.post("/api/orb/{market}/backtest", tags=["orb"])
+def api_orb_backtest(market: str, req: OrbBacktestRequest) -> dict[str, Any]:
+    """Opening-range breakout on CFDs (NAS = NASDAQ 100, OIL = WTI) — OANDA M5 bid/ask fills."""
+    from strategies.orb_cfd import engine as orb  # noqa: PLC0415
+
+    try:
+        mk = orb.market(market)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"unknown market {market!r} (use NAS or OIL)") from None
+    if not _backtest_lock.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="A backtest is already running. Please wait.")
+    try:
+        from backtests import backtest_forex_engine as engine  # noqa: PLC0415
+
+        now_utc = pd.Timestamp.now(tz="UTC")
+        today = now_utc.normalize()
+        start_utc = engine.parse_date_utc(req.start_date) if req.start_date else (today - pd.Timedelta(days=365))
+        end_utc = engine.parse_date_utc(req.end_date, inclusive_end=True) if req.end_date else today
+        end_utc = min(end_utc, now_utc.floor("5min"))
+        if end_utc <= start_utc:
+            return {"error": "End date must be after start date.", "metrics": {}, "trades": [], "equity_curve": []}
+        if end_utc - start_utc > pd.Timedelta(days=740):
+            return {"error": "Pick a window of 2 years or less.", "metrics": {}, "trades": [], "equity_curve": []}
+        tp_r = max(0.5, min(5.0, float(req.tp_r if req.tp_r is not None else mk["tp_r"])))
+        minutes = 30 if int(req.range_minutes) <= 30 else 60
+        stop = req.stop if req.stop in ("far", "mid") else mk["stop"]
+        risk_fraction = max(0.005, min(0.10, req.risk_per_trade_pct / 100.0))
+        trades_df, metrics, equity_curve = orb.backtest(
+            mk["key"], start_utc, end_utc, tp_r=tp_r, range_min=minutes, stop=stop, long_only=bool(req.long_only),
+            starting_balance=float(req.starting_balance), risk_per_trade=risk_fraction,
+        )
+        trades_out = [] if trades_df.empty else [{k: _safe_num(v) if not isinstance(v, str) else v for k, v in row.items()} for row in trades_df.to_dict(orient="records")]
+        metrics_out = {k: _safe_num(v) for k, v in metrics.items()}
+        mongo_id = save_backtest_report(
+            metrics=metrics_out, trades=trades_out, equity_curve=equity_curve,
+            params={"strategy": mk["tag"], "symbol": mk["display"], "instrument": mk["instrument"],
+                    "start_date": req.start_date or str(start_utc.date()), "end_date": req.end_date or str(end_utc.date()),
+                    "tp_r": tp_r, "range_minutes": minutes, "stop": stop, "long_only": bool(req.long_only),
+                    "starting_balance": req.starting_balance, "risk_per_trade_pct": req.risk_per_trade_pct},
+        )
+        LOGGER.info("ORB %s backtest  trades=%s win=%.1f%% pf=%s", mk["key"], metrics_out.get("total_trades"),
+                    metrics_out.get("win_rate", 0.0) or 0.0, metrics_out.get("profit_factor"))
+        return {"metrics": metrics_out, "trades": trades_out, "equity_curve": equity_curve, "mongo_id": mongo_id}
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.error("ORB backtest error: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    finally:
+        _backtest_lock.release()
+
+
 @app.post("/api/bot/macd-gold/start", tags=["bot"])
 def api_macd_gold_bot_start() -> dict[str, Any]:
     """Start the Gold MACD day-trade bot (systemctl start macd-gold.service)."""

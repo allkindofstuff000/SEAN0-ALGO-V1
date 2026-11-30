@@ -15,6 +15,7 @@ const BtcRsiEma = lazy(() => import("./pages/BtcRsiEma"));
 const MacdGold = lazy(() => import("./pages/MacdGold"));
 const Charts = lazy(() => import("./pages/Charts"));
 const NyOrb = lazy(() => import("./pages/NyOrb"));
+const OrbCfd = lazy(() => import("./pages/OrbCfd"));
 const Plans = lazy(() => import("./pages/Plans"));
 
 const queryClient = new QueryClient({
@@ -38,6 +39,8 @@ function Router() {
       <Route path="/eth-rsi-ema">{() => <BtcRsiEma symbolKey="ETH" />}</Route>
       <Route path="/sol-rsi-ema">{() => <BtcRsiEma symbolKey="SOL" />}</Route>
       <Route path="/nyorb-eth">{() => <NyOrb symbolKey="ETH" />}</Route>
+      <Route path="/orb-nas">{() => <OrbCfd market="NAS" />}</Route>
+      <Route path="/orb-oil">{() => <OrbCfd market="OIL" />}</Route>
       <Route path="/macd-gold" component={MacdGold} />
       <Route path="/plans" component={Plans} />
       <Route component={NotFound} />

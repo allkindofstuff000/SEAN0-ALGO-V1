@@ -210,6 +210,18 @@ export type NyorbBacktestParams = {
   starting_balance: number;
   risk_per_trade_pct: number;
 };
+// CFD opening-range breakout backtest (POST /api/orb/{market}/backtest) — NASDAQ / WTI on OANDA
+export type OrbMarket = "NAS" | "OIL";
+export type OrbBacktestParams = {
+  start_date?: string | null;
+  end_date?: string | null;
+  tp_r: number;
+  range_minutes: number;
+  stop: "far" | "mid";
+  long_only: boolean;
+  starting_balance: number;
+  risk_per_trade_pct: number;
+};
 export type CryptoSpec = {
   key: CryptoKey;
   display: string; // BTCUSD
@@ -328,6 +340,9 @@ export const Api = {
     apiPost<RsiBacktestResult>(`/api/crypto/${symbol}/backtest`, p),
   runNyorbBacktest: (symbol: CryptoKey, p: NyorbBacktestParams) =>
     apiPost<RsiBacktestResult>(`/api/nyorb/${symbol}/backtest`, p),
+
+  runOrbBacktest: (market: OrbMarket, p: OrbBacktestParams) =>
+    apiPost<RsiBacktestResult>(`/api/orb/${market}/backtest`, p),
 
   // ── Gold MACD day-trade (OANDA H1) ─────────────────────────────────────────
   runMacdGoldBacktest: (p: RsiBacktestParams) =>

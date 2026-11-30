@@ -21,6 +21,8 @@ const CRYPTO_ITEMS = [
   { href: "/eth-rsi-ema", label: "ETH" },
   { href: "/sol-rsi-ema", label: "SOL" },
   { href: "/nyorb-eth", label: "ETH NY RANGE" },
+  { href: "/orb-nas", label: "NAS RANGE" },
+  { href: "/orb-oil", label: "OIL RANGE" },
 ];
 
 export function TopNav() {
