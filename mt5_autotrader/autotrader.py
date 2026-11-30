@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.30"
+VERSION = "2.31"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -1399,20 +1399,26 @@ def post_zone_alerts(st):
                 planned = a.get("zone_low") if sell else a.get("zone_high")
             slip_max = float(a.get("max_entry_slip") or 0) or (0.35 * abs(float(planned) - sl) if planned is not None else 0)
             spread_max = float(a.get("max_spread") or 0)
-            problem = None
+            problem, kind_ = None, None
             if rr_now < min_rr:
-                problem = f"reward:risk at the live price is only 1:{rr_now:.2f} (minimum 1:{min_rr:g})"
+                problem, kind_ = f"reward:risk at the live price is only 1:{rr_now:.2f} (minimum 1:{min_rr:g})", "rr"
             elif planned is not None and slip_max and (float(planned) - px if sell else px - float(planned)) > slip_max:
-                problem = f"price {px:g} is too far from the planned entry {float(planned):g} (max {slip_max:.0f} points)"
+                problem, kind_ = f"price {px:g} is too far from the planned entry {float(planned):g} (max {slip_max:.0f} points)", "slip"
             elif spread_max and (ask - bid) > spread_max:
-                problem = f"spread {ask - bid:.2f} is wider than {spread_max:g}"
+                problem, kind_ = f"spread {ask - bid:.2f} is wider than {spread_max:g}", "spread"
             cap = int(CFG.get("plan_max_fires_per_day") or 0)
             if not problem and cap and fires_today >= cap:
-                problem = f"{fires_today} plan signals already today (limit plan_max_fires_per_day {cap})"
+                problem, kind_ = f"{fires_today} plan signals already today (limit plan_max_fires_per_day {cap})", "cap"
             if problem:
-                kind_ = problem.split(" ")[0] + " " + problem.split(" ")[1]   # e.g. "reward:risk at": say each kind ONCE
-                if st.get("_plan_skip", {}).get(pid) != kind_:     # say it once, keep watching (no spam as numbers change)
-                    st.setdefault("_plan_skip", {})[pid] = kind_
+                # Each REASON is posted once per plan, ever. The key is a fixed code (not words from the text,
+                # which carry live prices) and every reason already said is remembered, so a plan flipping
+                # between "reward:risk" and "too far" on every tick no longer floods the group (v2.31).
+                said = st.setdefault("_plan_skip", {}).get(pid)
+                if isinstance(said, str):          # pre-2.31 state: one free-text kind
+                    said = ["rr"] if said.startswith("reward") else ["slip"] if said.startswith("price") else []
+                said = said if isinstance(said, list) else []
+                if kind_ not in said:
+                    st["_plan_skip"][pid] = said + [kind_]
                     plan_event(pid, None, f"Trigger seen but no signal: {problem}. Still watching.", kind="skipped")
                     tg_say(f"⏸ {name}: trigger seen but NO signal, {problem}. Still watching.")
                 handled[key] = a
