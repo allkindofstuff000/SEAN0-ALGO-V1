@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.29"
+VERSION = "2.30"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -1410,8 +1410,9 @@ def post_zone_alerts(st):
             if not problem and cap and fires_today >= cap:
                 problem = f"{fires_today} plan signals already today (limit plan_max_fires_per_day {cap})"
             if problem:
-                if st.get("_plan_skip", {}).get(pid) != problem:     # say it once, keep watching
-                    st.setdefault("_plan_skip", {})[pid] = problem
+                kind_ = problem.split(" ")[0] + " " + problem.split(" ")[1]   # e.g. "reward:risk at": say each kind ONCE
+                if st.get("_plan_skip", {}).get(pid) != kind_:     # say it once, keep watching (no spam as numbers change)
+                    st.setdefault("_plan_skip", {})[pid] = kind_
                     plan_event(pid, None, f"Trigger seen but no signal: {problem}. Still watching.", kind="skipped")
                     tg_say(f"⏸ {name}: trigger seen but NO signal, {problem}. Still watching.")
                 handled[key] = a
