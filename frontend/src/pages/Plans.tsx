@@ -38,6 +38,8 @@ function condText(c?: PlanCondition) {
     close_below: "5M candle closes below",
     touch_above: "price reaches",
     touch_below: "price drops to",
+    h1_close_above: "1H candle closes above",
+    h1_close_below: "1H candle closes below",
   };
   return `${words[k] ?? k} ${num(v)}`;
 }
@@ -74,7 +76,8 @@ function triggerLine(p: TradePlan) {
 
 function cancelLine(p: TradePlan) {
   const c = p.conditions || {};
-  const parts = (c.void || []).map(condText);
+  const voids: any = c.void;
+  const parts = (Array.isArray(voids) ? voids : voids ? [voids] : []).map(condText);
   if (c.cancel_price != null) parts.push(`price reaches ${num(c.cancel_price)} first`);
   return parts.join(" · ");
 }
