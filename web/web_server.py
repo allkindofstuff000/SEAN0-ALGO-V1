@@ -1820,8 +1820,12 @@ _AUTOTRADE_FAILS: list[float] = []
 _AUTOTRADE_STRATEGIES = {
     "rsi-ema": "Gold RSI EMA", "vwap-st": "Gold VWAP+ST", "macd-gold": "Gold MACD",
     "rsi-btc": "BTC RSI EMA", "rsi-eth": "ETH RSI EMA", "rsi-sol": "SOL RSI EMA", "nyorb-eth": "ETH NY Open Range",
+    # My Plans (own analysis, zone alerts): ON = a plan that triggers is ordered by the PC program
+    # without waiting for the Telegram tap, at this risk (capped by the plan's own risk).
+    "plans": "My Plans",
 }
 _AUTOTRADE_DEFAULT_RISK = 20.0
+_AUTOTRADE_DEFAULT_RISK_BY = {"plans": 10.0}
 _AUTOTRADE_MAX_RISK = 500.0
 
 
@@ -1850,7 +1854,7 @@ def _autotrade_view(strategy: str, data: dict[str, Any] | None = None) -> dict[s
     d = data.get(strategy) or {}
     return {
         "strategy": strategy, "label": _AUTOTRADE_STRATEGIES[strategy],
-        "enabled": bool(d.get("enabled")), "risk_usd": float(d.get("risk_usd") or _AUTOTRADE_DEFAULT_RISK),
+        "enabled": bool(d.get("enabled")), "risk_usd": float(d.get("risk_usd") or _AUTOTRADE_DEFAULT_RISK_BY.get(strategy, _AUTOTRADE_DEFAULT_RISK)),
         "updated_at": d.get("updated_at"), "pin_configured": bool(os.getenv("AUTOTRADE_PIN", "").strip()),
         "last_action": d.get("last_action"), "min_risk": d.get("min_risk"), "placer": _autotrade_placer(data),
     }

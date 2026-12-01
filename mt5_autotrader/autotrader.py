@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.31"
+VERSION = "2.32"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -51,6 +51,7 @@ STRATS = {
     "nyorb-eth": ("ETH NY Open Range", SYMS["eth"],  CFG["magic_base"] + 7),
 }
 MAGIC_TO_TAG = {m: k for k, (_, _, m) in STRATS.items()}
+AUTO_LABELS = {**{k: v[0] for k, v in STRATS.items()}, "plans": "My Plans"}   # every auto trading switch on the server
 BB.setup(CFG)
 _STASH = {}                  # state updates made inside helpers, merged into the main loop's state
 
@@ -511,7 +512,7 @@ def order_buttons(sid, min_lot_usd=None, first=None):
 def panel(cfgs):
     rows = []
     lines = ["<b>Auto trading · MT5</b>  (tap to switch)"]
-    for tag, (label, sym, _) in STRATS.items():
+    for tag, label in AUTO_LABELS.items():
         c = cfgs.get(tag, {})
         on = bool(c.get("enabled"))
         lines.append(f"{'🟢' if on else '⚪'} {label}: {'ON' if on else 'OFF'} · {c.get('risk_usd', 20):g} USD risk")
@@ -674,15 +675,15 @@ def handle_updates(st, cfgs):
                 continue
             kind, arg = ((cq.get("data") or "|").split("|", 1) + [""])[:2]
             name = user.get("first_name") or "admin"
-            if kind == "tog" and arg in STRATS:
+            if kind == "tog" and arg in AUTO_LABELS:
                 on = not bool(cfgs.get(arg, {}).get("enabled"))
                 try:
                     server_set(arg, on)
                     cfgs.setdefault(arg, {})["enabled"] = on
-                    tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"{STRATS[arg][0]}: auto trading {'ON' if on else 'OFF'}")
+                    tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"{AUTO_LABELS[arg]}: auto trading {'ON' if on else 'OFF'}")
                     text, kb = panel(cfgs)
                     tg("editMessageText", chat_id=CHAT, message_id=cq["message"]["message_id"], text=text, parse_mode="HTML", reply_markup=kb)
-                    log.info("%s switched %s %s from Telegram", name, STRATS[arg][0], "ON" if on else "OFF")
+                    log.info("%s switched %s %s from Telegram", name, AUTO_LABELS[arg], "ON" if on else "OFF")
                 except Exception as e:
                     tg("answerCallbackQuery", callback_query_id=cq["id"], text=f"Could not switch: {type(e).__name__}", show_alert=True)
                 continue
@@ -818,13 +819,13 @@ def handle_updates(st, cfgs):
                 if not is_admin((msg.get("from") or {}).get("id")):
                     tg_say("Only group admins can switch auto trading.", reply_to=msg["message_id"])
                     continue
-                for tag in STRATS:
+                for tag in AUTO_LABELS:
                     try:
                         server_set(tag, False)
                         cfgs.setdefault(tag, {})["enabled"] = False
                     except Exception:
                         pass
-                tg_say("🔴 Auto trading is <b>OFF</b> for every strategy. Signals will come with buttons.", reply_to=msg["message_id"])
+                tg_say("🔴 Auto trading is <b>OFF</b> for every strategy and for My Plans. Signals will come with buttons.", reply_to=msg["message_id"])
             elif cmd == "/autotrade_on":
                 tg_say("Use /autotrade and tap the strategy you want to switch ON.", reply_to=msg["message_id"])
     return cfgs
@@ -985,6 +986,41 @@ _PLANS = None
 _PLANS_DIRTY = set()
 _PLANS_SYNC_ALL = [True]          # push every plan once after each start
 ACTIVE = {"WAITING", "CONFIRMED"}
+_PLAN_AUTO = {}                   # dashboard "My Plans" auto trade switch {enabled, risk_usd}, refreshed every cycle
+GOLD_TAGS = {"rsi-ema", "vwap-st", "macd-gold"}
+
+
+def _plan_auto_check(a, tag):
+    """(risk_usd, None) when this triggered plan may be ordered automatically, else (None, reason or None).
+    Needs the My Plans switch ON (dashboard, PIN). The risk is the dashboard amount, or the plan's own
+    risk_usd when that is smaller. Guards for orders nobody is watching: never in the gold daily break,
+    at most plan_auto_max_open auto trades open, stop for the day after plan_auto_max_losses_per_day losses."""
+    if not _PLAN_AUTO.get("enabled"):
+        return None, None
+    if a.get("auto") is False:
+        return None, "this plan is set to manual"
+    if tag in GOLD_TAGS:
+        try:
+            from zoneinfo import ZoneInfo
+            ny = dt.datetime.now(ZoneInfo("America/New_York"))
+            m = ny.hour * 60 + ny.minute
+            if 16 * 60 + 45 <= m < 18 * 60 + 5:            # gold daily break 17:00-18:00 New York, spreads jump
+                return None, "gold daily break, spreads are too wide"
+        except Exception:
+            pass
+    opened = [p for p in plans().values() if p.get("status") == "ORDER_PLACED" and (p.get("order") or {}).get("auto")]
+    cap = int(CFG.get("plan_auto_max_open", 2) or 0)
+    if cap and len(opened) >= cap:
+        return None, f"{len(opened)} automatic plan trade(s) already open (limit {cap})"
+    today = now().strftime("%Y-%m-%d")
+    losses = sum(1 for p in plans().values() if p.get("status") == "LOSS" and (p.get("order") or {}).get("auto")
+                 and str((p.get("order") or {}).get("at", ""))[:10] == today)
+    lcap = int(CFG.get("plan_auto_max_losses_per_day", 2) or 0)
+    if lcap and losses >= lcap:
+        return None, f"{losses} automatic plan losses today (limit {lcap}), auto trade rests until tomorrow"
+    page = float(_PLAN_AUTO.get("risk_usd") or 10)
+    own = float(a.get("risk_usd") or page)
+    return min(own, page), None
 FINAL = {"WIN", "LOSS", "BREAKEVEN", "CANCELLED", "EXPIRED", "MISSED", "REPLACED", "NOT_TAKEN"}
 
 
@@ -1429,6 +1465,38 @@ def post_zone_alerts(st):
                    "stop_loss": sl, "take_profit": tp, "candle_time_utc": stamp.isoformat(), "sent_at": stamp.isoformat(),
                    "_risk_usd": risk, "_zone": name}
             sid = "zn" + sig_id(sig)[:10]
+            # ── My Plans auto trade (dashboard switch): order right away, no Telegram tap needed ──
+            auto_risk, auto_why = _plan_auto_check(a, tag)
+            if auto_risk:
+                out = place(sig, auto_risk, f"auto plan '{name}', risk {auto_risk:g} USD")
+                log.info(out)
+                if out.startswith("PLACED") or out.startswith("DRY RUN"):
+                    removed.add(key)                       # out of the file first: it can never fire twice
+                    _alerts_merge_write(handled, removed)
+                    sound("placed")
+                    fires_today += 1
+                    st.setdefault("last_actions", {})["plans"] = f"{name}: {out}"[:200]
+                    plan_event(pid, "SIGNAL_SENT", f"Triggered at {px:g}. My Plans auto trade is ON: ordering with {auto_risk:g} USD risk.",
+                               signal={"price": round(px, 2), "at": stamp.isoformat(), "risk_usd": auto_risk, "sid": sid, "auto": True})
+                    if out.startswith("PLACED"):
+                        m_ = re.search(r"ticket (\d+)", out)
+                        plan_event(pid, "ORDER_PLACED", f"Order placed automatically: {out}",
+                                   order={"ticket": m_.group(1) if m_ else None, "text": out[:300], "risk_usd": auto_risk,
+                                          "at": stamp.isoformat(), "auto": True})
+                    msg = [f"🤖 {name}: AUTO ORDER (My Plans auto trade ON)",
+                           f"{'🔴 SELL' if sell else '🟢 BUY'} {sym}  ·  triggered at {px:g}",
+                           f"SL: {sl:g}  ·  TP: {tp:g}" + (f"  ·  TP1: {float(a['tp1']):g}" if a.get("tp1") else "")]
+                    if a.get("note"):
+                        msg.append(str(a["note"]))
+                    msg.append(("🟢 " if out.startswith("PLACED") else "") + out)
+                    tg_say("\n".join(msg), plain=True)
+                    log.info("zone alert AUTO ordered: %s at %s (SL %s TP %s, risk %s USD)", name, px, sl, tp, auto_risk)
+                    if a.get("group"):
+                        fired_groups.add(a["group"])
+                        fired_names[a["group"]] = name
+                    continue
+                auto_why = f"the automatic order failed ({out[:160]})"
+                sound("failed")
             lines = [f"🎯 {name}: " + (a.get("title") or f"PRICE IS IN THE {'SELL' if sell else 'BUY'} ZONE"),
                      f"{'🔴 SELL' if sell else '🟢 BUY'} {sym}  ·  now {px:g}"]
             if a.get("zone_low") is not None and a.get("zone_high") is not None:
@@ -1445,6 +1513,8 @@ def post_zone_alerts(st):
                 lines.append(f"TP1: {float(a['tp1']):g}  → " + (" + ".join(auto) + " (automatic)" if auto else "take half there and move the SL to entry"))
             if a.get("note"):
                 lines.append(str(a["note"]))
+            if auto_why:
+                lines.append(f"⚠️ Auto trade NOT used: {auto_why}.")
             lines.append(f"Tap ✅ to order with {risk:g} USD risk, check the numbers, then Confirm. "
                          f"Buttons valid {float(a.get('valid_minutes') or 15):g} min.")
             mid = tg_say("\n".join(lines), reply_markup=order_buttons(sid, None, first=risk), plain=True)
@@ -1572,6 +1642,8 @@ def main():
                     log.warning("SEAN ALGO server not reachable (%s): automatic orders paused", type(e).__name__)
                     last_err = time.time()
             cfgs = handle_updates(st, cfgs)
+            _PLAN_AUTO.clear()
+            _PLAN_AUTO.update(cfgs.get("plans") or {})       # server unreachable -> enabled False above
             try:
                 sigs = fetch_signals()
             except Exception:
@@ -1638,7 +1710,7 @@ def main():
             log.exception("cycle failed: %s", e)
         if time.time() - st.get("_alive_log", 0) > 1800:      # a sign of life in the window every 30 min
             st["_alive_log"] = time.time()
-            on = [STRATS[k][0] for k, v in cfgs.items() if v.get("enabled")]
+            on = [AUTO_LABELS.get(k, k) for k, v in cfgs.items() if v.get("enabled")]
             log.info("Running. Auto trading ON for: %s", ", ".join(on) or "none")
         time.sleep(CFG["poll_seconds"])
 

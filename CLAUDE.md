@@ -92,7 +92,8 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
 - **Telegram:** `make_bot()` gives 20 s timeouts; the resolver's daily check is latched only after a
   successful send, retries every 30 min, and runs at 00:10 UTC.
 - **Deploy gotchas (Windows host):** Python `write_text` produces CRLF — normalize with
-  `sed -i 's/$//'` before tarring; ship `core/__init__.py` so staged imports work; run import
+  `sed -i 's/
+$//'` before tarring; ship `core/__init__.py` so staged imports work; run import
   checks after install with rollback. Deploy script pattern: scratchpad `remote_deploy7.sh`.
 - **Still open (user-gated):** public `/api/bot/*/start|stop` + backtest POSTs need an nginx IP
   allowlist; sshd password auth / ufw; off-box backups; `MAX_SIGNALS=500` prunes history to ~30 days
@@ -181,6 +182,13 @@ editing.
   (trade card, chart, candle-measured checklist, mistakes/lessons, analysis, timeline), sends it to Telegram and
   uploads it (`POST /api/plans/{id}/journal`, stored in `/opt/sean0algo/journals/`, `GET /api/plans/{id}/journal.pdf`).
   Rebuild with review notes: drop `mt5_autotrader/journal_request.json` = `{"plan_id": "...", "notes": "..."}`.
+- **Auto trade for My Plans (v2.32, 2026-12-02):** switch "plans" in `/api/autotrade/plans` (server `_AUTOTRADE_STRATEGIES`,
+  default risk $10, ON needs the PIN) shown as the Auto trade card on `/plans` (`AutoTradeCard strategy="plans"`). When ON,
+  a plan that fires is ordered by `place()` right away (no Telegram tap), risk = min(page risk, plan risk_usd), status
+  SIGNAL_SENT -> ORDER_PLACED with `order.auto`; Telegram only reports it. Guards in `_plan_auto_check`: per-plan
+  `"auto": false` keeps buttons, no gold orders 16:45-18:05 New York (daily break), `plan_auto_max_open` (2),
+  `plan_auto_max_losses_per_day` (2). If the auto order fails the normal buttons are posted with the reason.
+  `/autotrade_off` in Telegram also switches My Plans OFF. Server unreachable = OFF.
 - Plan safety settings (per plan or global in autotrader.local.json): min_rr_live / plan_min_rr_live (1.2),
   max_entry_slip, max_spread, fire_max_age_min (10), valid_from_utc, paused / plans_paused,
   plan_max_fires_per_day (3), TP1 management tp1_close_pct / plan_tp1_close_pct (50) + be_at_tp1 / plan_be_at_tp1 (true).

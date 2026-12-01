@@ -285,8 +285,8 @@ export type TradePlan = {
   note?: string;
   source?: string;
   events?: PlanEvent[];
-  signal?: { price: number; at: string; risk_usd?: number };
-  order?: { ticket?: string | null; text?: string; risk_usd?: number; at?: string };
+  signal?: { price: number; at: string; risk_usd?: number; auto?: boolean };
+  order?: { ticket?: string | null; text?: string; risk_usd?: number; at?: string; auto?: boolean };
   result?: { outcome: string; pnl?: number | null; exit_price?: number; how?: string; closed_at?: string; hypothetical?: boolean };
   last_price?: number | null;
   last_price_at?: string | null;

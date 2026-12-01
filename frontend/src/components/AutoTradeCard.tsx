@@ -10,10 +10,12 @@ import { Api } from "@/lib/api";
 import { fmtLocal } from "@/lib/tz";
 
 const PRESETS = [10, 20, 30, 40];
+const PLAN_PRESETS = [5, 10, 15, 20];
 
-/** MT5 auto trading switch + dollar risk per order for one strategy.
- *  The stop and target always come from the signal; only the lot size follows the risk. */
+/** MT5 auto trading switch + dollar risk per order for one strategy (or for My Plans: strategy="plans").
+ *  The stop and target always come from the signal / plan; only the lot size follows the risk. */
 export function AutoTradeCard({ strategy, symbolNote }: { strategy: string; symbolNote?: string }) {
+  const isPlans = strategy === "plans";
   const { toast } = useToast();
   const qc = useQueryClient();
   const { data: auto } = useAutotrade(strategy);
@@ -46,7 +48,11 @@ export function AutoTradeCard({ strategy, symbolNote }: { strategy: string; symb
   const toggle = () => {
     if (!auto) return;
     const on = !auto.enabled;
-    if (on && !window.confirm(`Turn ON auto trading for ${auto.label}?\n\nEvery new signal is ordered on your MT5 account (${auto.placer.account_type || "unknown"}) with ${auto.risk_usd} USD risk.`)) return;
+    const acct = auto.placer.account_type || "unknown";
+    const msg = isPlans
+      ? `Turn ON auto trade for My Plans?\n\nWhen a plan triggers, the PC program places the order on your MT5 account (${acct}) right away, without the Telegram tap, with up to ${auto.risk_usd} USD risk. It then runs to its TP or SL (TP1 half-close + stop to entry as set in the plan).\n\nSafety: no orders in the gold daily break, at most 2 automatic trades open, and it rests for the day after 2 automatic losses. The PC program and MT5 must stay running.`
+      : `Turn ON auto trading for ${auto.label}?\n\nEvery new signal is ordered on your MT5 account (${acct}) with ${auto.risk_usd} USD risk.`;
+    if (on && !window.confirm(msg)) return;
     save({ enabled: on }, on, `${auto.label}: auto trading ${on ? "ON" : "OFF"}`);
   };
 
@@ -72,7 +78,7 @@ export function AutoTradeCard({ strategy, symbolNote }: { strategy: string; symb
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Power className="w-4 h-4 text-primary" />
-            <span className="font-bold text-sm tracking-tight">Auto trading · MT5</span>
+            <span className="font-bold text-sm tracking-tight">{isPlans ? "Auto trade · My Plans · MT5" : "Auto trading · MT5"}</span>
             {auto?.enabled ? (
               <Badge className="bg-accent/20 text-accent border-accent/40 text-[10px] font-bold px-2">ON</Badge>
             ) : (
@@ -92,17 +98,35 @@ export function AutoTradeCard({ strategy, symbolNote }: { strategy: string; symb
         <Button size="sm" disabled={!auto || busy} onClick={toggle}
           className={auto?.enabled ? "bg-destructive hover:bg-destructive/90 text-destructive-foreground font-bold" : "bg-accent hover:bg-accent/90 text-accent-foreground font-bold"}>
           <Power className="w-3.5 h-3.5 mr-1.5" />
-          {auto?.enabled ? "Turn auto trading OFF" : "Turn auto trading ON"}
+          {auto?.enabled ? (isPlans ? "Turn auto trade OFF" : "Turn auto trading OFF") : (isPlans ? "Turn auto trade ON" : "Turn auto trading ON")}
         </Button>
       </div>
 
       <div className="flex items-center gap-2 flex-wrap border-t border-border/50 pt-2.5 text-[11px] text-muted-foreground">
         <Shield className="w-3.5 h-3.5" />
+        {isPlans ? (
+          <span className="flex-1 min-w-0 flex items-center gap-2 flex-wrap">
+            <span>
+              {auto?.enabled
+                ? <>ON: a plan that triggers is <b>ordered automatically</b> with <b className="font-mono">{auto.risk_usd} USD</b> risk (or the plan's own risk if smaller), then runs to TP / SL. Telegram only reports it.</>
+                : <>OFF: a plan that triggers sends the ✅ buttons to Telegram and waits for your tap.</>}
+              {" "}Guards: no orders in the gold daily break · max 2 auto trades open · rests after 2 auto losses a day. Emergency stop: <span className="font-mono">/autotrade_off</span> in Telegram.
+            </span>
+            <span className="flex items-center gap-1">
+              Risk:
+              {PLAN_PRESETS.map((v) => (
+                <Button key={v} size="sm" variant={auto?.risk_usd === v ? "default" : "outline"} disabled={!auto || busy}
+                  className="h-6 px-2 text-[11px] font-mono" onClick={() => setRisk(v)}>${v}</Button>
+              ))}
+            </span>
+          </span>
+        ) : (
         <span>
           Risk is chosen in the Telegram group: tap <b className="font-mono">$5 / $10 / $20 / $40</b> or <b>Other amount</b> under each signal.
           {auto?.enabled ? <> When ON, signals are ordered at <b className="font-mono">{auto.risk_usd} USD</b> (change it with <span className="font-mono">/risk</span> in Telegram).</> : null}
           {mr ? <> Last signal{mr.signal_at ? ` (${fmtLocal(mr.signal_at)})` : ""} needed at least <b className="font-mono">{mr.usd.toFixed(2)} USD</b> (smallest lot {mr.lots} {mr.symbol}).</> : null}
         </span>
+        )}
       </div>
     </div>
   );

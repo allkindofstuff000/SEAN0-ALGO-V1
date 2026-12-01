@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { clsx } from "clsx";
 import { ChevronDown, ChevronRight, Crosshair, FileText, Radio } from "lucide-react";
+import { AutoTradeCard } from "@/components/AutoTradeCard";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { Badge } from "@/components/ui/badge";
 import { usePlans } from "@/hooks/use-trading-data";
@@ -156,6 +157,11 @@ function PlanCard({ p, featured }: { p: TradePlan; featured?: boolean }) {
             {p.result.pnl > 0 ? "+" : ""}{p.result.pnl.toFixed(2)}
           </span>
         )}
+        {(p.order?.auto || p.signal?.auto) && (
+          <Badge variant="outline" className="text-[10px] font-bold px-1.5 shrink-0 border-primary/40 text-primary" title="Ordered automatically (My Plans auto trade ON)">
+            AUTO
+          </Badge>
+        )}
         <Badge variant="outline" className={clsx("text-[10px] font-bold px-2 shrink-0", st.cls)} title={st.hint}>
           {st.label}
         </Badge>
@@ -303,6 +309,10 @@ export default function Plans() {
               ? <>PC program watching · {placer.account_type} · balance {placer.balance?.toFixed(2)} {placer.currency}</>
               : <span className="text-destructive">PC program offline: plans are not being watched</span>}
           </div>
+        </div>
+
+        <div className="-mx-4">
+          <AutoTradeCard strategy="plans" />
         </div>
 
         <div className="grid grid-cols-3 md:grid-cols-6 gap-2">
