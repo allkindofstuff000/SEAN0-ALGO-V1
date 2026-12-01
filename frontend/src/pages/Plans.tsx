@@ -87,7 +87,8 @@ function cancelLine(p: TradePlan) {
 function rulesLine(p: TradePlan) {
   const s = p.settings || {};
   const parts: string[] = [];
-  parts.push(`min reward:risk 1:${s.min_rr_live ?? 1.2} at the live price`);
+  if (s.min_rr_live != null && s.min_rr_live < 0.5) parts.push("no reward:risk check (sells on touch)");
+  else parts.push(`min reward:risk 1:${s.min_rr_live ?? 1.2} at the live price`);
   if (s.max_entry_slip) parts.push(`max ${num(s.max_entry_slip)} points from the planned entry`);
   else parts.push("no chasing far from the planned entry");
   if (s.max_spread) parts.push(`spread under ${num(s.max_spread)}`);
@@ -191,7 +192,7 @@ function PlanCard({ p, featured }: { p: TradePlan; featured?: boolean }) {
             )}
             <p>
               <span className="font-semibold text-foreground">Risk:</span>{" "}
-              {p.risk_usd != null ? `${p.risk_usd} USD (button in Telegram)` : "not set as an alert"}
+              {p.risk_usd != null ? `${p.risk_usd} USD per order (Telegram button, or automatic when My Plans auto trade is ON)` : "not set as an alert"}
               {p.expires_utc ? <> · ends {fmtLocal(p.expires_utc)}</> : null}
               {ACTIVE.has(p.status) && p.last_price != null ? (
                 <> · price {num(p.last_price)}{dist != null ? ` (${dist > 0 ? "+" : ""}${num(dist)} from entry)` : ""}</>

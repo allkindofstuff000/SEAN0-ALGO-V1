@@ -1379,7 +1379,7 @@ def post_zone_alerts(st):
                 a["created_utc"] = rec.get("created_utc") or now().isoformat()
             if not a.get("armed_utc") and rec.get("armed_utc"):
                 a["armed_utc"] = rec["armed_utc"]
-            upd = {k: v for k, v in (("analysis", a.get("analysis")), ("group", a.get("group")), ("note", a.get("note")),
+            upd = {k: v for k, v in (("name", a.get("name")), ("analysis", a.get("analysis")), ("group", a.get("group")), ("note", a.get("note")),
                                      ("risk_usd", a.get("risk_usd")), ("levels", _levels(a)), ("conditions", _conds(a)),
                                      ("settings", _settings(a)), ("expires_utc", a.get("expires_utc")))
                    if v not in (None, "", {}) and rec.get(k) != v}
