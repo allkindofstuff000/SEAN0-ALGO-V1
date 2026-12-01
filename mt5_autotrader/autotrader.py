@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.33"
+VERSION = "2.34"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -1015,8 +1015,12 @@ GOLD_TAGS = {"rsi-ema", "vwap-st", "macd-gold"}
 
 def _plan_auto_check(a, tag):
     """(risk_usd, None) when this triggered plan may be ordered automatically, else (None, reason or None).
+    A reason starting with "WAIT:" is temporary: the caller keeps the plan waiting (no buttons, the plan is
+    not used up) and fires it automatically once the reason is gone, if the trigger is still true.
     Needs the My Plans switch ON (dashboard, PIN). The risk is the dashboard amount, or the plan's own
-    risk_usd when that is smaller. Guards for orders nobody is watching: never in the gold daily break,
+    risk_usd, which may be up to min_lot_overshoot (25 %) above the dashboard amount so a plan can reach the
+    next 0.01 lot (e.g. $20 page -> a $24 plan = 0.02 lot gold with an 11-point stop).
+    Guards for orders nobody is watching: never in the gold daily break (waits),
     at most plan_auto_max_open auto trades open, stop for the day after plan_auto_max_losses_per_day losses."""
     if not _PLAN_AUTO.get("enabled"):
         return None, None
@@ -1028,7 +1032,7 @@ def _plan_auto_check(a, tag):
             ny = dt.datetime.now(ZoneInfo("America/New_York"))
             m = ny.hour * 60 + ny.minute
             if 16 * 60 + 45 <= m < 18 * 60 + 5:            # gold daily break 17:00-18:00 New York, spreads jump
-                return None, "gold daily break, spreads are too wide"
+                return None, "WAIT:gold daily break, spreads are too wide"
         except Exception:
             pass
     opened = [p for p in plans().values() if p.get("status") == "ORDER_PLACED" and (p.get("order") or {}).get("auto")]
@@ -1043,8 +1047,10 @@ def _plan_auto_check(a, tag):
         return None, f"{losses} automatic plan losses today (limit {lcap}), auto trade rests until tomorrow"
     page = float(_PLAN_AUTO.get("risk_usd") or 10)
     own = float(a.get("risk_usd") or page)
-    return min(own, page), None
-FINAL = {"WIN", "LOSS", "BREAKEVEN", "CANCELLED", "EXPIRED", "MISSED", "REPLACED", "NOT_TAKEN"}
+    return min(own, page * float(CFG.get("min_lot_overshoot", 1.25) or 1.0)), None
+
+
+FINAL ={"WIN", "LOSS", "BREAKEVEN", "CANCELLED", "EXPIRED", "MISSED", "REPLACED", "NOT_TAKEN"}
 
 
 def plans():
@@ -1490,6 +1496,14 @@ def post_zone_alerts(st):
             sid = "zn" + sig_id(sig)[:10]
             # ── My Plans auto trade (dashboard switch): order right away, no Telegram tap needed ──
             auto_risk, auto_why = _plan_auto_check(a, tag)
+            if auto_why and auto_why.startswith("WAIT:"):      # temporary (gold break): keep the plan, fire later
+                if st.setdefault("_plan_wait", {}).get(pid) != auto_why:
+                    st["_plan_wait"][pid] = auto_why
+                    plan_event(pid, None, f"Trigger reached at {px:g}, auto order on hold: {auto_why[5:]}. "
+                                          "It fires automatically when trading is normal, if the trigger is still true.", kind="skipped")
+                    log.info("zone alert %s: auto order on hold (%s)", name, auto_why[5:])
+                handled[key] = a
+                continue
             if auto_risk:
                 out = place(sig, auto_risk, f"auto plan '{name}', risk {auto_risk:g} USD")
                 log.info(out)
