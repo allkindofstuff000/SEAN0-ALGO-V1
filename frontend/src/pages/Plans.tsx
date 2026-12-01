@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { clsx } from "clsx";
 import { ChevronDown, ChevronRight, Crosshair, FileText, Radio } from "lucide-react";
 import { AutoTradeCard } from "@/components/AutoTradeCard";
+import { OpenTrades } from "@/components/OpenTrades";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { Badge } from "@/components/ui/badge";
 import { usePlans } from "@/hooks/use-trading-data";
@@ -314,6 +315,8 @@ export default function Plans() {
         <div className="-mx-4">
           <AutoTradeCard strategy="plans" />
         </div>
+
+        <OpenTrades />
 
         <div className="grid grid-cols-3 md:grid-cols-6 gap-2">
           {[

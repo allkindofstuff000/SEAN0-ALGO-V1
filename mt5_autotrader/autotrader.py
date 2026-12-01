@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.32"
+VERSION = "2.33"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -172,8 +172,31 @@ def heartbeat(last_actions):
     body = {"account_type": account_type(), "server": a.server if a else None, "currency": a.currency if a else None,
             "balance": a.balance if a else None, "equity": a.equity if a else None, "algo_button": bool(t.trade_allowed) if t else None,
             "open_position": ", ".join(f"{STRATS[MAGIC_TO_TAG[p.magic]][0]} {'BUY' if p.type == 0 else 'SELL'} {p.volume:g} P/L {p.profit:.2f}" for p in pos) or None,
-            "last_actions": last_actions, "min_risk": load_state().get("min_risk"), "version": VERSION}
+            "last_actions": last_actions, "min_risk": load_state().get("min_risk"), "version": VERSION,
+            "positions": positions_payload()}
     return http_json(f"{API}/api/autotrade-heartbeat", body, {"X-Placer-Key": CFG["placer_key"]})
+
+
+def positions_payload():
+    """Every open MT5 position for the dashboard's Open trades list (My Plans page): strategy orders
+    (by magic number), My Plans orders (by ticket) and manual trades."""
+    out = []
+    try:
+        for p in list(mt5.positions_get() or ())[:50]:
+            tag = MAGIC_TO_TAG.get(p.magic)
+            pid = plan_for_ticket(p.ticket)
+            rec = plans().get(pid) if pid else None
+            src = "plan" if rec else ("strategy" if tag else "manual")
+            label = rec.get("name") if rec else (STRATS[tag][0] if tag else "Manual trade")
+            out.append({"ticket": str(p.ticket), "symbol": p.symbol, "side": "BUY" if p.type == 0 else "SELL",
+                        "volume": p.volume, "open_price": p.price_open, "sl": p.sl or None, "tp": p.tp or None,
+                        "price": p.price_current, "profit": round(p.profit + p.swap, 2),
+                        "open_time_utc": dt.datetime.fromtimestamp(p.time, dt.timezone.utc).isoformat(timespec="seconds"),
+                        "source": src, "strategy": tag, "label": label,
+                        "tp1_done": bool(((rec or {}).get("order") or {}).get("tp1_done"))})
+    except Exception as e:                                    # never let this block the heartbeat
+        log.debug("positions payload failed (%s)", type(e).__name__)
+    return out
 
 
 def fetch_signals():

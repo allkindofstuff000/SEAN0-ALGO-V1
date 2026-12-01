@@ -106,6 +106,14 @@ export function usePlans() {
   });
 }
 
+export function useOpenTrades() {
+  return useQuery({
+    queryKey: ["open-trades"],
+    queryFn: () => Api.openTrades(),
+    refetchInterval: 5_000,
+  });
+}
+
 export function useAutotrade(strategy: string) {
   return useQuery({
     queryKey: ["autotrade", strategy],

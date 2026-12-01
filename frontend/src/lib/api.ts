@@ -297,8 +297,28 @@ export type TradePlan = {
 };
 export type PlansResponse = { plans: TradePlan[]; placer: AutotradeState["placer"]; server_time: string };
 
+/** One open MT5 position, as reported by the PC program (strategy order, My Plans order or manual trade). */
+export type OpenPosition = {
+  ticket: string; symbol: string; side: "BUY" | "SELL"; volume: number | null; open_price: number | null;
+  sl: number | null; tp: number | null; price: number | null; profit: number | null; open_time_utc: string;
+  source: "strategy" | "plan" | "manual"; strategy: string | null; label: string; tp1_done?: boolean;
+};
+/** A strategy signal with no outcome yet, at the live price. */
+export type OpenSignal = {
+  id: string; strategy: string | null; name: string | null; symbol: string; direction: "BUY" | "SELL";
+  entry: number; stop_loss: number; take_profit: number; sent_at: string; flat_at_utc?: string | null;
+  price: number | null; points: number | null; r_now: number | null; rr: number | null; to_tp: number | null;
+  on_mt5: { ticket: string; volume: number | null; open_price: number | null; profit: number | null; source: string }[] | null;
+};
+export type OpenTradesResponse = {
+  signals: OpenSignal[]; positions: OpenPosition[]; positions_age_s: number | null; positions_live: boolean;
+  placer_online: boolean;
+  account: { account_type?: string; server?: string; balance?: number; equity?: number; currency?: string };
+};
+
 export const Api = {
   plans: (limit = 200) => apiGet<PlansResponse>(`/api/plans?limit=${limit}`),
+  openTrades: () => apiGet<OpenTradesResponse>("/api/open-trades"),
   autotrade: (strategy: string) => apiGet<AutotradeState>(`/api/autotrade/${strategy}`),
   setAutotrade: (strategy: string, body: { enabled?: boolean; risk_usd?: number; pin?: string }) =>
     apiPost<AutotradeState>(`/api/autotrade/${strategy}`, body),

@@ -189,6 +189,11 @@ editing.
   `"auto": false` keeps buttons, no gold orders 16:45-18:05 New York (daily break), `plan_auto_max_open` (2),
   `plan_auto_max_losses_per_day` (2). If the auto order fails the normal buttons are posted with the reason.
   `/autotrade_off` in Telegram also switches My Plans OFF. Server unreachable = OFF.
+- **Open trades on /plans (v2.33):** the PC heartbeat now sends `positions` (every open MT5 position: strategy by magic,
+  My Plan by ticket, else manual; stored as `_positions` in state_autotrade.json). `GET /api/open-trades` = those positions
+  (only if < 60 s old) + every open strategy signal (`load_open_signals`, outcome null) at the live price (OANDA stream /
+  Coinbase spot) with r_now, points, rr and `on_mt5` (strategy orders by tag, manual trades by matching SL/TP, opened
+  within 2 h after the signal). Frontend `components/OpenTrades.tsx` under the Auto trade card.
 - Plan safety settings (per plan or global in autotrader.local.json): min_rr_live / plan_min_rr_live (1.2),
   max_entry_slip, max_spread, fire_max_age_min (10), valid_from_utc, paused / plans_paused,
   plan_max_fires_per_day (3), TP1 management tp1_close_pct / plan_tp1_close_pct (50) + be_at_tp1 / plan_be_at_tp1 (true).

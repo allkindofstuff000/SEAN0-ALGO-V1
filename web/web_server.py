@@ -47,6 +47,7 @@ try:
         load_strategy_state,
         load_strategy_started_at,
         load_live_signals,
+        load_open_signals,
         update_signal_outcome,
     )
     _MONGO_AVAILABLE = True
@@ -62,6 +63,7 @@ except Exception as _mongo_exc:
     def load_strategy_state(_):          return None
     def load_strategy_started_at(_):     return None
     def load_live_signals(**_):          return []
+    def load_open_signals(**_):          return []
     def update_signal_outcome(*_, **__): return False
 
 # ── Boot ──────────────────────────────────────────────────────────────────────
@@ -1877,6 +1879,7 @@ class AutotradeHeartbeat(BaseModel):
     last_action: str | None = None
     last_actions: dict[str, str] | None = None
     min_risk: dict[str, dict[str, Any]] | None = None
+    positions: list[dict[str, Any]] | None = None
     version: str | None = None
 
 
@@ -1938,10 +1941,13 @@ def _autotrade_heartbeat_store(req: AutotradeHeartbeat, request: Request) -> dic
     given = (request.headers.get("x-placer-key") or "").strip()
     if not key or not _hmac.compare_digest(given.encode(), key.encode()):
         raise HTTPException(status_code=403, detail="bad placer key")
-    clean = {k: (v[:160] if isinstance(v, str) else v) for k, v in req.model_dump().items() if v is not None and k not in ("last_actions", "min_risk")}
+    clean = {k: (v[:160] if isinstance(v, str) else v) for k, v in req.model_dump().items()
+             if v is not None and k not in ("last_actions", "min_risk", "positions")}
     with _AUTOTRADE_LOCK:
         data = _autotrade_load()
         data["_placer"] = {**clean, "last_seen": time.time()}
+        if req.positions is not None:                   # every open MT5 position, for /api/open-trades
+            data["_positions"] = {"at": time.time(), "list": _clean_positions(req.positions)}
         for k, v in (req.last_actions or {}).items():
             if k in _AUTOTRADE_STRATEGIES and isinstance(v, str):
                 data.setdefault(k, {})["last_action"] = v[:200]
@@ -1959,6 +1965,130 @@ def _autotrade_heartbeat_store(req: AutotradeHeartbeat, request: Request) -> dic
 @app.post("/api/autotrade-heartbeat", tags=["autotrade"])
 def api_autotrade_heartbeat(req: AutotradeHeartbeat, request: Request) -> dict[str, Any]:
     return _autotrade_heartbeat_store(req, request)
+
+
+# ─── Open trades (My Plans page) ───────────────────────────────────────────────
+# Two views of what is running right now:
+#   positions: every open MT5 position the PC program reports in its heartbeat (strategy orders,
+#              My Plans orders and manual trades), with the broker's live P/L;
+#   signals:   every strategy signal with no outcome yet (the resolver's open list), at the live
+#              price (OANDA stream for gold, Coinbase spot for crypto), in R and in points, and
+#              whether an MT5 position was opened from it.
+_OPEN_SIGNAL_MATCH_S = 2 * 3600       # a position opened within 2 h after a signal counts as its order
+
+
+def _clean_positions(raw: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for p in (raw or [])[:50]:
+        if not isinstance(p, dict):
+            continue
+
+        def num(k: str) -> float | None:
+            try:
+                v = p.get(k)
+                return None if v is None or v == "" else float(v)
+            except (TypeError, ValueError):
+                return None
+
+        src = str(p.get("source") or "manual").lower()
+        out.append({
+            "ticket": str(p.get("ticket") or "")[:24], "symbol": str(p.get("symbol") or "")[:20],
+            "side": "SELL" if str(p.get("side") or "").upper() == "SELL" else "BUY",
+            "volume": num("volume"), "open_price": num("open_price"), "sl": num("sl") or None, "tp": num("tp") or None,
+            "price": num("price"), "profit": num("profit"), "open_time_utc": str(p.get("open_time_utc") or "")[:32],
+            "source": src if src in ("strategy", "plan", "manual") else "manual",
+            "strategy": (str(p.get("strategy") or "")[:20] or None), "label": str(p.get("label") or "")[:100],
+            "tp1_done": bool(p.get("tp1_done")),
+        })
+    return out
+
+
+def _open_trade_price(symbol: str) -> tuple[float | None, Any]:
+    s = (symbol or "").upper()
+    if s.startswith("XAU"):
+        lp = api_live_price()
+        return (lp.get("price"), lp.get("time")) if lp.get("initialized") else (None, None)
+    for key in ("BTC", "ETH", "SOL"):
+        if s.startswith(key) and key in _crypto_fetchers:
+            try:
+                snap = _crypto_spot_cached(key)
+                return float(snap["price"]), snap.get("time")
+            except Exception:  # noqa: BLE001
+                return None, None
+    return None, None
+
+
+def _ts_epoch(v: Any) -> float | None:
+    try:
+        t = _dt.datetime.fromisoformat(str(v).replace("Z", "+00:00").replace(" ", "T"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=_dt.timezone.utc)
+        return t.timestamp()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+@app.get("/api/open-trades", tags=["plans"])
+def api_open_trades() -> dict[str, Any]:
+    data = _autotrade_load()
+    placer = _autotrade_placer(data)
+    pos_rec = data.get("_positions") or {}
+    seen = pos_rec.get("at")
+    age = round(time.time() - seen, 1) if seen else None
+    positions = pos_rec.get("list") or []
+    fresh = age is not None and age < 60
+    prices: dict[str, tuple[float | None, Any]] = {}
+    signals: list[dict[str, Any]] = []
+    for s in load_open_signals(limit=60):
+        if s.get("paper"):
+            continue
+        try:
+            e, sl, tp = float(s["entry_price"]), float(s["stop_loss"]), float(s["take_profit"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        sym = str(s.get("symbol") or "")
+        if sym not in prices:
+            prices[sym] = _open_trade_price(sym)
+        px, px_at = prices[sym]
+        sell = str(s.get("direction") or "").upper() == "SELL"
+        risk, reward = abs(e - sl), abs(tp - e)
+        move = None if px is None else ((e - px) if sell else (px - e))
+        tag = s.get("strategy")
+        sent_t = _ts_epoch(s.get("sent_at"))
+        orders = []                                     # MT5 positions opened from this signal
+        for p in positions:
+            pt = _ts_epoch(p.get("open_time_utc"))
+            if (p.get("side") != ("SELL" if sell else "BUY") or str(p.get("symbol") or "")[:6].upper() != sym[:6].upper()
+                    or pt is None or sent_t is None or not (sent_t - 60 <= pt <= sent_t + _OPEN_SIGNAL_MATCH_S)):
+                continue
+            if p.get("source") == "strategy":
+                ok = p.get("strategy") == tag
+            elif p.get("source") == "manual":         # placed by hand: same stop and target as the signal
+                tol_sl, tol_tp = max(0.15 * risk, 0.5), max(0.15 * reward, 0.5)
+                ok = (p.get("sl") is not None and abs(float(p["sl"]) - sl) <= tol_sl
+                      and (p.get("tp") is None or abs(float(p["tp"]) - tp) <= tol_tp))
+            else:
+                ok = False
+            if ok:
+                orders.append({"ticket": p.get("ticket"), "volume": p.get("volume"), "open_price": p.get("open_price"),
+                               "profit": p.get("profit"), "source": p.get("source")})
+        on_mt5 = orders or None
+        signals.append({
+            "id": s.get("_id"), "strategy": tag, "name": s.get("strategyName") or (_AUTOTRADE_STRATEGIES.get(tag) if tag else None) or tag,
+            "symbol": sym, "direction": "SELL" if sell else "BUY", "entry": e, "stop_loss": sl, "take_profit": tp,
+            "sent_at": s.get("sent_at"), "flat_at_utc": s.get("flat_at_utc"), "price": px, "price_at": px_at,
+            "points": None if move is None else round(move, 2),
+            "r_now": None if move is None or risk <= 0 else round(move / risk, 2),
+            "rr": None if risk <= 0 else round(reward / risk, 2),
+            "to_tp": None if move is None or reward <= 0 else round(move / reward, 3),
+            "on_mt5": on_mt5,
+        })
+    return {
+        "signals": signals,
+        "positions": positions if fresh else [],
+        "positions_age_s": age, "positions_live": fresh, "placer_online": bool(placer.get("online")),
+        "account": {k: placer.get(k) for k in ("account_type", "server", "balance", "equity", "currency")},
+    }
 
 
 # ─── Own analysis: trade plans ──────────────────────────────────────────────────
