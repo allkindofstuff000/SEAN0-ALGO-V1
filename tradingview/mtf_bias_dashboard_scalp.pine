@@ -9,7 +9,8 @@
 //   EMA 50/200 lineup per timeframe = extra confluence only.
 indicator("SMC MTF Scalp Dashboard", overlay=true)
 
-swingLen = input.int(3, "Swing strength (bars each side)", minval=1, maxval=10, group="Structure")
+swingLen = input.int(3, "Swing strength 1M / 5M / 15M (bars each side)", minval=1, maxval=10, group="Structure")
+biasLen  = input.int(2, "Swing strength 1H / 4H (bars each side)", minval=1, maxval=10, group="Structure", tooltip="2 = the 1H/4H pullback lows and highs a trader marks by eye. 3 misses lows inside fast trends (e.g. the 3623.7 higher low of 1 Dec 2026), so the bias flipped too late.")
 rangeLen = input.int(48, "Dealing range length (bars, for premium / discount)", minval=10, group="Structure")
 emaFastLen = input.int(50,  "Fast EMA", minval=1, group="EMA confluence")
 emaSlowLen = input.int(200, "Slow EMA", minval=1, group="EMA confluence")
@@ -34,14 +35,15 @@ showAction  = input.bool(true,  "Show 'what to wait for' line", group="Bottom li
 showEma     = input.bool(false, "Show EMA confluence line", group="Bottom lines")
 showSess    = input.bool(false, "Show session line", group="Bottom lines")
 
-// one call per timeframe: [structure trend (1 / -1 / 0), last break was a CHoCH, premium/discount 0..1, EMA bull]
-tfData() =>
+// one call per timeframe: [structure trend (1 / -1 / 0), last break was a CHoCH, premium/discount 0..1, EMA bull,
+//                          level that flips the trend (last swing low in an up trend, last swing high in a down trend)]
+tfData(int len) =>
     var float sh = na
     var float sl = na
     var int trend = 0
     var bool choch = false
-    ph = ta.pivothigh(high, swingLen, swingLen)
-    pl = ta.pivotlow(low, swingLen, swingLen)
+    ph = ta.pivothigh(high, len, len)
+    pl = ta.pivotlow(low, len, len)
     hh = ta.highest(high, rangeLen)
     ll = ta.lowest(low, rangeLen)
     emaBull = ta.ema(close, emaFastLen) >= ta.ema(close, emaSlowLen)
@@ -58,13 +60,14 @@ tfData() =>
         trend := -1
         sl := na
     pd = hh > ll ? (close - ll) / (hh - ll) : 0.5
-    [trend, choch, pd, emaBull]
+    flipLvl = trend == 1 ? sl : trend == -1 ? sh : na
+    [trend, choch, pd, emaBull, flipLvl]
 
-[t0, c0, p0, e0] = request.security(syminfo.tickerid, tf0, tfData(), lookahead=barmerge.lookahead_off)
-[t1, c1, p1, e1] = request.security(syminfo.tickerid, tf1, tfData(), lookahead=barmerge.lookahead_off)
-[t2, c2, p2, e2] = request.security(syminfo.tickerid, tf2, tfData(), lookahead=barmerge.lookahead_off)
-[t3, c3, p3, e3] = request.security(syminfo.tickerid, tf3, tfData(), lookahead=barmerge.lookahead_off)
-[t4, c4, p4, e4] = request.security(syminfo.tickerid, tf4, tfData(), lookahead=barmerge.lookahead_off)
+[t0, c0, p0, e0, f0] = request.security(syminfo.tickerid, tf0, tfData(swingLen), lookahead=barmerge.lookahead_off)
+[t1, c1, p1, e1, f1] = request.security(syminfo.tickerid, tf1, tfData(swingLen), lookahead=barmerge.lookahead_off)
+[t2, c2, p2, e2, f2] = request.security(syminfo.tickerid, tf2, tfData(swingLen), lookahead=barmerge.lookahead_off)
+[t3, c3, p3, e3, f3] = request.security(syminfo.tickerid, tf3, tfData(biasLen), lookahead=barmerge.lookahead_off)
+[t4, c4, p4, e4, f4] = request.security(syminfo.tickerid, tf4, tfData(biasLen), lookahead=barmerge.lookahead_off)
 
 inSession = not na(time(timeframe.period, sess, sessTz))
 
@@ -84,20 +87,23 @@ tsz = sizeInput == "Tiny" ? size.tiny : sizeInput == "Normal" ? size.normal : si
 hdr = color.new(#2A2E39, 0)
 cellBg = color.new(#131722, 10)
 
-var table dash = table.new(pos, 4, 10, border_width=1, border_color=color.new(color.gray, 60))
+var table dash = table.new(pos, 5, 10, border_width=1, border_color=color.new(color.gray, 60))
 
-row(int r, string tf, string role, int t, bool c, float p, bool e) =>
+row(int r, string tf, string role, int t, bool c, float p, bool e, float f) =>
     lower = timeframe.in_seconds(tf) < timeframe.in_seconds(timeframe.period)
     table.cell(dash, 0, r, tfLabel(tf) + "  " + role, text_color=txtCol, text_size=tsz, bgcolor=cellBg, text_halign=text.align_left)
     if lower
         table.cell(dash, 1, r, "open a lower chart", text_color=color.gray, text_size=tsz, bgcolor=cellBg)
         table.cell(dash, 2, r, "", text_size=tsz, bgcolor=cellBg)
         table.cell(dash, 3, r, "", text_size=tsz, bgcolor=cellBg)
+        table.cell(dash, 4, r, "", text_size=tsz, bgcolor=cellBg)
     else
         sCol = t == 1 ? bullCol : t == -1 ? bearCol : color.gray
         table.cell(dash, 1, r, structText(t, c), text_color=txtCol, text_size=tsz, bgcolor=c ? color.new(sCol, 0) : color.new(sCol, 45))
         zCol = p >= 0.7 ? color.new(bearCol, 55) : p <= 0.3 ? color.new(bullCol, 55) : cellBg
         table.cell(dash, 2, r, zoneText(p), text_color=txtCol, text_size=tsz, bgcolor=zCol)
+        fTxt = na(f) or t == 0 ? "-" : (t == 1 ? "below " : "above ") + str.tostring(f, format.mintick)
+        table.cell(dash, 4, r, fTxt, text_color=txtCol, text_size=tsz, bgcolor=cellBg)
         table.cell(dash, 3, r, e ? "EMA UP" : "EMA DOWN", text_color=e ? bullCol : bearCol, text_size=tsz, bgcolor=cellBg)
 
 // ── top-down verdict ──
@@ -132,6 +138,14 @@ else if biasDn
         verdict := "BIAS DOWN BUT PRICE IN DISCOUNT = DON'T CHASE"
         vCol := color.new(bearCol, 55)
         action := "WAIT FOR A RALLY INTO PREMIUM (ABOVE 50% OF THE 1H RANGE)"
+else if t3 == -1 and t4 == 1
+    verdict := "1H DOWN INSIDE A 4H UP TREND = 4H PULLBACK"
+    vCol := color.new(bearCol, 70)
+    action := (p3 >= 0.5 ? "SELL RALLIES INTO 1H PREMIUM, SMALL SIZE" : "DON'T SELL THE LOW. WAIT FOR A RALLY") + (na(f4) ? "" : ". 4H TURNS DOWN BELOW " + str.tostring(f4, format.mintick))
+else if t3 == 1 and t4 == -1
+    verdict := "1H UP INSIDE A 4H DOWN TREND = 4H RALLY"
+    vCol := color.new(bullCol, 70)
+    action := (p3 <= 0.5 ? "BUY DIPS INTO 1H DISCOUNT, SMALL SIZE" : "DON'T BUY THE HIGH. WAIT FOR A DIP") + (na(f4) ? "" : ". 4H TURNS UP ABOVE " + str.tostring(f4, format.mintick))
 else
     verdict := "1H vs 4H DISAGREE = RANGE / NO CLEAR BIAS"
     vCol := color.new(color.gray, 40)
@@ -144,21 +158,22 @@ vRow = showTf0 ? 6 : 5
 nExtra = (showVerdict ? 1 : 0) + (showAction ? 1 : 0) + (showEma ? 1 : 0) + (showSess ? 1 : 0)
 if barstate.isfirst and nExtra > 0
     for k = 0 to nExtra - 1
-        table.merge_cells(dash, 0, vRow + k, 3, vRow + k)
+        table.merge_cells(dash, 0, vRow + k, 4, vRow + k)
 
 if barstate.islast
     table.cell(dash, 0, 0, "TF", text_color=txtCol, text_size=tsz, bgcolor=hdr)
     table.cell(dash, 1, 0, "STRUCTURE", text_color=txtCol, text_size=tsz, bgcolor=hdr)
     table.cell(dash, 2, 0, "PREMIUM / DISCOUNT", text_color=txtCol, text_size=tsz, bgcolor=hdr)
     table.cell(dash, 3, 0, "EMA " + str.tostring(emaFastLen) + "/" + str.tostring(emaSlowLen), text_color=txtCol, text_size=tsz, bgcolor=hdr)
+    table.cell(dash, 4, 0, "TREND FLIPS", text_color=txtCol, text_size=tsz, bgcolor=hdr)
     int r = 1
     if showTf0
-        row(r, tf0, "TRIGGER", t0, c0, p0, e0)
+        row(r, tf0, "TRIGGER", t0, c0, p0, e0, f0)
         r += 1
-    row(r, tf1, "SET-UP", t1, c1, p1, e1)
-    row(r + 1, tf2, "MAP", t2, c2, p2, e2)
-    row(r + 2, tf3, "BIAS", t3, c3, p3, e3)
-    row(r + 3, tf4, "BIAS", t4, c4, p4, e4)
+    row(r, tf1, "SET-UP", t1, c1, p1, e1, f1)
+    row(r + 1, tf2, "MAP", t2, c2, p2, e2, f2)
+    row(r + 2, tf3, "BIAS", t3, c3, p3, e3, f3)
+    row(r + 3, tf4, "BIAS", t4, c4, p4, e4, f4)
     int q = r + 4
     if showVerdict
         table.cell(dash, 0, q, verdict, text_color=txtCol, text_size=tsz, bgcolor=vCol)
