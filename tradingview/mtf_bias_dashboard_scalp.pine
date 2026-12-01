@@ -29,6 +29,10 @@ sizeInput = input.string("Small", "Text size", options=["Tiny", "Small", "Normal
 bullCol   = input.color(#089981, "Bullish colour", group="Display")
 bearCol   = input.color(#F23645, "Bearish colour", group="Display")
 txtCol    = input.color(color.white, "Text colour", group="Display")
+showVerdict = input.bool(true,  "Show verdict line", group="Bottom lines")
+showAction  = input.bool(true,  "Show 'what to wait for' line", group="Bottom lines")
+showEma     = input.bool(false, "Show EMA confluence line", group="Bottom lines")
+showSess    = input.bool(false, "Show session line", group="Bottom lines")
 
 // one call per timeframe: [structure trend (1 / -1 / 0), last break was a CHoCH, premium/discount 0..1, EMA bull]
 tfData() =>
@@ -137,8 +141,9 @@ emaTxt = "EMA CONFLUENCE " + str.tostring(emaScore) + "/4 UP" + (biasUp and emaS
 sessTxt = "LONDON / NY SESSION: " + (inSession ? "OPEN" : "CLOSED - thin market")
 
 vRow = showTf0 ? 6 : 5
-if barstate.isfirst
-    for k = 0 to 3
+nExtra = (showVerdict ? 1 : 0) + (showAction ? 1 : 0) + (showEma ? 1 : 0) + (showSess ? 1 : 0)
+if barstate.isfirst and nExtra > 0
+    for k = 0 to nExtra - 1
         table.merge_cells(dash, 0, vRow + k, 3, vRow + k)
 
 if barstate.islast
@@ -154,10 +159,18 @@ if barstate.islast
     row(r + 1, tf2, "MAP", t2, c2, p2, e2)
     row(r + 2, tf3, "BIAS", t3, c3, p3, e3)
     row(r + 3, tf4, "BIAS", t4, c4, p4, e4)
-    table.cell(dash, 0, r + 4, verdict, text_color=txtCol, text_size=tsz, bgcolor=vCol)
-    table.cell(dash, 0, r + 5, action, text_color=txtCol, text_size=tsz, bgcolor=cellBg)
-    table.cell(dash, 0, r + 6, emaTxt, text_color=color.gray, text_size=tsz, bgcolor=cellBg)
-    table.cell(dash, 0, r + 7, sessTxt, text_color=txtCol, text_size=tsz, bgcolor=inSession ? color.new(bullCol, 70) : color.new(color.gray, 70))
+    int q = r + 4
+    if showVerdict
+        table.cell(dash, 0, q, verdict, text_color=txtCol, text_size=tsz, bgcolor=vCol)
+        q += 1
+    if showAction
+        table.cell(dash, 0, q, action, text_color=txtCol, text_size=tsz, bgcolor=cellBg)
+        q += 1
+    if showEma
+        table.cell(dash, 0, q, emaTxt, text_color=color.gray, text_size=tsz, bgcolor=cellBg)
+        q += 1
+    if showSess
+        table.cell(dash, 0, q, sessTxt, text_color=txtCol, text_size=tsz, bgcolor=inSession ? color.new(bullCol, 70) : color.new(color.gray, 70))
 
 alertcondition(trigUp and not trigUp[1], "SMC BUY trigger", "SMC MTF: 1H+4H up, price in discount, 1M CHoCH up")
 alertcondition(trigDn and not trigDn[1], "SMC SELL trigger", "SMC MTF: 1H+4H down, price in premium, 1M CHoCH down")
