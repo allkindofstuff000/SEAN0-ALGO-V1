@@ -90,6 +90,45 @@ def fetch_m5(instrument: str, start_utc: pd.Timestamp, end_utc: pd.Timestamp) ->
     return df.sort_values("timestamp").drop_duplicates("timestamp").reset_index(drop=True)
 
 
+def _hdr() -> dict[str, str]:
+    key = os.getenv("OANDA_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("OANDA_API_KEY is not set")
+    return {"Authorization": f"Bearer {key}", "Accept-Datetime-Format": "RFC3339"}
+
+
+def fetch_recent_m5(instrument: str, count: int = 300) -> pd.DataFrame:
+    """The newest `count` M5 candles (complete only), mid + bid/ask. Live bot + resolver feed."""
+    r = requests.get(f"{_base_url()}/v3/instruments/{instrument}/candles", headers=_hdr(), timeout=20,
+                     params={"granularity": "M5", "price": "MBA", "count": int(count)})
+    r.raise_for_status()
+    rows = []
+    for c in r.json().get("candles", []):
+        if not c.get("complete"):
+            continue
+        m, b, a = c["mid"], c["bid"], c["ask"]
+        rows.append({"timestamp": c["time"], "open": float(m["o"]), "high": float(m["h"]), "low": float(m["l"]),
+                     "close": float(m["c"]), "bid_c": float(b["c"]), "ask_c": float(a["c"])})
+    df = pd.DataFrame(rows)
+    if df.empty:
+        raise RuntimeError(f"no OANDA candles for {instrument}")
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+    return df.sort_values("timestamp").drop_duplicates("timestamp").reset_index(drop=True)
+
+
+def fetch_quote(instrument: str) -> dict[str, Any]:
+    """Live bid / ask / mid from the newest S5 candle (no account id needed)."""
+    r = requests.get(f"{_base_url()}/v3/instruments/{instrument}/candles", headers=_hdr(), timeout=10,
+                     params={"granularity": "S5", "price": "BA", "count": 2})
+    r.raise_for_status()
+    cs = r.json().get("candles", [])
+    if not cs:
+        raise RuntimeError(f"no OANDA quote for {instrument}")
+    c = cs[-1]
+    bid, ask = float(c["bid"]["c"]), float(c["ask"]["c"])
+    return {"bid": bid, "ask": ask, "price": (bid + ask) / 2, "time": c["time"]}
+
+
 # ── signals ───────────────────────────────────────────────────────────────
 def signals(bars: pd.DataFrame, mk: dict[str, Any], *, range_min: int | None = None, stop: str | None = None,
             long_only: bool = False) -> list[dict[str, Any]]:

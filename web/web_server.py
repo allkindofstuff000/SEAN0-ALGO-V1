@@ -245,6 +245,14 @@ NYORB_BOT_SERVICES: dict[str, tuple[str, str, str]] = {
     # key -> (systemd unit, bot_state strategy id, label)
     "ETH": (NYORB_ETH_SERVICE_NAME, "nyorb-eth", "ETH NY Open Range"),
 }
+# CFD opening-range breakout bots (orb_cfd_live.py as systemd template orb-cfd@<market>).
+ORB_NAS_SERVICE_NAME = os.getenv("ORB_NAS_SERVICE_NAME", "orb-cfd@nas").strip()
+ORB_OIL_SERVICE_NAME = os.getenv("ORB_OIL_SERVICE_NAME", "orb-cfd@oil").strip()
+ORB_CFD_BOT_SERVICES: dict[str, tuple[str, str, str]] = {
+    # market -> (systemd unit, bot_state strategy id, label)
+    "NAS": (ORB_NAS_SERVICE_NAME, "orb-nas", "NASDAQ Open Range"),
+    "OIL": (ORB_OIL_SERVICE_NAME, "orb-oil", "Oil Open Range"),
+}
 CRYPTO_BOT_SERVICES: dict[str, tuple[str, str, str]] = {
     # key -> (systemd unit, bot_state strategy id, human label)
     "BTC": (BTC_RSI_EMA_SERVICE_NAME, "btc-rsi-ema", "BTC RSI EMA"),
@@ -1808,6 +1816,39 @@ def api_nyorb_eth_stop() -> dict[str, Any]:
     return _nyorb_bot_control("ETH", "stop")
 
 
+def _orb_cfd_bot_control(market: str, action: str) -> dict[str, Any]:
+    if not SYSTEMCTL_PATH:
+        raise HTTPException(status_code=500, detail="systemctl not available on this host")
+    unit, state_id, label = ORB_CFD_BOT_SERVICES[market]
+    result = _run_systemctl_named(unit, action)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip() or f"systemctl {action} failed"
+        raise HTTPException(status_code=500, detail=detail)
+    save_strategy_state(state_id, "running" if action == "start" else "stopped")
+    LOGGER.info("[BOT] %s %s", state_id, action)
+    return {"status": "started" if action == "start" else "stopped", "message": f"{label} bot {'started' if action == 'start' else 'stopped'}"}
+
+
+@app.post("/api/bot/orb-nas/start", tags=["bot"])
+def api_orb_nas_start() -> dict[str, Any]:
+    return _orb_cfd_bot_control("NAS", "start")
+
+
+@app.post("/api/bot/orb-nas/stop", tags=["bot"])
+def api_orb_nas_stop() -> dict[str, Any]:
+    return _orb_cfd_bot_control("NAS", "stop")
+
+
+@app.post("/api/bot/orb-oil/start", tags=["bot"])
+def api_orb_oil_start() -> dict[str, Any]:
+    return _orb_cfd_bot_control("OIL", "start")
+
+
+@app.post("/api/bot/orb-oil/stop", tags=["bot"])
+def api_orb_oil_stop() -> dict[str, Any]:
+    return _orb_cfd_bot_control("OIL", "stop")
+
+
 # ── MT5 auto trading (all strategies) ───────────────────────────────────────
 # Orders are placed by a program on the owner's PC (mt5_autotrader/), next to MetaTrader 5.
 # The server stores, per strategy, the ON/OFF switch and the dollar risk per order, and shows
@@ -1822,6 +1863,7 @@ _AUTOTRADE_FAILS: list[float] = []
 _AUTOTRADE_STRATEGIES = {
     "rsi-ema": "Gold RSI EMA", "vwap-st": "Gold VWAP+ST", "macd-gold": "Gold MACD",
     "rsi-btc": "BTC RSI EMA", "rsi-eth": "ETH RSI EMA", "rsi-sol": "SOL RSI EMA", "nyorb-eth": "ETH NY Open Range",
+    "orb-nas": "NASDAQ Open Range", "orb-oil": "Oil Open Range",
     # My Plans (own analysis, zone alerts): ON = a plan that triggers is ordered by the PC program
     # without waiting for the Telegram tap, at this risk (capped by the plan's own risk).
     "plans": "My Plans",
@@ -2003,8 +2045,28 @@ def _clean_positions(raw: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     return out
 
 
+_CFD_QUOTE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def _cfd_quote_cached(instrument: str) -> dict[str, Any] | None:
+    hit = _CFD_QUOTE_CACHE.get(instrument)
+    if hit and time.time() - hit[0] < 3:
+        return hit[1]
+    try:
+        from strategies.orb_cfd import engine as _orb  # noqa: PLC0415
+        q = _orb.fetch_quote(instrument)
+    except Exception:  # noqa: BLE001
+        return hit[1] if hit else None
+    _CFD_QUOTE_CACHE[instrument] = (time.time(), q)
+    return q
+
+
 def _open_trade_price(symbol: str) -> tuple[float | None, Any]:
     s = (symbol or "").upper()
+    for prefix, inst in (("NAS100", "NAS100_USD"), ("USTEC", "NAS100_USD"), ("USOIL", "WTICO_USD"), ("WTI", "WTICO_USD")):
+        if s.startswith(prefix):
+            q = _cfd_quote_cached(inst)
+            return (float(q["price"]), q.get("time")) if q else (None, None)
     if s.startswith("XAU"):
         lp = api_live_price()
         return (lp.get("price"), lp.get("time")) if lp.get("initialized") else (None, None)
@@ -2371,6 +2433,10 @@ def _compute_bot_status() -> dict[str, Any]:
             svc_names["sol"] = SOL_RSI_EMA_SERVICE_NAME
         if NYORB_ETH_SERVICE_NAME:
             svc_names["nyorb_eth"] = NYORB_ETH_SERVICE_NAME
+        if ORB_NAS_SERVICE_NAME:
+            svc_names["orb_nas"] = ORB_NAS_SERVICE_NAME
+        if ORB_OIL_SERVICE_NAME:
+            svc_names["orb_oil"] = ORB_OIL_SERVICE_NAME
         if MACD_GOLD_SERVICE_NAME:
             svc_names["macd"] = MACD_GOLD_SERVICE_NAME
     statuses = _service_status_many(list(svc_names.values())) if svc_names else {}
@@ -2393,6 +2459,8 @@ def _compute_bot_status() -> dict[str, Any]:
     eth_running, eth_pid = _st("eth")
     sol_running, sol_pid = _st("sol")
     nyorb_eth_running, nyorb_eth_pid = _st("nyorb_eth")
+    orb_nas_running, orb_nas_pid = _st("orb_nas")
+    orb_oil_running, orb_oil_pid = _st("orb_oil")
     macd_running, macd_pid = _st("macd")
 
     market = is_market_open()
@@ -2409,6 +2477,8 @@ def _compute_bot_status() -> dict[str, Any]:
     eth_started = load_strategy_started_at("eth-rsi-ema") if eth_running else None
     sol_started = load_strategy_started_at("sol-rsi-ema") if sol_running else None
     nyorb_eth_started = load_strategy_started_at("nyorb-eth") if nyorb_eth_running else None
+    orb_nas_started = load_strategy_started_at("orb-nas") if orb_nas_running else None
+    orb_oil_started = load_strategy_started_at("orb-oil") if orb_oil_running else None
     macd_started = load_strategy_started_at("macd-gold") if macd_running else None
 
     return {
@@ -2418,6 +2488,8 @@ def _compute_bot_status() -> dict[str, Any]:
         "ethRsiEma": {"running": eth_running, "pid": eth_pid, "startedAt": eth_started},
         "solRsiEma": {"running": sol_running, "pid": sol_pid, "startedAt": sol_started},
         "nyorbEth": {"running": nyorb_eth_running, "pid": nyorb_eth_pid, "startedAt": nyorb_eth_started},
+        "orbNas": {"running": orb_nas_running, "pid": orb_nas_pid, "startedAt": orb_nas_started},
+        "orbOil": {"running": orb_oil_running, "pid": orb_oil_pid, "startedAt": orb_oil_started},
         "macdGold": {"running": macd_running, "pid": macd_pid, "startedAt": macd_started},
         "rsiEth": {
             "running": rsi_eth_running,
@@ -2429,7 +2501,7 @@ def _compute_bot_status() -> dict[str, Any]:
             "strategy_behavior": rsi_eth_status.get("strategy_behavior"),
             "market_open": rsi_eth_status.get("market_open", True),
         },
-        "anyRunning": ((rsi_running or rsi_eth_running or vwap_running or btc_running or macd_running) or eth_running or sol_running) or nyorb_eth_running,
+        "anyRunning": ((rsi_running or rsi_eth_running or vwap_running or btc_running or macd_running) or eth_running or sol_running) or nyorb_eth_running or orb_nas_running or orb_oil_running,
         "market": market,
     }
 
@@ -2467,12 +2539,15 @@ _BOT_HEARTBEATS: dict[str, tuple[str, str | None, int, bool]] = {
     "rsi-eth":   ("crypto-rsi-ema@eth", "ethRsiEma", 600, False),
     "rsi-sol":   ("crypto-rsi-ema@sol", "solRsiEma", 600, False),
     "nyorb-eth": ("nyorb@eth",          "nyorbEth",  600, False),
+    "orb-nas":   ("orb-cfd@nas",        "orbNas",    600, False),
+    "orb-oil":   ("orb-cfd@oil",        "orbOil",    600, False),
     "resolver":  ("signal-resolver",    None,        900, False),
 }
 # Dashboard stop button -> bot_state "stopped" -> the healthcheck must not page for it.
 _STOPPABLE_UNITS: dict[str, str] = {
     "rsi-ema": "sean-algo", "vwap-st": "vwap-st", "macd-gold": "macd-gold", "btc-rsi-ema": "btc-rsi-ema",
     "eth-rsi-ema": "crypto-rsi-ema@eth", "sol-rsi-ema": "crypto-rsi-ema@sol", "nyorb-eth": "nyorb@eth",
+    "orb-nas": "orb-cfd@nas", "orb-oil": "orb-cfd@oil",
 }
 
 
@@ -2532,7 +2607,7 @@ def api_health() -> dict[str, Any]:
     except Exception:
         mongo_ok = False
     status = api_bot_status()  # served from the micro-cache
-    running = sum(1 for k in ("rsiEma", "vwapSt", "btcRsiEma", "ethRsiEma", "solRsiEma", "nyorbEth", "macdGold") if (status.get(k) or {}).get("running"))
+    running = sum(1 for k in ("rsiEma", "vwapSt", "btcRsiEma", "ethRsiEma", "solRsiEma", "nyorbEth", "macdGold", "orbNas", "orbOil") if (status.get(k) or {}).get("running"))
     market_open = bool((status.get("market") or {}).get("open"))
     # Stream liveness: the OANDA price stream can die while the process stays up
     # (it did, for 57h and 33h, while this probe still said "ok"). Report the

@@ -1,0 +1,19 @@
+[Unit]
+Description=SEAN ALGO - %I open-range breakout live signal bot (OANDA CFD)
+After=network-online.target mongod.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/sean0algo
+Environment=PYTHONPATH=/opt/sean0algo
+Environment=ORB_MARKET=%i
+ExecStart=/opt/sean0algo/.venv/bin/python /opt/sean0algo/orb_cfd_live.py
+Restart=always
+RestartSec=10
+StandardOutput=append:/var/log/orb-cfd-%i.log
+StandardError=append:/var/log/orb-cfd-%i.log
+
+[Install]
+WantedBy=multi-user.target

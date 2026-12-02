@@ -66,6 +66,17 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
 - Endpoints `POST /api/nyorb/{sym}/backtest`, `/api/bot/nyorb-eth/{start|stop}`,
   `nyorbEth` in `/api/bot/status`; page `/nyorb-eth`. RSI EMA crypto bots keep running.
 
+## NASDAQ + oil open-range bots (LIVE since 2026-12-02)
+- Engine `strategies/orb_cfd/engine.py` (rules in its header; research/scalp/RESULTS.md: NAS thin but real,
+  oil fragile). Live bot `orb_cfd_live.py` (env `ORB_MARKET=NAS|OIL`) as `orb-cfd@nas` / `orb-cfd@oil`
+  (logs `/var/log/orb-cfd-<key>.log`, state `state_orb_<key>.json`, tags `orb-nas` / `orb-oil`, symbols `NAS100` / `USOIL`).
+  OANDA practice feed (`NAS100_USD`, `WTICO_USD`), one trade per New York day, signal carries `flat_at_utc`.
+- NAS range 09:30-10:30 NY (20:30 Dhaka in winter), OIL range 03:00-04:00 NY (14:00 Dhaka in winter).
+- The resolver scores them on their own OANDA feed (`_cfd_key`), never on gold. Endpoints
+  `/api/bot/orb-{nas,oil}/{start|stop}`, `orbNas` / `orbOil` in `/api/bot/status`, auto trade switches `orb-nas` /
+  `orb-oil` (MT5 USTECm / USOILm, autotrader v2.35 STRATS magic +8 / +9). Pages `/orb-nas`, `/orb-oil` now have
+  LIVE badge, start/stop, auto trade card and Signal History.
+
 ## Operations state and robustness pass (2026-11-08)
 - **Live 30-day scorecard drove config changes:** BTC and SOL RSI EMA are **PAUSED** via the
   dashboard/API (`bot_state` = stopped; units stay enabled, so a reboot restarts them — stop again

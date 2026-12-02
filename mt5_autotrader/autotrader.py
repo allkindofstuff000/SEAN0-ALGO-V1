@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.34"
+VERSION = "2.35"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -49,6 +49,8 @@ STRATS = {
     "rsi-eth":   ("ETH RSI EMA",       SYMS["eth"],  CFG["magic_base"] + 5),
     "rsi-sol":   ("SOL RSI EMA",       SYMS["sol"],  CFG["magic_base"] + 6),
     "nyorb-eth": ("ETH NY Open Range", SYMS["eth"],  CFG["magic_base"] + 7),
+    "orb-nas":   ("NASDAQ Open Range", SYMS["nas"],  CFG["magic_base"] + 8),
+    "orb-oil":   ("Oil Open Range",    SYMS["oil"],  CFG["magic_base"] + 9),
 }
 MAGIC_TO_TAG = {m: k for k, (_, _, m) in STRATS.items()}
 AUTO_LABELS = {**{k: v[0] for k, v in STRATS.items()}, "plans": "My Plans"}   # every auto trading switch on the server
@@ -155,7 +157,8 @@ API = CFG["api_base"].rstrip("/")
 
 
 RISK_WORDS = {"rsi-ema": ("rsi", "gold rsi", "rsi-ema"), "vwap-st": ("vwap", "vwap-st"), "macd-gold": ("macd",),
-              "rsi-btc": ("btc",), "rsi-eth": ("eth",), "rsi-sol": ("sol",), "nyorb-eth": ("ny", "nyorb", "range")}
+              "rsi-btc": ("btc",), "rsi-eth": ("eth",), "rsi-sol": ("sol",), "nyorb-eth": ("ny", "nyorb", "range"),
+              "orb-nas": ("nas", "nasdaq", "ustec"), "orb-oil": ("oil", "usoil", "wti")}
 
 
 def server_set_risk(tag, amount):

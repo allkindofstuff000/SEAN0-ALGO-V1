@@ -15,7 +15,7 @@ REL=${1:?usage: bootstrap_new_vps.sh <release.tar.gz> [env file]}
 ENVF=${2:-}
 APP=/opt/sean0algo
 PYVER=3.12
-BOTS="sean-algo vwap-st macd-gold btc-rsi-ema crypto-rsi-ema@eth crypto-rsi-ema@sol nyorb@eth signal-resolver"
+BOTS="sean-algo vwap-st macd-gold btc-rsi-ema crypto-rsi-ema@eth crypto-rsi-ema@sol nyorb@eth orb-cfd@nas orb-cfd@oil signal-resolver"
 export DEBIAN_FRONTEND=noninteractive
 export PATH="/root/.local/bin:$PATH"
 export UV_PYTHON_INSTALL_DIR=/opt/python
@@ -76,7 +76,7 @@ fi
 
 say "import check"
 cd "$APP"
-.venv/bin/python -m py_compile main.py vwap_st_live.py macd_gold_live.py btc_rsi_ema_live.py nyorb_live.py resolve_outcomes.py web/web_server.py
+.venv/bin/python -m py_compile main.py vwap_st_live.py macd_gold_live.py btc_rsi_ema_live.py nyorb_live.py orb_cfd_live.py resolve_outcomes.py web/web_server.py
 PYTHONPATH="$APP" .venv/bin/python - <<'PY'
 import importlib
 mods = ("core.heartbeat", "core.bot_state_file", "core.mongo_store", "core.btc_fetcher", "core.data_fetcher",

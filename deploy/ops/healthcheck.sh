@@ -5,7 +5,7 @@
 # is-active), disk < 85%. Telegram alert at most once per 30 min — and the cooldown only
 # starts when the alert actually went out.
 set -u; . /opt/sean0algo/.env; fail=()
-UNITS="sean0algo sean-algo vwap-st btc-rsi-ema crypto-rsi-ema@eth crypto-rsi-ema@sol nyorb@eth macd-gold signal-resolver mongod nginx"
+UNITS="sean0algo sean-algo vwap-st btc-rsi-ema crypto-rsi-ema@eth crypto-rsi-ema@sol nyorb@eth orb-cfd@nas orb-cfd@oil macd-gold signal-resolver mongod nginx"
 
 # Deploy mute: deploy scripts touch this file; a run inside the next 5 min is skipped
 # (the 2026-10-09 00:15 "sean0algo down / health unreachable" page was a deploy restart).

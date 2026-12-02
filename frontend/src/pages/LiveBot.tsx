@@ -121,7 +121,7 @@ export default function LiveBot() {
         </div>
         <div className="ml-auto flex items-center gap-1.5 text-muted-foreground">
           <span>LIVE STRATEGIES:</span>
-          <span className="text-accent font-bold">{[bot?.rsiEma?.running, bot?.vwapSt?.running, bot?.btcRsiEma?.running, bot?.ethRsiEma?.running, bot?.solRsiEma?.running, bot?.nyorbEth?.running, bot?.macdGold?.running].filter(Boolean).length} / 7</span>
+          <span className="text-accent font-bold">{[bot?.rsiEma?.running, bot?.vwapSt?.running, bot?.btcRsiEma?.running, bot?.ethRsiEma?.running, bot?.solRsiEma?.running, bot?.nyorbEth?.running, bot?.macdGold?.running, bot?.orbNas?.running, bot?.orbOil?.running].filter(Boolean).length} / 9</span>
         </div>
       </div>
 
@@ -199,6 +199,26 @@ export default function LiveBot() {
             pending={botControl.isPending}
             onToggle={(a) => handleToggle("macd-gold", "Gold MACD", a)}
             sessionText={sessionText}
+          />
+
+          <StrategyCard
+            title="NASDAQ RANGE BREAKOUT"
+            subtitle="NAS100 · M5 · 09:30-10:30 New York range · 1R · flat 15:30 NY"
+            running={!!bot?.orbNas?.running}
+            uptime={uptimeFrom(bot?.orbNas?.startedAt)}
+            pending={botControl.isPending}
+            onToggle={(a) => handleToggle("orb-nas", "NASDAQ Range", a)}
+            sessionText="20:30-02:30 Dhaka · NY open"
+          />
+
+          <StrategyCard
+            title="OIL RANGE BREAKOUT"
+            subtitle="USOIL · M5 · 03:00-04:00 New York range · 2R · flat 09:00 NY"
+            running={!!bot?.orbOil?.running}
+            uptime={uptimeFrom(bot?.orbOil?.startedAt)}
+            pending={botControl.isPending}
+            onToggle={(a) => handleToggle("orb-oil", "Oil Range", a)}
+            sessionText="14:00-20:00 Dhaka · London open"
           />
         </div>
 

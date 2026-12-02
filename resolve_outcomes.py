@@ -124,6 +124,22 @@ def _crypto_key(s: dict) -> str | None:
     return None
 
 
+# CFD open-range strategies (NASDAQ / WTI) are scored on their own OANDA instrument,
+# never on the gold feed.
+_CFD_FEEDS = {"NAS": "NAS100_USD", "OIL": "WTICO_USD"}
+
+
+def _cfd_key(s: dict) -> str | None:
+    """'orb-nas' / NAS100 -> 'NAS', 'orb-oil' / USOIL -> 'OIL'; None for anything else."""
+    tag = str(s.get("strategy", "")).lower()
+    sym = _sym(s)
+    if tag == "orb-nas" or "NAS100" in sym or "USTEC" in sym:
+        return "NAS"
+    if tag == "orb-oil" or "USOIL" in sym or "WTI" in sym:
+        return "OIL"
+    return None
+
+
 def _market_hours_between(start: "pd.Timestamp", end: "pd.Timestamp", crypto: bool) -> float:
     """Hours the market was OPEN between two UTC timestamps. Crypto trades 24/7
     (plain wall-clock); gold skips the daily 21:00-22:00 UTC settlement break
@@ -444,6 +460,14 @@ def _fetch_crypto(key: str):
     return _fetch
 
 
+def _fetch_cfd(key: str):
+    """OANDA M5 mid candles for one CFD (NASDAQ 100 / WTI crude)."""
+    def _fetch(_fetcher: DataFetcher) -> "pd.DataFrame":
+        from strategies.orb_cfd import engine as _orb  # noqa: PLC0415
+        return _orb.fetch_recent_m5(_CFD_FEEDS[key], 1000).sort_values("timestamp").reset_index(drop=True)
+    return _fetch
+
+
 _fetch_btc = _fetch_crypto("BTC")  # kept for callers/tests that import it
 
 
@@ -461,7 +485,8 @@ def resolve_once(fetcher: DataFetcher) -> int:
     now = pd.Timestamp.now(tz="UTC")
 
     # Group by feed (XAU = OANDA M5; BTC / ETH / SOL = Binance mirror M5 for that
-    # pair; any other crypto has no resolver feed and is skipped) and by state.
+    # pair; NAS / OIL = OANDA M5 of that CFD; any other crypto has no resolver feed
+    # and is skipped) and by state.
     groups: dict[tuple[str, str], list[dict]] = {}
     for s in signals:
         c = _classify(s, now)
@@ -469,7 +494,7 @@ def resolve_once(fetcher: DataFetcher) -> int:
             continue
         state, age = c
         s["_age_h"] = age
-        key = _crypto_key(s)
+        key = _crypto_key(s) or _cfd_key(s)
         if key is not None:
             feed = key
         elif _is_crypto(s):
@@ -483,7 +508,8 @@ def resolve_once(fetcher: DataFetcher) -> int:
         return 0
 
     total = 0
-    feeds = [("XAU", _fetch_xau)] + [(k, _fetch_crypto(k)) for k in ("BTC", "ETH", "SOL")]
+    feeds = ([("XAU", _fetch_xau)] + [(k, _fetch_crypto(k)) for k in ("BTC", "ETH", "SOL")]
+             + [(k, _fetch_cfd(k)) for k in _CFD_FEEDS])
     for feed, fetch in feeds:
         open_sigs = groups.get((feed, "open"), [])
         expired = groups.get((feed, "expired"), [])
