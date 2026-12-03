@@ -1,0 +1,227 @@
+"""Gold SMC setup ALERTS (alert only — no orders, no Mongo signal, no win/loss scoring).
+
+Every 30 s: pull the newest closed OANDA XAU_USD M5 bars and look for the liquidity-sweep model
+(strategies/smc_sweep/engine.py): a 4 h or 8 h swing high / low is swept and the candle closes back inside, a
+strong candle (body >= 1.2 x ATR14) moves away within 10 bars, and its FVG / order block is the pullback zone.
+When a setup is confirmed by the newest closed bar, one Telegram message describes it: pool swept, displacement,
+OB, FVG, H1 trend, a suggested entry / SL / 2R target, the next liquidity pools, and a grade.
+
+Why alerts only: the scalp version of this model failed its backtest on 21 older months
+(research/smc_sweep/RESULTS.md section 4). The owner judges each alert by hand with the checklist.
+
+Runs as `smc-alert.service`; log /var/log/smc-alert.log; state state_smc_alert.json; heartbeat tag smc-alert.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import signal as _signal
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import requests
+from dotenv import load_dotenv
+
+from core.heartbeat import beat as _heartbeat
+from strategies.orb_cfd.engine import _base_url, _hdr
+from strategies.smc_sweep.engine import find_setups, pivots
+
+try:
+    from core.telegram_bot import TelegramNotifier
+    _TG_OK = True
+except Exception:  # pragma: no cover
+    _TG_OK = False
+    TelegramNotifier = None  # type: ignore
+
+ROOT = Path(__file__).resolve().parent
+STATE_PATH = ROOT / "state_smc_alert.json"
+TAG = "smc-alert"
+INSTRUMENT = "XAU_USD"
+POLL_SECS = 30
+STALE_MIN = 10
+POOLS = {48: "4h", 96: "8h"}          # pool lookback in M5 bars -> label
+SW, D, DISP = 3, 10, 1.2
+LOG = logging.getLogger("smc-alert")
+
+
+def candles(gran: str, count: int) -> pd.DataFrame:
+    r = requests.get(f"{_base_url()}/v3/instruments/{INSTRUMENT}/candles", headers=_hdr(), timeout=20,
+                     params={"granularity": gran, "price": "MBA", "count": int(count)})
+    r.raise_for_status()
+    rows = []
+    for c in r.json().get("candles", []):
+        if not c.get("complete"):
+            continue
+        m, b, a = c["mid"], c["bid"], c["ask"]
+        rows.append({"time": c["time"], "o": float(m["o"]), "h": float(m["h"]), "l": float(m["l"]), "c": float(m["c"]),
+                     "spread": float(a["c"]) - float(b["c"])})
+    df = pd.DataFrame(rows)
+    if df.empty:
+        raise RuntimeError(f"no {gran} candles")
+    df["time"] = pd.to_datetime(df["time"], utc=True)
+    return df.sort_values("time").reset_index(drop=True)
+
+
+def _load_state() -> dict:
+    try:
+        if STATE_PATH.exists():
+            d = json.loads(STATE_PATH.read_text())
+            if isinstance(d, dict):
+                return d
+    except Exception as e:  # noqa: BLE001
+        LOG.warning("state unreadable (%s), starting fresh", e)
+    return {}
+
+
+def _save_state(state: dict) -> None:
+    try:
+        tmp = STATE_PATH.with_name(STATE_PATH.name + ".tmp")
+        tmp.write_text(json.dumps(state))
+        os.replace(tmp, STATE_PATH)
+    except Exception as e:  # noqa: BLE001
+        LOG.warning("state save failed: %s", e)
+
+
+def bd(ts) -> str:
+    return (pd.Timestamp(ts).tz_convert("UTC") + pd.Timedelta(hours=6)).strftime("%H:%M")
+
+
+def next_pools(m5: pd.DataFrame, side: int, entry: float, upto: int) -> list[str]:
+    """Nearest untaken M5 swing highs above (buy) / lows below (sell), known by bar `upto`."""
+    h, l = m5.h.values, m5.l.values
+    ph, pl, _, _ = pivots(h, l, SW)
+    out = []
+    if side == 1:
+        for j in np.flatnonzero(ph[: upto - SW + 1])[::-1]:
+            if h[j] > entry and h[j + 1: upto + 1].max(initial=-np.inf) < h[j]:
+                out.append((h[j], m5.time[j]))
+        out = sorted(out)[:3]
+    else:
+        for j in np.flatnonzero(pl[: upto - SW + 1])[::-1]:
+            if l[j] < entry and l[j + 1: upto + 1].min(initial=np.inf) > l[j]:
+                out.append((l[j], m5.time[j]))
+        out = sorted(out, reverse=True)[:3]
+    return [f"{p:.2f} ({bd(t)})" for p, t in out]
+
+
+def build_message(m5: pd.DataFrame, h1: pd.DataFrame, s: dict, label: str) -> tuple[str, str]:
+    side = s["side"]
+    buy = side == 1
+    o, c = m5.o.values, m5.c.values
+    dd, k, m = s["dd"], s["k"], s["m"]
+    spread = float(m5.spread.iloc[m])
+    body = abs(c[dd] - o[dd])
+    fvg = s["fvg"]
+    if fvg:
+        entry = fvg[1] if buy else fvg[0]
+        zone_txt = f"FVG `{fvg[0]:.2f} – {fvg[1]:.2f}`"
+    else:
+        entry = s["ob"]
+        zone_txt = "no FVG — order block only"
+    ob_lo, ob_hi = (s["ext"], s["ob"]) if buy else (s["ob"], s["ext"])
+    sl = s["ext"] - (0.1 * s["atr"] + spread) if buy else s["ext"] + (0.1 * s["atr"] + spread)
+    risk = abs(entry - sl)
+    tp = entry + 2 * risk if buy else entry - 2 * risk
+    # H1 trend: last completed H1 close vs EMA50
+    ema = h1.c.ewm(span=50, adjust=False).mean()
+    up = bool(h1.c.iloc[-1] > ema.iloc[-1])
+    with_trend = up == buy
+    pools = next_pools(m5, side, entry, m)
+    ticks = [("Sweep", True), ("Displacement", True), ("FVG", bool(fvg)), ("H1 trend", with_trend)]
+    missing = sum(1 for _, ok in ticks if not ok)
+    grade = "A" if missing == 0 else ("B" if missing == 1 else "C")
+    arrow = "🟢 BUY idea" if buy else "🔴 SELL idea"
+    pool_word = "low" if buy else "high"
+    msg = (
+        f"🔔 *SMC SETUP — GOLD* · {arrow} · grade *{grade}*\n"
+        f"_Alert only — no order. Check the chart before trading._\n\n"
+        f"💧 Sweep: {label} {pool_word} `{s['pool']:.2f}` ({bd(m5.time[s['pool_i']])}) taken → `{s['ext']:.2f}` at {bd(m5.time[k])}, closed back {'above' if buy else 'below'}\n"
+        f"⚡ Displacement: {bd(m5.time[dd])} candle `{o[dd]:.2f} → {c[dd]:.2f}` ({body / s['atr']:.1f}× ATR)\n"
+        f"🧱 OB `{ob_lo:.2f} – {ob_hi:.2f}` · {zone_txt}\n"
+        f"🧭 H1 trend: {'UP' if up else 'DOWN'} {'✅ with trend' if with_trend else '⚠️ AGAINST trend'}\n\n"
+        f"Idea (pullback): {'buy' if buy else 'sell'} limit `{entry:.2f}` · SL `{sl:.2f}` ({risk:.1f} pts) · TP 2R `{tp:.2f}`\n"
+        f"🎯 Next pools {'above' if buy else 'below'}: {', '.join(pools) if pools else 'none in the last 33 h'}\n"
+        f"Checklist: " + " · ".join(f"{n} {'✅' if ok else '❌'}" for n, ok in ticks) + "\n"
+        f"Price now `{c[-1]:.2f}` · M5 · times Dhaka"
+    )
+    log = (f"SETUP {'BUY' if buy else 'SELL'} grade {grade} {label} pool {s['pool']:.2f} sweep {s['ext']:.2f} "
+           f"disp {o[dd]:.2f}->{c[dd]:.2f} fvg {fvg} ob {s['ob']:.2f} entry {entry:.2f} sl {sl:.2f} tp {tp:.2f} h1 {'up' if up else 'down'}")
+    return msg, log
+
+
+async def cycle(tg, state: dict) -> None:
+    m5 = await asyncio.to_thread(candles, "M5", 400)
+    _heartbeat(TAG)
+    now = pd.Timestamp.now(tz="UTC")
+    last_close = m5.time.iloc[-1] + pd.Timedelta(minutes=5)
+    if (now - last_close).total_seconds() / 60 > STALE_MIN:
+        return                                            # market shut / feed paused
+    last_key = str(m5.time.iloc[-1])
+    if state.get("last_bar") == last_key:
+        return
+    state["last_bar"] = last_key
+    n = len(m5)
+    found: dict = {}
+    for N, label in POOLS.items():
+        for s in find_setups(m5.o.values, m5.h.values, m5.l.values, m5.c.values, SW, N, D, DISP, False):
+            if s["m"] == n - 1:
+                key = f"{s['side']}|{m5.time[s['k']]}"
+                found[key] = (s, label)                   # the 8h label wins when both pool sizes see it
+    sent = state.setdefault("sent", {})
+    if found:
+        h1 = await asyncio.to_thread(candles, "H1", 150)
+        for key, (s, label) in found.items():
+            if key in sent:
+                continue
+            msg, log = build_message(m5, h1, s, label)
+            LOG.info(log)
+            ok = False
+            if tg is not None:
+                try:
+                    ok = bool(await tg.send_message(msg))
+                except Exception as e:  # noqa: BLE001
+                    LOG.warning("telegram failed: %s", e)
+            LOG.info("telegram: %s", "sent" if ok else "not sent")
+            sent[key] = str(now)
+    cutoff = now - pd.Timedelta(days=3)
+    for k in [k for k, v in sent.items() if pd.Timestamp(v) < cutoff]:
+        sent.pop(k, None)
+    _save_state(state)
+
+
+async def run() -> None:
+    logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    load_dotenv(ROOT / ".env")
+    tg = None
+    if _TG_OK:
+        try:
+            tg = TelegramNotifier(token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(), chat_id=os.getenv("TELEGRAM_CHAT_ID", "").strip())
+            LOG.info("telegram: ready")
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("telegram init failed: %s", e)
+    LOG.info("started; gold SMC alerts (M5, pools %s, displacement >= %.1f ATR within %d bars) — alert only, no orders",
+             "/".join(POOLS.values()), DISP, D)
+    state = _load_state()
+    stop = asyncio.Event()
+    for sg in (_signal.SIGINT, _signal.SIGTERM):
+        try:
+            asyncio.get_event_loop().add_signal_handler(sg, stop.set)
+        except NotImplementedError:
+            _signal.signal(sg, lambda *_: stop.set())
+    while not stop.is_set():
+        try:
+            await cycle(tg, state)
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("cycle error: %s", e)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=POLL_SECS)
+        except asyncio.TimeoutError:
+            pass
+    LOG.info("stopped")
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

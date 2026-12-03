@@ -65,6 +65,7 @@ export type BotStatus = {
   macdGold: { running: boolean; pid: number | null; startedAt: string | null };
   orbNas?: { running: boolean; pid: number | null; startedAt: string | null };
   orbOil?: { running: boolean; pid: number | null; startedAt: string | null };
+  smcAlert?: { running: boolean; pid: number | null; startedAt: string | null };
   rsiEth: Record<string, any>;
   anyRunning: boolean;
   market: MarketStatus;
@@ -200,7 +201,7 @@ export type LiveSignal = {
 
 // ── Crypto pairs (BTC / ETH / SOL) — one registry for charts, bots and pages ─
 export type CryptoKey = "BTC" | "ETH" | "SOL";
-export type BotId = "rsi-ema" | "vwap-st" | "btc-rsi-ema" | "eth-rsi-ema" | "sol-rsi-ema" | "nyorb-eth" | "macd-gold" | "orb-nas" | "orb-oil";
+export type BotId = "rsi-ema" | "vwap-st" | "btc-rsi-ema" | "eth-rsi-ema" | "sol-rsi-ema" | "nyorb-eth" | "macd-gold" | "orb-nas" | "orb-oil" | "smc-alert";
 
 // NY opening-range breakout backtest (POST /api/nyorb/{symbol}/backtest)
 export type NyorbBacktestParams = {

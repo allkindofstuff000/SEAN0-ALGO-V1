@@ -121,7 +121,7 @@ export default function LiveBot() {
         </div>
         <div className="ml-auto flex items-center gap-1.5 text-muted-foreground">
           <span>LIVE STRATEGIES:</span>
-          <span className="text-accent font-bold">{[bot?.rsiEma?.running, bot?.vwapSt?.running, bot?.btcRsiEma?.running, bot?.ethRsiEma?.running, bot?.solRsiEma?.running, bot?.nyorbEth?.running, bot?.macdGold?.running, bot?.orbNas?.running, bot?.orbOil?.running].filter(Boolean).length} / 9</span>
+          <span className="text-accent font-bold">{[bot?.rsiEma?.running, bot?.vwapSt?.running, bot?.btcRsiEma?.running, bot?.ethRsiEma?.running, bot?.solRsiEma?.running, bot?.nyorbEth?.running, bot?.macdGold?.running, bot?.orbNas?.running, bot?.orbOil?.running, bot?.smcAlert?.running].filter(Boolean).length} / 10</span>
         </div>
       </div>
 
@@ -219,6 +219,16 @@ export default function LiveBot() {
             pending={botControl.isPending}
             onToggle={(a) => handleToggle("orb-oil", "Oil Range", a)}
             sessionText="14:00-20:00 Dhaka · London open"
+          />
+
+          <StrategyCard
+            title="GOLD SMC ALERTS"
+            subtitle="XAUUSD · M5 · 4h/8h sweep → displacement → FVG/OB · Telegram alert only, no orders"
+            running={!!bot?.smcAlert?.running}
+            uptime={uptimeFrom(bot?.smcAlert?.startedAt)}
+            pending={botControl.isPending}
+            onToggle={(a) => handleToggle("smc-alert", "Gold SMC Alerts", a)}
+            sessionText={sessionText}
           />
         </div>
 

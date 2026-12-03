@@ -77,6 +77,15 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   `orb-oil` (MT5 USTECm / USOILm, autotrader v2.35 STRATS magic +8 / +9). Pages `/orb-nas`, `/orb-oil` now have
   LIVE badge, start/stop, auto trade card and Signal History.
 
+## Gold SMC setup ALERTS (alert only, since 2026-12-03)
+- `smc_alert_live.py` as `smc-alert.service` (log `/var/log/smc-alert.log`, state `state_smc_alert.json`, heartbeat
+  `smc-alert`). OANDA XAU_USD M5 every 30 s; detector `strategies/smc_sweep/engine.py` = the tested model in
+  `research/smc_sweep/model.py` (4h/8h swing pool swept + close back inside, displacement body >= 1.2 ATR within 10
+  bars, FVG/OB). Sends ONE Telegram message per new setup (pool, displacement, OB, FVG, H1 trend, entry/SL/2R, next
+  pools, grade A/B/C). NO orders, NO Mongo signal, NO resolver scoring: the scalp version failed its backtest
+  (research/smc_sweep/RESULTS.md section 4); the owner judges each alert. ~5 alerts/week.
+- `smcAlert` in `/api/bot/status`, `/api/bot/smc-alert/{start|stop}`, card on Live Bot.
+
 ## Operations state and robustness pass (2026-11-08)
 - **Live 30-day scorecard drove config changes:** BTC and SOL RSI EMA are **PAUSED** via the
   dashboard/API (`bot_state` = stopped; units stay enabled, so a reboot restarts them — stop again
