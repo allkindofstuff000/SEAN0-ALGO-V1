@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.35"
+VERSION = "2.36"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -470,7 +470,7 @@ def engine_text(sig):
     candle = _ts(sig.get("candle_time_utc"))
     if tag == "rsi-ema":
         f = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")  # noqa: E731
-        return f"XAUUSD {d}\nEntry: {f(e)}\nSL: {f(sl)}\nTP: {f(tp)}"
+        return f"📊 RSI EMA — GOLD — {arrow}\nSymbol: XAUUSD · M5\nEntry: {f(e)}\nSL: {f(sl)}\nTP: {f(tp)}\nRR 1:1"
     if tag == "vwap-st":
         return (f"*VWAP + Supertrend* — {arrow}\nSymbol: XAUUSD  ·  M5\nCandle (UTC): `{candle:%Y-%m-%d %H:%M:%S}`\n"
                 f"Entry: `{e:.2f}`\nSL:    `{sl:.2f}`\nTP:    `{tp:.2f}`\nATR:   {atr:.2f}  ·  RR 1:2  ·  Risk 2%")

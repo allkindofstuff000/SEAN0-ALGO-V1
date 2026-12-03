@@ -60,11 +60,14 @@ class TradeSignal:
     def forex_message(self) -> str:
         stop_loss = "-" if self.stop_loss is None else self._format_price(self.stop_loss)
         take_profit = "-" if self.take_profit is None else self._format_price(self.take_profit)
+        arrow = "🟢 BUY" if str(self.direction).upper() == "BUY" else "🔴 SELL"
         return (
-            f"{self.display_symbol} {self.direction}\n"
+            f"📊 RSI EMA — GOLD — {arrow}\n"
+            f"Symbol: {self.display_symbol} · M5\n"
             f"Entry: {self._format_price(self.entry_price)}\n"
             f"SL: {stop_loss}\n"
-            f"TP: {take_profit}"
+            f"TP: {take_profit}\n"
+            f"RR 1:1"
         )
 
     def message(self) -> str:
