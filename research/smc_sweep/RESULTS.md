@@ -68,3 +68,23 @@ The H1 trend agreement and the FVG entry are what carry it.
 - **For manual trades now:** only take sweep setups when the H1 trend agrees, enter at the FVG (not a plain OB), and skip 1-day-high sweeps without an FVG.
 
 Files: `model.py` (rules + simulator), `run_test.py` / `analyze.py` (grid + summary), `fetch_oanda.py` (data, run on the VPS).
+
+## 4. Scalp version, last 3 months (added 2026-12-03, `scalp_test.py`)
+
+The same rules on **M1 and M5 with short pools (30 min – 8 h) and short holds**, OANDA M1, Sep 1 – Dec 1 2026.
+Settings were picked on Sep + Oct and judged on Nov (unseen). There were 27,648 settings, at Exness and OANDA costs.
+
+**On the 3 months:**
+- **M5 scalp fails:** median unseen PF 0.27–0.37, and 0 % of settings were positive in both parts.
+- **M1:** most settings lost in Sep–Oct (median PF 0.75) and won in Nov (median 1.19). That's the regime changing, not an edge.
+- **One cluster looked good:** M1, 30-min pools, displacement ≥ 1.5 × ATR within 10 bars, FVG entry, H1 trend, 2R.
+  It made PF 1.29 / +11.0R over the 3 months, with 62 trades (~20 a month).
+
+**On the 21 OLDER months (Dec 2024 – Aug 2026, never used in this scalp selection):**
+- **The same cluster loses:** PF 0.89 / −33.9R at Exness cost and PF 0.78 / −66.3R at OANDA cost.
+- **Every one-step neighbour loses there too.**
+- 5 of 6 older quarters were negative at Exness cost.
+
+**Verdict: the M1/M5 scalp version has no edge.** The last 3 months were a favourable stretch.
+3 months is not enough to judge a scalp model, so always check older data before building a bot.
+The only version that survived is the slow one (8 h pools on M5 with the H1 trend filter, ~2–3 trades a month).
