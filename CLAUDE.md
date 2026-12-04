@@ -109,6 +109,10 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   `web_server.py`; unknown stream tf → 404; `/assets/*` immutable cache headers; SPA deep links no-store.
 - **Dashboard:** overview shows per-strategy win-rate rings (`components/WinRateRings.tsx`, stats in
   `lib/strategy-stats.ts`); pages fetch 500 signals (server cap) and filter by exact strategy tag.
+- **Result posts (since 2026-12-04):** the resolver posts every closed signal (WIN / LOSS / EXPIRED, with R,
+  exit time in Dhaka, strategy 30-day record and today's tally) to the Telegram group via `post_results()`. Driven by
+  the Mongo flag `result_tg_sent_at` (retries `result_tg_tries` up to 15); results marked before `RESULT_TG_SINCE`
+  (env, default 2026-12-04T10:30Z) are never posted.
 - **Telegram:** `make_bot()` gives 20 s timeouts; the resolver's daily check is latched only after a
   successful send, retries every 30 min, and runs at 00:10 UTC.
 - **Deploy gotchas (Windows host):** Python `write_text` produces CRLF — normalize with

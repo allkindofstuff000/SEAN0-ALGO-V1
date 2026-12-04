@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import signal as _signal
 from pathlib import Path
 
@@ -184,6 +185,162 @@ def _send_tg_sync(tg, text: str) -> None:
         except Exception:  # noqa: BLE001
             LOG.exception("telegram send failed (attempt %d/2)", attempt)
     raise RuntimeError("telegram send failed twice")
+
+
+# ── Result posts (WIN / LOSS) to the Telegram group ─────────────────────────────
+# Every signal the bots fire gets a follow-up message once this resolver closes it,
+# so the group shows the live scorecard. Posting is driven by a Mongo flag
+# (result_tg_sent_at), not by the resolve call itself: a failed send is retried on
+# the next cycle, a restart never re-posts, and a manual dashboard mark is posted too.
+# Results marked before RESULT_TG_SINCE (the deploy moment) are never posted, so the
+# group does not receive the whole back catalogue at once.
+RESULT_TG_SINCE = os.getenv("RESULT_TG_SINCE", "2026-12-04T10:30:00+00:00")
+RESULT_TG_MAX_PER_CYCLE = 8      # Telegram groups allow ~20 msgs/min; stay well below
+RESULT_TG_MAX_TRIES = 15         # ~30 min of 2-min cycles, then give up on that one
+RESULT_OUTCOMES = ("WIN", "LOSS", "BREAKEVEN", "EXPIRED")
+_DHAKA = "Asia/Dhaka"
+_PRETTY_SYM = {"XAUUSD": "GOLD", "XAUUSDT": "GOLD", "BTCUSD": "BTC", "ETHUSD": "ETH",
+               "SOLUSD": "SOL", "NAS100": "NASDAQ", "USOIL": "OIL"}
+
+
+def _utc(raw) -> "pd.Timestamp | None":
+    if raw is None or raw == "":
+        return None
+    try:
+        t = pd.Timestamp(raw)
+    except Exception:  # noqa: BLE001
+        return None
+    return t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+
+
+def _px(v) -> str:
+    v = float(v)
+    return f"{v:,.2f}" if abs(v) >= 10 else f"{v:.4f}"
+
+
+def _strategy_title(d: dict) -> str:
+    """'RSI EMA' on XAUUSD -> 'RSI EMA — GOLD'; names that already say the market stay as-is."""
+    name = str(d.get("strategyName") or d.get("strategy") or "Signal")
+    sym = _sym(d)
+    word = _PRETTY_SYM.get(sym, sym)
+    if word and word.upper() not in name.upper() and sym not in name.upper():
+        name = f"{name} — {word}"
+    return name
+
+
+def _result_msg(d: dict, col, now: "pd.Timestamp") -> str:
+    outcome = str(d.get("outcome") or "").upper()
+    direction = str(d.get("direction") or "").upper()
+    sym = _sym(d)
+    note = str(d.get("outcome_note") or "")
+    title = _strategy_title(d)
+    icon = {"WIN": "✅", "LOSS": "❌", "BREAKEVEN": "➖", "EXPIRED": "⏹"}.get(outcome, "•")
+
+    sent = _utc(d.get("sent_at") or d.get("candle_time_utc"))
+    sig_txt = sent.tz_convert(_DHAKA).strftime("%d %b %H:%M") if sent is not None else "?"
+    lines = [f"{icon} {outcome}  ·  {title}", f"{sym} {direction}  ·  signal {sig_txt} Dhaka"]
+
+    entry, sl, tp, ex = (d.get(k) for k in ("entry_price", "stop_loss", "take_profit", "exit_price"))
+    m = re.search(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2})", note)
+    hit = _utc(m.group(1)) if m else None
+    flat = _utc(d.get("flat_at_utc")) if note.startswith("flat at") else None
+    end = flat or hit
+    end_txt = end.tz_convert(_DHAKA).strftime("%H:%M") if end is not None else ""
+    ex_txt = _px(ex) if ex is not None else "?"
+    if note.startswith("flat at"):
+        how = f"closed at the {end_txt} Dhaka time exit at {ex_txt}"
+    elif "same bar" in note:
+        how = f"SL and TP in the same 5-min candle ({end_txt} Dhaka), counted as LOSS (safe rule)"
+    elif note.startswith("SL hit"):
+        how = f"SL hit at {ex_txt} ({end_txt} Dhaka)"
+    elif note.startswith("TP hit"):
+        how = f"TP hit at {ex_txt} ({end_txt} Dhaka)"
+    elif outcome == "EXPIRED":
+        how = f"no SL/TP within {MAX_SIGNAL_AGE_H} market hours, closed at {ex_txt}"
+    else:
+        how = note or f"closed at {ex_txt}"
+    lines.append(f"Entry {_px(entry) if entry is not None else '?'}  →  {how}")
+
+    res = []
+    if sl is not None and tp is not None:
+        res.append(f"SL {_px(sl)}  ·  TP {_px(tp)}")
+    try:
+        risk = abs(float(entry) - float(sl))
+        move = (float(ex) - float(entry)) if direction == "BUY" else (float(entry) - float(ex))
+        if risk > 0:
+            res.append(f"Result {move / risk:+.1f}R ({move:+,.2f})")
+    except (TypeError, ValueError):
+        pass
+    net = re.search(r"net ([+-][\d.,]+) after ([\d.]+% cost)", note)
+    if net:
+        res.append(f"net {net.group(1)} after {net.group(2)}")
+    start = _utc(d.get("entry_time_utc")) or sent
+    if start is not None and end is not None and end > start:
+        mins = int((end - start) / pd.Timedelta(minutes=1))
+        res.append(f"in {mins // 60}h {mins % 60:02d}m" if mins >= 60 else f"in {mins}m")
+    if res:
+        lines.append("  ·  ".join(res))
+    if outcome == "EXPIRED":
+        lines.append("Not counted in the win rate.")
+
+    # Running scorecards: this strategy over 30 days, and every signal today (Dhaka day).
+    try:
+        tag = d.get("strategy")
+        if tag:
+            since = (now - pd.Timedelta(days=30)).isoformat()
+            q = {"strategy": tag, "sent_at": {"$gte": since}}
+            w = col.count_documents({**q, "outcome": "WIN"})
+            lo = col.count_documents({**q, "outcome": "LOSS"})
+            if w + lo:
+                lines.append(f"{title}, last 30 days: {w}W / {lo}L ({100 * w / (w + lo):.0f}%)")
+        day0 = now.tz_convert(_DHAKA).normalize().tz_convert("UTC").isoformat()
+        q = {"marked_at": {"$gte": day0}}
+        w = col.count_documents({**q, "outcome": "WIN"})
+        lo = col.count_documents({**q, "outcome": "LOSS"})
+        if w + lo:
+            lines.append(f"All signals today (Dhaka): {w}W / {lo}L")
+    except Exception:  # noqa: BLE001 — scorecard lines are advisory
+        pass
+    return "\n".join(lines)
+
+
+def post_results(tg) -> int:
+    """Post every newly closed signal (WIN / LOSS / EXPIRED) to the Telegram group once."""
+    if tg is None or not _MONGO_OK:
+        return 0
+    try:
+        from core.mongo_store import _get_db  # noqa: PLC0415
+        db = _get_db()
+    except Exception:  # noqa: BLE001
+        return 0
+    if db is None:
+        return 0
+    col = db["live_signals"]
+    now = pd.Timestamp.now(tz="UTC")
+    query = {
+        "outcome": {"$in": list(RESULT_OUTCOMES)},
+        "result_tg_sent_at": {"$exists": False},
+        "marked_at": {"$gte": RESULT_TG_SINCE},
+        "result_tg_tries": {"$not": {"$gte": RESULT_TG_MAX_TRIES}},
+    }
+    sent = 0
+    for d in col.find(query).sort("marked_at", 1).limit(RESULT_TG_MAX_PER_CYCLE):
+        try:
+            text = _result_msg(d, col, now)
+        except Exception:  # noqa: BLE001 — never lose the post over a formatting bug
+            LOG.exception("result message build failed for %s", d.get("_id"))
+            text = (f"{d.get('outcome')}  ·  {d.get('strategyName') or d.get('strategy')}  "
+                    f"{d.get('symbol')} {d.get('direction')}  entry {d.get('entry_price')}  "
+                    f"exit {d.get('exit_price')}  ({d.get('outcome_note')})")
+        try:
+            _send_tg_sync(tg, text)
+        except Exception as exc:  # noqa: BLE001
+            col.update_one({"_id": d["_id"]}, {"$inc": {"result_tg_tries": 1}})
+            LOG.warning("result post for %s not delivered (%s); retry next cycle", d.get("_id"), exc)
+            break  # Telegram is unreachable: keep the order, try the rest next cycle
+        col.update_one({"_id": d["_id"]}, {"$set": {"result_tg_sent_at": pd.Timestamp.now(tz="UTC").isoformat()}})
+        sent += 1
+    return sent
 
 
 def _daily_heartbeat_msg(fetcher: DataFetcher, now: "pd.Timestamp") -> str:
@@ -572,6 +729,12 @@ async def run() -> None:
             _heartbeat("resolver")
         except Exception as exc:  # noqa: BLE001
             LOG.exception("resolve cycle error: %s", exc)
+        try:
+            n_posted = await asyncio.to_thread(post_results, tg)
+            if n_posted:
+                LOG.info("posted %d signal result(s) to Telegram", n_posted)
+        except Exception as exc:  # noqa: BLE001
+            LOG.warning("result post cycle error: %s", exc)
         try:
             await asyncio.to_thread(health_check, fetcher, tg)
         except Exception as exc:  # noqa: BLE001
