@@ -36,7 +36,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.36"
+VERSION = "2.37"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -53,6 +53,18 @@ STRATS = {
     "orb-oil":   ("Oil Open Range",    SYMS["oil"],  CFG["magic_base"] + 9),
 }
 MAGIC_TO_TAG = {m: k for k, (_, _, m) in STRATS.items()}
+# My Plans are our own price action / SMC trades. A plan's "strategy" only picks the symbol; its orders are
+# filed as Price Action (own magic + comment), never under the bot strategy whose symbol they borrow (v2.37).
+PLAN_MAGIC = CFG["magic_base"] + 20
+PLAN_LABEL = "Price Action"
+
+
+def magic_label(m):
+    return PLAN_LABEL if m == PLAN_MAGIC else STRATS[MAGIC_TO_TAG[m]][0]
+
+
+def sig_label(sig):
+    return PLAN_LABEL if sig.get("_zone") else STRATS[tag_of(sig)][0]
 AUTO_LABELS = {**{k: v[0] for k, v in STRATS.items()}, "plans": "My Plans"}   # every auto trading switch on the server
 BB.setup(CFG)
 _STASH = {}                  # state updates made inside helpers, merged into the main loop's state
@@ -171,10 +183,10 @@ def server_set(tag, enabled):
 
 def heartbeat(last_actions):
     a, t = mt5.account_info(), mt5.terminal_info()
-    pos = [p for p in (mt5.positions_get() or ()) if p.magic in MAGIC_TO_TAG]
+    pos = [p for p in (mt5.positions_get() or ()) if p.magic in MAGIC_TO_TAG or p.magic == PLAN_MAGIC]
     body = {"account_type": account_type(), "server": a.server if a else None, "currency": a.currency if a else None,
             "balance": a.balance if a else None, "equity": a.equity if a else None, "algo_button": bool(t.trade_allowed) if t else None,
-            "open_position": ", ".join(f"{STRATS[MAGIC_TO_TAG[p.magic]][0]} {'BUY' if p.type == 0 else 'SELL'} {p.volume:g} P/L {p.profit:.2f}" for p in pos) or None,
+            "open_position": ", ".join(f"{magic_label(p.magic)} {'BUY' if p.type == 0 else 'SELL'} {p.volume:g} P/L {p.profit:.2f}" for p in pos) or None,
             "last_actions": last_actions, "min_risk": load_state().get("min_risk"), "version": VERSION,
             "positions": positions_payload()}
     return http_json(f"{API}/api/autotrade-heartbeat", body, {"X-Placer-Key": CFG["placer_key"]})
@@ -189,8 +201,10 @@ def positions_payload():
             tag = MAGIC_TO_TAG.get(p.magic)
             pid = plan_for_ticket(p.ticket)
             rec = plans().get(pid) if pid else None
-            src = "plan" if rec else ("strategy" if tag else "manual")
-            label = rec.get("name") if rec else (STRATS[tag][0] if tag else "Manual trade")
+            pa = p.magic == PLAN_MAGIC
+            src = "plan" if rec or pa else ("strategy" if tag else "manual")
+            label = rec.get("name") if rec else (f"{PLAN_LABEL} plan" if pa else (STRATS[tag][0] if tag else "Manual trade"))
+            tag = "price-action" if pa else tag
             out.append({"ticket": str(p.ticket), "symbol": p.symbol, "side": "BUY" if p.type == 0 else "SELL",
                         "volume": p.volume, "open_price": p.price_open, "sl": p.sl or None, "tp": p.tp or None,
                         "price": p.price_current, "profit": round(p.profit + p.swap, 2),
@@ -356,8 +370,10 @@ def place(sig, risk_usd, who):
         p["lots"] = fit
         shrink_note = f" · risk cut to {p['risk_usd']:.2f} USD (margin limit)"
     req = {"action": mt5.TRADE_ACTION_DEAL, "symbol": p["sym"], "volume": p["lots"], "type": p["type"], "price": p["price"],
-           "sl": p["sl"], "tp": p["tp"], "deviation": int(CFG["deviation_points"]), "magic": STRATS[tag][2],
-           "comment": f"SEAN {tag}"[:31], "type_time": mt5.ORDER_TIME_GTC, "type_filling": p["fill"]}
+           "sl": p["sl"], "tp": p["tp"], "deviation": int(CFG["deviation_points"]),
+           "magic": PLAN_MAGIC if sig.get("_zone") else STRATS[tag][2],
+           "comment": (f"SEAN PA {p['sym']}" if sig.get("_zone") else f"SEAN {tag}")[:31],
+           "type_time": mt5.ORDER_TIME_GTC, "type_filling": p["fill"]}
     side = "BUY" if p["buy"] else "SELL"
     log.info("ORDER REQUEST (%s): %s", who, json.dumps(req))
     if CFG.get("dry_run"):
@@ -646,7 +662,7 @@ def preview_text(sig, risk, k):
     tag = tag_of(sig)
     s2 = with_target(sig, k)
     p, problem = preview_numbers(s2, risk)
-    head = f"<b>Confirm order</b> · {STRATS[tag][0]} {sig.get('direction')} {sym_of(tag)}" + (f" · {BB.account_label()}" if BB.handles(tag) else "")
+    head = f"<b>Confirm order</b> · {sig_label(sig)} {sig.get('direction')} {sym_of(tag)}" + (f" · {BB.account_label()}" if BB.handles(tag) else "")
     if p is None:
         return head + f"\n⚠️ {problem}", False
     lines = [head,
@@ -763,7 +779,7 @@ def handle_updates(st, cfgs):
             risk = float(chosen or pend["sig"].get("_risk_usd") or cfgs.get(tag_of(pend["sig"]), {}).get("risk_usd") or 20)
             if kind == "rc":
                 tg("answerCallbackQuery", callback_query_id=cq["id"], text="Reply with the amount.")
-                label = STRATS[tag_of(pend["sig"])][0]
+                label = sig_label(pend["sig"])
                 qid = tg_say(f"How many USD do you want to risk on this {label} {pend['sig'].get('direction')}? "
                              f"Reply to this message with a number, e.g. 15", reply_to=pend["msg"],
                              reply_markup={"force_reply": True, "selective": True, "input_field_placeholder": "USD risk, e.g. 15"})

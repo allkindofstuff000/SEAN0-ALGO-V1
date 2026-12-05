@@ -221,3 +221,7 @@ editing.
 - Plan safety settings (per plan or global in autotrader.local.json): min_rr_live / plan_min_rr_live (1.2),
   max_entry_slip, max_spread, fire_max_age_min (10), valid_from_utc, paused / plans_paused,
   plan_max_fires_per_day (3), TP1 management tp1_close_pct / plan_tp1_close_pct (50) + be_at_tp1 / plan_be_at_tp1 (true).
+- **My Plans = Price Action (v2.37, 2026-12-06):** a plan's `strategy` only picks the symbol (e.g. `nyorb-eth` → ETHUSDm).
+  Plan orders (auto or ✅) use magic `magic_base + 20` and comment `SEAN PA <symbol>`, labelled "Price Action" in the confirm
+  preview, heartbeat and Open trades (`strategy: "price-action"`), never filed under the bot whose symbol they borrow.
+  TP1 half-close needs at least 2 x the minimum lot (ETHUSDm min 0.1 → risk high enough for >= 0.2 lot).
