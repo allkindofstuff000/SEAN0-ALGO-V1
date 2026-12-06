@@ -52,6 +52,8 @@ export type SchoolPlayer = {
   today: number;
   lessons_passed?: number;
   stars?: number;
+  /** the course as a 1-100 level game: the level you are on */
+  game?: { level: number; total: number; done: boolean };
 };
 
 export type SchoolCounts = { total: number; new: number; review: number; all_questions?: number };
@@ -190,6 +192,18 @@ export type SchoolAnswerResult = {
 
 export type SchoolMode = "smart" | "new" | "review" | "random";
 
+/** One line of the bot chat history (from the server, oldest first). */
+export type ChatItem =
+  | {
+      kind: "answer"; n: number; at: string; cursor: string; qid: string; question: string; options: string[];
+      choice: number; answer: number; correct: boolean; xp: number; repeat: boolean; source: string; explain: string;
+      lesson: number | null; level: string; check: boolean; chart: boolean; pack_title: string | null;
+    }
+  | {
+      kind: "pass"; n: number; at: string; cursor: string; lesson: number; title: string | null; stage: number | null;
+      stage_title: string | null; stars: number; xp: number; next_lesson: number | null;
+    };
+
 /** Where the next question comes from: free practice (with filters) or one lesson's check. */
 export type QuizSource =
   | { kind: "practice"; mode: SchoolMode; lesson?: number; pack?: string; level?: string }
@@ -217,7 +231,24 @@ export const SchoolApi = {
     ),
   answer: (id: string, choice: number, ms: number) =>
     apiPost<SchoolAnswerResult>("/api/school/answer", { id, choice, ms, source: "dashboard" }),
+  chat: (before = "", limit = 40) =>
+    apiGet<{ items: ChatItem[]; more: boolean; player: SchoolPlayer }>("/api/school/chat?" + qs({ before, limit })),
 };
+
+/** The 10 stages of the course are the 10 worlds of the game (hue = the world's colour). */
+export const WORLDS: Record<number, { name: string; hue: number; boss: string }> = {
+  1: { name: "Candle Town", hue: 39, boss: "Risk Keeper" },
+  2: { name: "Price Action Valley", hue: 165, boss: "The Fakeout" },
+  3: { name: "Structure Mountains", hue: 205, boss: "The Workshop" },
+  4: { name: "Liquidity Ocean", hue: 188, boss: "The Judas Swing" },
+  5: { name: "SMC Zone Fortress", hue: 270, boss: "The Refiner" },
+  6: { name: "Sniper Range", hue: 345, boss: "The Grader" },
+  7: { name: "Order Flow River", hue: 24, boss: "Sweep Reader" },
+  8: { name: "Footprint Forest", hue: 140, boss: "Futures Twin" },
+  9: { name: "Heatmap Volcano", hue: 8, boss: "The Trap Master" },
+  10: { name: "Mastery Summit", hue: 48, boss: "The Final Exam" },
+};
+export const worldOf = (lesson: number) => Math.min(10, Math.max(1, Math.ceil(lesson / 10)));
 
 export const photoUrl = (name: string) => apiUrl(`/api/school/photo/${encodeURIComponent(name)}`);
 
@@ -233,10 +264,25 @@ export const LINES = {
     "One question a day keeps the stop hunters away.",
   ],
   path: [
-    "100 lessons, one at a time. Pass a lesson to unlock the next one.",
-    "From candles to the heatmap. Today's stop: your next lesson.",
+    "100 levels, 10 worlds. Beat a level to unlock the next one.",
+    "From Candle Town to the Heatmap Volcano. Today's stop: your next level.",
     "Every pro was once a Candle Rookie. Let's level up.",
+    "Tap the glowing level. I'll be right there with you.",
   ],
+  unlocked: [
+    "LEVEL {n} UNLOCKED! The road keeps going.",
+    "New level open: {n}. Let's go, trader!",
+  ],
+  world: [
+    "Welcome to {world}! New world, new tricks.",
+    "{world} unlocked. The boss at the end is waiting.",
+  ],
+  chat: [
+    "Ask me anything? I only speak in quiz questions. Here's one.",
+    "Chat mode: I ask, you tap. Everything we say is saved here.",
+    "Let's talk charts. One question at a time.",
+  ],
+  typing: ["SEAN is reading the chart…", "SEAN is typing…", "SEAN is checking the candles…"],
   reading: [
     "Read it slowly. The check at the end needs 80%.",
     "Look at the real chart example. That's real gold, not a drawing.",
@@ -270,8 +316,8 @@ export const LINES = {
   ],
   levelUp: ["LEVEL UP! Say hello to {title}!", "New rank unlocked: {title}. The charts fear you now."],
   passed: [
-    "LESSON {n} PASSED! {stars} stars. The next door is open.",
-    "Lesson {n} done, {stars} stars! On to the next one, pro.",
+    "LEVEL {n} COMPLETE! {stars} stars. The next level is open.",
+    "Level {n} beaten, {stars} stars! On to the next one, pro.",
   ],
   retry: ["{pct}% so far. You need 80%. Let's fix the ones you missed.", "Close! {pct}%. Retry the misses and the door opens."],
   empty: ["No questions here yet. The SEAN SCHOOL teacher is writing them."],

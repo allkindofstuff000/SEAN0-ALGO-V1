@@ -86,7 +86,7 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   (research/smc_sweep/RESULTS.md section 4); the owner judges each alert. ~5 alerts/week.
 - `smcAlert` in `/api/bot/status`, `/api/bot/smc-alert/{start|stop}`, card on Live Bot.
 
-## SEAN SCHOOL quiz bot + 100-lesson course (dashboard page /school, v1 2026-12-07, v2 same night)
+## SEAN SCHOOL quiz bot + 100-level course game (dashboard page /school, v1-v3 2026-12-07)
 - Learning game for the owner: a little SEAN bot (`components/school/SeanBot.tsx`, SVG, moods idle/think/happy/sad/
   party/sleep) with XP, 30 levels + funny titles, combo, Dhaka day streak and spaced review of wrong answers.
   `pages/School.tsx` = tabs **Lesson path** (10 stages x 10 lessons, locked until the previous check is passed),
@@ -117,6 +117,16 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   on the PC). Key in `SEAN-SCHOOL/.quizbot_key` (never print it). Any session can play in chat:
   `python ../SEAN-SCHOOL/tools/quizbot.py next`, then `... answer <id> <letter>` (source "chat", same XP).
   The page is public like the rest of the dashboard; only Bookmap/CME photos are banned from it.
+- **v3 = the 100-level game (2026-12-07):** lessons are shown as **Levels 1-100 in 10 worlds** (`WORLDS` in
+  `lib/school.ts`: name, hue, boss; `worldOf(n) = ceil(n/10)`; every world colour derives from CSS var `--wh`).
+  `components/school/GameMap.tsx` = world strip + winding SVG road (gold part = reached levels), nodes (boss = every
+  10th), the bot on your level, door to the next world; an unlock animates once per browser (localStorage
+  `school-map-seen`). `LevelComplete.tsx` = full-screen "Level N complete" (stars stamp in, bonus XP counts up, next
+  level / new world). `ChatView.tsx` = **SEAN chat** tab: the full answer history from the server (`GET /api/school/chat
+  ?before=<cursor>&limit=40` → `{items, more, player}`, items kind `answer` | `pass`, paged by `cursor`) + live
+  questions as chat bubbles. `/state` and `/path` players carry `game: {level, total, done}` (level = first open,
+  unpassed lesson). Hero shows game level ring + XP **Rank** (the 30 titles). Tabs: Level map, SEAN chat, Practice,
+  Video quizzes. Styles at the end of `school.css` (`gm-*`, `lc-*`, `ch-*`, all with reduced-motion fallbacks).
 
 ## Operations state and robustness pass (2026-11-08)
 - **Live 30-day scorecard drove config changes:** BTC and SOL RSI EMA are **PAUSED** via the

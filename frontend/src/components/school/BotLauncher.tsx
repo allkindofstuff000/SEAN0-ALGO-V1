@@ -29,7 +29,7 @@ export function BotLauncher() {
 
   const cur = data.path?.current;
   const text = cur
-    ? `Lesson ${cur} is waiting: ${data.path?.current_title ?? ""}. ${waiting > 0 ? `${waiting} questions to play.` : ""}`
+    ? `Level ${data.player?.game?.level ?? cur} is waiting: ${data.path?.current_title ?? ""}. ${waiting > 0 ? `${waiting} questions to play.` : ""}`
     : waiting > 0
       ? `${waiting} question${waiting === 1 ? "" : "s"} waiting! Quick quiz?`
       : data.counts.total > 0

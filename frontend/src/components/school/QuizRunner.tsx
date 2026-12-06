@@ -213,8 +213,8 @@ export function QuizRunner({ source, onBot, renderDone, empty }: Props) {
     <>
     <div className="sq-card" key={q.id}>
       <div className="sq-meta">
-        {source.kind === "check" ? <span className="sq-pill is-check">Lesson {q.lesson} check</span>
-          : <span className="sq-pill">{q.pack?.startsWith("video") ? "Video" : q.lesson ? `Lesson ${q.lesson}` : "Bonus"}</span>}
+        {source.kind === "check" ? <span className="sq-pill is-check">Level {q.lesson} challenge</span>
+          : <span className="sq-pill">{q.pack?.startsWith("video") ? "Video" : q.lesson ? `Level ${q.lesson}` : "Bonus"}</span>}
         {q.topic && <span className="sq-pill">{q.topic}</span>}
         <span className={`sq-pill lv-${q.level}`}>{q.level}</span>
         {q.chart && <span className="sq-pill"><CandlestickChart className="sq-inline-ic" /> real chart</span>}
@@ -292,7 +292,7 @@ export function QuizRunner({ source, onBot, renderDone, empty }: Props) {
             <span className="sq-keys">Enter = next</span>
             {checkProgress && (
               <span className="sq-keys" style={{ marginLeft: "auto" }}>
-                Lesson check: {checkProgress.answered}/{checkProgress.total} answered · {Math.round(checkProgress.pct * 100)}% right (need 80%)
+                Level challenge: {checkProgress.answered}/{checkProgress.total} answered · {Math.round(checkProgress.pct * 100)}% right (need 80%)
               </span>
             )}
           </div>

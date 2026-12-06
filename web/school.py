@@ -202,7 +202,19 @@ def _player() -> dict[str, Any]:
          "today": S.days.get(today.isoformat(), 0), "lessons_passed": len(_passed()),
          "stars": sum(int(x.get("stars", 0)) for x in _passed().values())}
     p.update(_level(xp))
+    p["game"] = _game_level()
     return p
+
+
+def _game_level() -> dict[str, Any]:
+    """The course as a 1-100 level game: the level you are on = the first open lesson you have not passed yet."""
+    total = len(S.lessons)
+    if not total:
+        return {"level": 1, "total": 0, "done": False}
+    passed, upto = _passed(), _unlocked_upto()
+    cur = next((n for n in sorted(S.lessons) if n <= upto and str(n) not in passed), None)
+    done = cur is None and all(str(n) in passed for n in S.lessons)
+    return {"level": cur or max(S.lessons), "total": total, "done": done}
 
 
 def _passed() -> dict[str, dict[str, Any]]:
@@ -806,6 +818,68 @@ def answer(req: Answer) -> dict[str, Any]:
         if q.get("check") and q.get("lesson"):
             out["progress"] = _lesson_progress(int(q["lesson"]))
         return out
+
+
+_KIND_RANK = {"answer": 0, "pass": 1}
+
+
+def _chat_key(item: dict[str, Any]) -> tuple[str, int, int]:
+    return item["at"], _KIND_RANK[item["kind"]], item["n"]
+
+
+@router.get("/chat")
+def chat_history(before: str = "", limit: int = 40) -> dict[str, Any]:
+    """The bot chat log, oldest first: every answer (question, your pick, right or wrong, XP) and every level passed.
+    Page backwards with `before` = the `cursor` of the oldest item you have."""
+    with _LOCK:
+        db = _db()
+        lim = max(1, min(int(limit), 200))
+        cut: tuple[str, int, int] | None = None
+        if before:
+            try:
+                at_c, k_c, n_c = before.rsplit("|", 2)
+                cut = (_iso(_parse(at_c)), int(k_c), int(n_c))
+            except Exception:  # noqa: BLE001
+                raise HTTPException(status_code=400, detail="bad cursor")
+        at_max = cut[0] if cut else "9999"
+        items: list[dict[str, Any]] = []
+        for n, qid, choice, correct, xp, rep, at, source in db.execute(
+                "SELECT n, qid, choice, correct, xp, rep, at, source FROM answers WHERE at <= ? ORDER BY at DESC, n DESC "
+                "LIMIT ?", (at_max, lim + 30)):
+            q = S.q.get(qid) or {}
+            video = str(q.get("pack") or "").startswith("video")
+            items.append({"kind": "answer", "n": n, "at": at, "qid": qid, "question": q.get("question") or "(question removed)",
+                          "options": q.get("options") or [], "choice": choice, "answer": q.get("answer"),
+                          "correct": bool(correct), "xp": xp, "repeat": bool(rep), "source": source,
+                          "explain": q.get("explain") or "", "lesson": q.get("lesson"), "level": q.get("level"),
+                          "check": bool(q.get("check")), "chart": bool(q.get("chart")),
+                          "pack_title": q.get("pack_title") if video else None})
+        passed = _passed()
+        for n, lesson_n, xp, at in db.execute(
+                "SELECT n, lesson, xp, at FROM bonuses WHERE kind='lesson' AND at <= ? ORDER BY at DESC, n DESC LIMIT ?",
+                (at_max, lim + 30)):
+            L = S.lessons.get(lesson_n) or {}
+            items.append({"kind": "pass", "n": n, "at": at, "lesson": lesson_n, "title": L.get("title"),
+                          "stage": L.get("stage"), "stage_title": L.get("stage_title"),
+                          "stars": int((passed.get(str(lesson_n)) or {}).get("stars", 0)), "xp": xp,
+                          "next_lesson": lesson_n + 1 if (lesson_n + 1) in S.lessons else None})
+        if cut:
+            items = [i for i in items if _chat_key(i) < cut]
+        items.sort(key=_chat_key)
+        items = items[-lim:]
+        more = False
+        if items:
+            o = items[0]
+            more = bool(db.execute("SELECT 1 FROM answers WHERE at < ? LIMIT 1", (o["at"],)).fetchone()
+                        or db.execute("SELECT 1 FROM bonuses WHERE kind='lesson' AND at < ? LIMIT 1", (o["at"],)).fetchone())
+            # same-second rows older than the oldest item (rare) also count as "more"
+            if not more:
+                same = db.execute("SELECT COUNT(*) FROM answers WHERE at = ?", (o["at"],)).fetchone()[0] + \
+                    db.execute("SELECT COUNT(*) FROM bonuses WHERE kind='lesson' AND at = ?", (o["at"],)).fetchone()[0]
+                more = same > sum(1 for i in items if i["at"] == o["at"])
+        for i in items:
+            i["cursor"] = f"{i['at']}|{_KIND_RANK[i['kind']]}|{i['n']}"
+        return {"items": items, "more": more, "player": _player()}
 
 
 @router.get("/photo/{name}")

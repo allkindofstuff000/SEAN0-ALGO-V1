@@ -7,8 +7,9 @@ import { SeanBot, type BotMood } from "@/components/school/SeanBot";
 import { SchoolHero, RichText } from "@/components/school/SchoolHero";
 import { QuizRunner, DataTable, Confetti } from "@/components/school/QuizRunner";
 import { LessonChart } from "@/components/school/LessonChart";
+import { LevelComplete } from "@/components/school/LevelComplete";
 import "@/components/school/school.css";
-import { SchoolApi, LINES, pick } from "@/lib/school";
+import { SchoolApi, LINES, pick, WORLDS, worldOf, type LessonAward } from "@/lib/school";
 
 export default function SchoolLesson() {
   const params = useParams<{ n: string }>();
@@ -18,12 +19,16 @@ export default function SchoolLesson() {
   const [mood, setMood] = useState<BotMood>("idle");
   const [line, setLine] = useState(() => pick(LINES.reading));
   const [checking, setChecking] = useState(false);
+  const [celebrate, setCelebrate] = useState<{ award: LessonAward; pct: number; retry: () => void } | null>(null);
+  const shownAward = useRef<number | null>(null);
+  const { data: path } = useQuery({ queryKey: ["school-path"], queryFn: () => SchoolApi.path() });
   const checkRef = useRef<HTMLDivElement>(null);
   const { data: st } = useQuery({ queryKey: ["school-state"], queryFn: () => SchoolApi.state(), refetchInterval: 30_000 });
   const { data: L, isLoading, isError } = useQuery({ queryKey: ["school-lesson", n], queryFn: () => SchoolApi.lesson(n), enabled: n > 0 });
 
   useEffect(() => {
     setChecking(false);
+    setCelebrate(null);
     setMood("idle");
     setLine(pick(LINES.reading));
     document.querySelector("main")?.scrollTo({ top: 0 });
@@ -42,7 +47,7 @@ export default function SchoolLesson() {
   const startCheck = () => {
     setChecking(true);
     setMood("think");
-    setLine("Lesson check time. 80% opens the next lesson. No pressure. (Some pressure.)");
+    setLine("Level challenge time. 80% opens the next level. No pressure. (Some pressure.)");
     setTimeout(() => checkRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
 
@@ -53,9 +58,9 @@ export default function SchoolLesson() {
 
         <div className="sq-main">
           <div className="sq-controls">
-            <Link href="/school" className="sq-chip"><ArrowLeft className="h-3.5 w-3.5" /> Lesson path</Link>
-            {L?.prev && <Link href={`/school/lesson/${L.prev}`} className="sq-chip">← Lesson {L.prev}</Link>}
-            {L?.next && L.next <= (L.unlocked_upto ?? 0) && <Link href={`/school/lesson/${L.next}`} className="sq-chip">Lesson {L.next} →</Link>}
+            <Link href="/school" className="sq-chip"><ArrowLeft className="h-3.5 w-3.5" /> World map</Link>
+            {L?.prev && <Link href={`/school/lesson/${L.prev}`} className="sq-chip">← Level {L.prev}</Link>}
+            {L?.next && L.next <= (L.unlocked_upto ?? 0) && <Link href={`/school/lesson/${L.next}`} className="sq-chip">Level {L.next} →</Link>}
           </div>
 
           {isLoading ? (
@@ -66,17 +71,17 @@ export default function SchoolLesson() {
             <div className="sq-card">
               <div className="sq-empty">
                 <Lock className="h-8 w-8" style={{ color: "hsl(var(--muted-foreground))" }} />
-                <p><b>Lesson {L.lesson}: {L.title}</b></p>
-                <p>{L.message}</p>
-                <Link href={`/school/lesson/${L.unlocked_upto}`} className="sq-btn">Go to lesson {L.unlocked_upto} <ArrowRight className="h-4 w-4" /></Link>
+                <p><b>Level {L.lesson}: {L.title}</b></p>
+                <p>Beat level {L.unlocked_upto} first. Every level opens the next one.</p>
+                <Link href={`/school/lesson/${L.unlocked_upto}`} className="sq-btn">Play level {L.unlocked_upto} <ArrowRight className="h-4 w-4" /></Link>
               </div>
             </div>
           ) : (
             <>
-              <article className="sq-card sq-lesson-card">
+              <article className="sq-card sq-lesson-card" style={{ ["--wh" as string]: String(WORLDS[worldOf(L.lesson)]?.hue ?? 39) }}>
                 <div className="sq-meta">
-                  <span className="sq-pill">Stage {L.stage} · {L.stage_title}</span>
-                  <span className="sq-pill">Lesson {L.lesson}</span>
+                  <span className="sq-pill sq-pill-world">World {L.stage} · {WORLDS[L.stage]?.name ?? L.stage_title}</span>
+                  <span className="sq-pill">Level {L.lesson}{L.lesson % 10 === 0 ? " · boss" : ""}</span>
                   <span className="sq-pill"><Clock className="sq-inline-ic" /> {L.minutes} min</span>
                   <span className="sq-diff" title={`Difficulty ${L.difficulty} of 10`}>
                     {Array.from({ length: 10 }, (_, i) => <i key={i} className={i < L.difficulty ? "on" : ""} />)}
@@ -141,15 +146,15 @@ export default function SchoolLesson() {
                 {!checking && (
                   <div className="sq-checkbar">
                     <div>
-                      <div className="sq-checkbar-title">Lesson check · {L.progress.total} questions</div>
+                      <div className="sq-checkbar-title">Level {L.lesson} challenge · {L.progress.total} questions</div>
                       <div className="sq-muted" style={{ fontSize: 12.5 }}>
                         {L.progress.answered
                           ? `${L.progress.answered}/${L.progress.total} answered · ${Math.round(L.progress.pct * 100)}% right now · need 80%`
-                          : "Get 80% or more to pass and unlock the next lesson. Wrong ones can be retried."}
+                          : "Get 80% or more to beat this level and unlock the next one. Wrong ones can be retried."}
                       </div>
                     </div>
                     <button type="button" className="sq-btn" onClick={startCheck}>
-                      {L.status === "passed" ? "Practise the check again" : L.progress.answered ? "Continue the check" : "Start the lesson check"}
+                      {L.status === "passed" ? "Play the challenge again" : L.progress.answered ? "Continue the challenge" : "Start the level challenge"}
                       <ArrowRight className="h-4 w-4" />
                     </button>
                   </div>
@@ -166,13 +171,17 @@ export default function SchoolLesson() {
                       const pct = Math.round((progress?.pct ?? 0) * 100);
                       const stars = award?.stars ?? progress?.stars ?? 0;
                       const next = award?.next_lesson ?? L.next;
+                      if (award && shownAward.current !== award.lesson) {
+                        shownAward.current = award.lesson;
+                        setTimeout(() => setCelebrate({ award, pct, retry }), 0);
+                      }
                       return (
                         <div className="sq-card sq-result">
                           {award && <Confetti />}
                           <SeanBot mood={passed ? "party" : "think"} size={110} />
                           {passed ? (
                             <>
-                              <div className="sq-result-title"><Trophy className="sq-inline-ic sq-gold" /> Lesson {L.lesson} passed!</div>
+                              <div className="sq-result-title"><Trophy className="sq-inline-ic sq-gold" /> Level {L.lesson} complete!</div>
                               <div className="sq-stars sq-stars-big">
                                 {[1, 2, 3].map((i) => <Star key={i} className={`h-7 w-7${i <= stars ? " on" : ""}`} />)}
                               </div>
@@ -183,10 +192,10 @@ export default function SchoolLesson() {
                               <div className="sq-actions" style={{ justifyContent: "center" }}>
                                 {next ? (
                                   <button type="button" className="sq-btn" onClick={() => { qc.invalidateQueries({ queryKey: ["school-path"] }); setLocation(`/school/lesson/${next}`); }}>
-                                    Next: lesson {next} <ArrowRight className="h-4 w-4" />
+                                    Play level {next} <ArrowRight className="h-4 w-4" />
                                   </button>
                                 ) : (
-                                  <Link href="/school" className="sq-btn">Back to the path <ArrowRight className="h-4 w-4" /></Link>
+                                  <Link href="/school" className="sq-btn">Back to the map <ArrowRight className="h-4 w-4" /></Link>
                                 )}
                                 <button type="button" className="sq-chip" onClick={retry}><RotateCcw className="h-3.5 w-3.5" /> Practise again</button>
                               </div>
@@ -216,6 +225,25 @@ export default function SchoolLesson() {
           )}
         </div>
       </div>
+      {celebrate && L && (
+        <LevelComplete
+          award={celebrate.award}
+          title={L.title}
+          pct={celebrate.pct}
+          nextTitle={celebrate.award.next_lesson
+            ? path?.stages.flatMap((s) => s.lessons).find((x) => x.lesson === celebrate.award.next_lesson)?.title
+            : null}
+          onNext={() => {
+            const nx = celebrate.award.next_lesson;
+            setCelebrate(null);
+            qc.invalidateQueries({ queryKey: ["school-path"] });
+            if (nx) setLocation(`/school/lesson/${nx}`);
+          }}
+          onMap={() => { setCelebrate(null); setLocation("/school"); }}
+          onRetry={() => { const r = celebrate.retry; setCelebrate(null); r(); }}
+          onClose={() => setCelebrate(null)}
+        />
+      )}
     </PageLayout>
   );
 }
