@@ -48,6 +48,9 @@ web/static-old-*/
 state_*.txt
 state_*.json
 school_photos/
+school*.db
+school*.db-*
+
 state_*.tmp
 pending_signals*.jsonl
 .bridgespace/

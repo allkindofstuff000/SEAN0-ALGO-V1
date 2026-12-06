@@ -18,6 +18,7 @@ const NyOrb = lazy(() => import("./pages/NyOrb"));
 const OrbCfd = lazy(() => import("./pages/OrbCfd"));
 const Plans = lazy(() => import("./pages/Plans"));
 const School = lazy(() => import("./pages/School"));
+const SchoolLesson = lazy(() => import("./pages/SchoolLesson"));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -45,6 +46,7 @@ function Router() {
       <Route path="/macd-gold" component={MacdGold} />
       <Route path="/plans" component={Plans} />
       <Route path="/school" component={School} />
+      <Route path="/school/lesson/:n" component={SchoolLesson} />
       <Route component={NotFound} />
     </Switch>
   );

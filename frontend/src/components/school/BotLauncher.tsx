@@ -25,10 +25,12 @@ export function BotLauncher() {
     return () => clearTimeout(t);
   }, [waiting]);
 
-  if (location === "/school" || isError || !data) return null;
+  if (location.startsWith("/school") || isError || !data) return null;
 
-  const text =
-    waiting > 0
+  const cur = data.path?.current;
+  const text = cur
+    ? `Lesson ${cur} is waiting: ${data.path?.current_title ?? ""}. ${waiting > 0 ? `${waiting} questions to play.` : ""}`
+    : waiting > 0
       ? `${waiting} question${waiting === 1 ? "" : "s"} waiting! Quick quiz?`
       : data.counts.total > 0
         ? "All answered. Want to practise?"

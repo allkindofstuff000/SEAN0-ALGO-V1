@@ -86,22 +86,37 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   (research/smc_sweep/RESULTS.md section 4); the owner judges each alert. ~5 alerts/week.
 - `smcAlert` in `/api/bot/status`, `/api/bot/smc-alert/{start|stop}`, card on Live Bot.
 
-## SEAN SCHOOL quiz bot (dashboard page /school, added 2026-12-07)
+## SEAN SCHOOL quiz bot + 100-lesson course (dashboard page /school, v1 2026-12-07, v2 same night)
 - Learning game for the owner: a little SEAN bot (`components/school/SeanBot.tsx`, SVG, moods idle/think/happy/sad/
-  party/sleep) asks MCQs with XP, levels + funny titles, combo, Dhaka day streak and spaced review of wrong answers.
-  Page `pages/School.tsx` (keys 1-4 / A-D, Enter = next), floating launcher `components/school/BotLauncher.tsx` on every
-  page (badge = new + review count), SCHOOL link after MY PLANS. Styles in `components/school/school.css` (own `sb-*` /
-  `sq-*` classes, because index.css is frozen). API client `lib/school.ts`.
+  party/sleep) with XP, 30 levels + funny titles, combo, Dhaka day streak and spaced review of wrong answers.
+  `pages/School.tsx` = tabs **Lesson path** (10 stages x 10 lessons, locked until the previous check is passed),
+  **Practice** (modes + level + lesson filter, only unlocked lessons) and **Video quizzes** (packs from YouTube videos,
+  never locked). `pages/SchoolLesson.tsx` (`/school/lesson/:n`) = the lesson reader (sections, real gold chart example,
+  rules, mistakes, words) + the **lesson check** (`components/school/QuizRunner.tsx`, check mode): pass = every check
+  question answered and >= 80% right now; stars from the first try (>= 95% = 3, >= 80% = 2, else 1); bonus XP.
+  `components/school/LessonChart.tsx` draws real OANDA gold candles (lightweight-charts v4, Dhaka time) with A-D labels,
+  dashed levels, zone boxes and a gold `reveal` after answering (overlay sits above the chart canvases via z-index;
+  marker autoscale padding is capped). Floating launcher `BotLauncher.tsx` (hidden on /school*). Styles `school.css`
+  (`sb-*` / `sq-*`, index.css is frozen). API client `lib/school.ts`.
 - Backend `web/school.py` (APIRouter, registered in web_server.py before the SPA catch-all, inside try/except).
-  Public: `GET /api/school/state`, `GET /api/school/next?mode=smart|new|review|random&lesson=`, `POST /api/school/answer`
-  `{id, choice, source, ms}`, `GET /api/school/photo/{name}`. Keyed (header `X-School-Key` = env `SCHOOL_KEY` in .env):
-  `POST /api/school/questions`, `POST /api/school/photo`, `GET /api/school/answers`, `POST /api/school/questions/{id}/
-  retire|purge`. Storage `/opt/sean0algo/state_school.json` + `/opt/sean0algo/school_photos/` (back these up too).
-- Questions are WRITTEN by the separate SEAN SCHOOL session (`C:\Users\ALGO\Desktop\SEAN-SCHOOL`, its CLAUDE.md §4d) and
-  pushed with `SEAN-SCHOOL/tools/quizbot.py push`; the key lives in `SEAN-SCHOOL/.quizbot_key` (never print it).
-  Any session can play in chat: `python ../SEAN-SCHOOL/tools/quizbot.py next`, then `... answer <id> <letter>`
-  (source "chat", same XP). The page is public like the rest of the dashboard (anyone with the URL could answer);
-  only Bookmap/CME photos are banned from it.
+  Storage **SQLite `/opt/sean0algo/school.db`** (WAL; tables questions, answers, lessons, bonuses, kv) + photos in
+  `/opt/sean0algo/school_photos/` (5 GB quota); up to 200k questions. The v1 `state_school.json` was imported once
+  (renamed `.migrated`). Levels easy / medium / hard / expert.
+  Public: `GET /api/school/state` (+ `path` summary), `/path`, `/lesson/{n}` (locked -> title + message only), `/packs`,
+  `/next?mode=smart|new|review|random&lesson=&pack=&level=&check=1&exclude=` (check on a locked lesson -> 423; answers,
+  explanations and chart `reveal` are never sent before answering), `POST /answer {id, choice, source, ms}` (returns
+  reveal, progress, `lesson_passed` award), `GET /photo/{name}`.
+  Keyed (header `X-School-Key` = env `SCHOOL_KEY` in .env): `POST /questions` (chunks of 300), `/lessons` (chunks of
+  50), `/unlock {upto}`, `/photo`, `/reset {confirm:"RESET", lesson?}` (wipe progress, keep questions),
+  `/questions/{id}/retire|purge`, `GET /answers?since=&limit=`, `GET /backup` (consistent copy of school.db).
+  **Back up school.db** (and school_photos) with the rest of the state.
+- Content is WRITTEN in `C:\Users\ALGO\Desktop\SEAN-SCHOOL` (own Claude session, its CLAUDE.md §4d/§4e/§7):
+  course `course/syllabus.json` + `course/lessons/L001-L100.json` (format `course/FORMAT.md`, candles `course/data/`),
+  tools `tools/course_build.py status|check|show|png|push|unlock`, `tools/quizbot.py check|push|state|next|answer|pull|
+  retire|purge|reset`, video packs via skill `video-quiz` + `tools/yt_quiz.py` (yt-dlp subtitles only; transcripts stay
+  on the PC). Key in `SEAN-SCHOOL/.quizbot_key` (never print it). Any session can play in chat:
+  `python ../SEAN-SCHOOL/tools/quizbot.py next`, then `... answer <id> <letter>` (source "chat", same XP).
+  The page is public like the rest of the dashboard; only Bookmap/CME photos are banned from it.
 
 ## Operations state and robustness pass (2026-11-08)
 - **Live 30-day scorecard drove config changes:** BTC and SOL RSI EMA are **PAUSED** via the
@@ -168,7 +183,8 @@ $//'` before tarring; ship `core/__init__.py` so staged imports work; run import
   (Signal History reads this)
 
 ## Frontend layout
-Routes: `/` & `/live-bot` → `LiveBot`; `/rsi-ema` → `RsiEma`; `/vwap-st` → `VwapSt`; `/school` → `School` (quiz bot).
+Routes: `/` & `/live-bot` → `LiveBot`; `/rsi-ema` → `RsiEma`; `/vwap-st` → `VwapSt`; `/school` → `School` (quiz bot),
+`/school/lesson/:n` → `SchoolLesson`.
 **Styling gotcha:** there is NO Tailwind compiler in `frontend/` (vite.config.ts has only the React plugin). `src/index.css` is a frozen, pre-built Tailwind v4 file from the Replit era, so a class that is not already in it does nothing. New utilities go hand-written into `src/extra-utilities.css` (imported in main.tsx); check with the class diff before relying on a class. The page shell scrolls (`main` is `overflow-y-auto`) and each strategy page's tab area has `min-h-[480px]`.
 
 Both strategy pages share the same shape: a **Backtest** tab (config sliders +

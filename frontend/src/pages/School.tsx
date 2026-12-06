@@ -1,393 +1,89 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useLocation } from "wouter";
 import {
-  Flame, CalendarCheck, Target, Zap, Sparkles, RotateCcw, Shuffle, Inbox, Check, X, ArrowRight, Image as ImageIcon,
+  Map as MapIcon, Dumbbell, PlayCircle, Sparkles, RotateCcw, Shuffle, Inbox, Check, X, Lock, Star, ArrowRight, ExternalLink,
 } from "lucide-react";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { SeanBot, type BotMood } from "@/components/school/SeanBot";
+import { SchoolHero } from "@/components/school/SchoolHero";
+import { QuizRunner } from "@/components/school/QuizRunner";
 import "@/components/school/school.css";
-import {
-  SchoolApi, LINES, LETTERS, pick, photoUrl,
-  type SchoolMode, type SchoolQuestion, type SchoolAnswerResult, type SchoolPlayer,
-} from "@/lib/school";
+import { SchoolApi, LINES, pick, type SchoolMode, type PathLesson, type SchoolPack } from "@/lib/school";
 import { fmtLocal } from "@/lib/tz";
 
+type Tab = "path" | "practice" | "videos";
 const MODES: { key: SchoolMode; label: string; icon: typeof Sparkles }[] = [
   { key: "smart", label: "Smart mix", icon: Sparkles },
   { key: "new", label: "New", icon: Inbox },
   { key: "review", label: "Mistakes", icon: RotateCcw },
   { key: "random", label: "Random", icon: Shuffle },
 ];
-
-const CONFETTI_COLORS = ["hsl(39 95% 55%)", "hsl(152 88% 45%)", "hsl(200 90% 60%)", "hsl(350 90% 65%)", "hsl(48 100% 65%)"];
+const LEVELS = ["", "easy", "medium", "hard", "expert"];
 
 export default function School() {
-  const qc = useQueryClient();
-  const { data: st, isError: stateError } = useQuery({
-    queryKey: ["school-state"],
-    queryFn: () => SchoolApi.state(),
-    refetchInterval: 30_000,
-  });
-
-  const [mode, setMode] = useState<SchoolMode>("smart");
-  const [lesson, setLesson] = useState(0);
-  const [q, setQ] = useState<SchoolQuestion | null>(null);
-  const [practice, setPractice] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [chosen, setChosen] = useState<number | null>(null);
-  const [result, setResult] = useState<SchoolAnswerResult | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<Tab>(() => (localStorage.getItem("school-tab") as Tab) || "path");
   const [mood, setMood] = useState<BotMood>("idle");
-  const [line, setLine] = useState(() => pick(LINES.hello));
-  const [pop, setPop] = useState<{ xp: number; k: number } | null>(null);
-  const [burst, setBurst] = useState(0);
-  const [lightbox, setLightbox] = useState<string | null>(null);
-  const [showHint, setShowHint] = useState(false);
-  const shownAt = useRef(Date.now());
-  const thinkTimer = useRef<ReturnType<typeof setTimeout>>();
+  const [line, setLine] = useState(() => pick(LINES.path));
+  const { data: st, isError: stateError } = useQuery({ queryKey: ["school-state"], queryFn: () => SchoolApi.state(), refetchInterval: 30_000 });
+  const { data: path } = useQuery({ queryKey: ["school-path"], queryFn: () => SchoolApi.path(), refetchInterval: 60_000 });
 
-  const player: SchoolPlayer | undefined = result?.player ?? st?.player;
-  const counts = result?.counts ?? st?.counts;
-
-  const loadNext = useCallback(
-    async (m: SchoolMode = mode, l: number = lesson, skip: string[] = []) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const r = await SchoolApi.next(m, l, skip);
-        const nq = r.questions[0] ?? null;
-        setQ(nq);
-        setPractice(Boolean(r.practice));
-        setChosen(null);
-        setResult(null);
-        setShowHint(false);
-        shownAt.current = Date.now();
-        if (!nq) {
-          setMood(r.counts.total === 0 ? "sleep" : "party");
-          setLine(pick(r.counts.total === 0 ? LINES.empty : LINES.cleared));
-        } else {
-          setMood("idle");
-          if (r.practice) setLine(pick(LINES.practice));
-          else if (nq.was_wrong) setLine("This one got you last time. Revenge trade? (The good kind.)");
-          clearTimeout(thinkTimer.current);
-          thinkTimer.current = setTimeout(() => {
-            setMood((md) => (md === "idle" ? "think" : md));
-            setLine((ln) => (Math.random() < 0.6 ? pick(LINES.thinking) : ln));
-          }, 12_000);
-        }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-        setMood("sad");
-        setLine("I can't reach the server right now. Check the connection and try again.");
-      } finally {
-        setLoading(false);
-      }
-    },
-    [mode, lesson],
-  );
-
-  useEffect(() => {
-    loadNext(mode, lesson);
-    return () => clearTimeout(thinkTimer.current);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, lesson]);
-
-  const answer = useCallback(
-    async (i: number) => {
-      if (!q || result || busy) return;
-      setBusy(true);
-      setChosen(i);
-      clearTimeout(thinkTimer.current);
-      try {
-        const r = await SchoolApi.answer(q.id, i, Date.now() - shownAt.current);
-        setResult(r);
-        setPop({ xp: r.xp, k: Date.now() });
-        const combo = r.player.combo;
-        if (r.correct) {
-          if (r.leveled_up) {
-            setMood("party");
-            setLine(pick(LINES.levelUp, { title: r.player.title }));
-            setBurst(Date.now());
-          } else if (combo >= 3) {
-            setMood("party");
-            setLine(pick(LINES.combo, { n: combo }));
-            if (combo % 5 === 0) setBurst(Date.now());
-          } else {
-            setMood("happy");
-            setLine(pick(LINES.right));
-          }
-        } else {
-          setMood("sad");
-          setLine(pick(LINES.wrong));
-        }
-        qc.setQueryData(["school-state"], (old: unknown) =>
-          old && typeof old === "object" ? { ...(old as object), player: r.player, counts: r.counts } : old,
-        );
-        qc.invalidateQueries({ queryKey: ["school-state"] });
-      } catch (e) {
-        setChosen(null);
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [q, result, busy, qc],
-  );
-
-  const next = useCallback(() => loadNext(mode, lesson, q ? [q.id] : []), [loadNext, mode, lesson, q]);
-
-  // keyboard: 1-4 / A-D answer, Enter / N / Space next
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (lightbox) {
-        if (e.key === "Escape") setLightbox(null);
-        return;
-      }
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA") return;
-      if (!q) return;
-      if (!result) {
-        const k = e.key.toUpperCase();
-        let idx = ["1", "2", "3", "4"].indexOf(k);
-        if (idx < 0) idx = LETTERS.indexOf(k);
-        if (idx >= 0 && idx < q.options.length) {
-          e.preventDefault();
-          answer(idx);
-        }
-      } else if (e.key === "Enter" || e.key === " " || e.key.toLowerCase() === "n") {
-        e.preventDefault();
-        next();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [q, result, answer, next, lightbox]);
-
-  const lessonOptions = useMemo(() => st?.lessons ?? [], [st]);
-  const xpPct = player ? Math.min(100, Math.round((player.level_xp / Math.max(1, player.level_need)) * 100)) : 0;
+  useEffect(() => localStorage.setItem("school-tab", tab), [tab]);
+  const bot = (m: BotMood, l: string) => {
+    setMood(m);
+    setLine(l);
+  };
 
   return (
     <PageLayout>
       <div className="sq-page">
-        {/* ── hero: the bot + the scoreboard ── */}
-        <section className="sq-hero" aria-label="SEAN bot and score">
-          <div className="sq-botzone">
-            <SeanBot mood={mood} size={118} />
-            <div className="sq-bubble" aria-live="polite">
-              <span className="sq-bubble-name">SEAN BOT</span>
-              {line}
-            </div>
-          </div>
-          <div className="sq-hud">
-            <div className="sq-levelbox">
-              <div className="sq-levelrow">
-                <span className="sq-label">Level</span>
-                <span className="sq-levelnum">{player?.level ?? 1}</span>
-                <span className="sq-leveltitle">{player?.title ?? "Candle Rookie"}</span>
-              </div>
-              <div className="sq-xpbar" role="progressbar" aria-valuenow={xpPct} aria-valuemin={0} aria-valuemax={100}>
-                <div className="sq-xpfill" style={{ width: `${xpPct}%` }} />
-              </div>
-              <div className="sq-xptext">
-                {player ? `${player.level_xp} / ${player.level_need} XP to ${player.next_title}` : "0 XP"} · total {player?.xp ?? 0} XP
-              </div>
-            </div>
-            <div className="sq-stats">
-              <Stat icon={<Flame className="sq-ic sq-hot" />} value={player?.combo ?? 0} label="Combo" />
-              <Stat icon={<CalendarCheck className="sq-ic sq-gold" />} value={`${player?.day_streak ?? 0}d`} label="Day streak" />
-              <Stat
-                icon={<Target className="sq-ic sq-good" />}
-                value={player?.accuracy == null ? "-" : `${Math.round(player.accuracy * 100)}%`}
-                label="Accuracy"
-              />
-              <Stat icon={<Zap className="sq-ic sq-gold" />} value={player?.today ?? 0} label="Today" />
-            </div>
-          </div>
-        </section>
+        <SchoolHero player={st?.player ?? path?.player} mood={mood} line={line} totalLessons={path?.total || undefined} />
 
-        {/* ── the quiz ── */}
         <div className="sq-main">
-          <div className="sq-controls">
-            {MODES.map(({ key, label, icon: Icon }) => (
-              <button
-                key={key}
-                type="button"
-                className={`sq-chip${mode === key ? " is-on" : ""}`}
-                onClick={() => setMode(key)}
-                aria-pressed={mode === key}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {label}
-                {key === "new" && counts ? <span className="sq-chip-count">{counts.new}</span> : null}
-                {key === "review" && counts ? <span className="sq-chip-count">{counts.review}</span> : null}
-              </button>
-            ))}
-            <select
-              className="sq-select"
-              value={lesson}
-              onChange={(e) => setLesson(Number(e.target.value))}
-              aria-label="Lesson"
-            >
-              <option value={0}>All lessons</option>
-              {lessonOptions.map((l) => (
-                <option key={l.lesson} value={l.lesson}>
-                  Lesson {l.lesson}
-                  {l.topic ? ` · ${l.topic}` : ""} ({l.answered}/{l.total})
-                </option>
-              ))}
-            </select>
+          <div className="sq-tabs" role="tablist">
+            <TabBtn on={tab === "path"} onClick={() => setTab("path")} icon={<MapIcon className="h-4 w-4" />} label="Lesson path"
+              badge={path?.current ? `L${path.current}` : undefined} />
+            <TabBtn on={tab === "practice"} onClick={() => setTab("practice")} icon={<Dumbbell className="h-4 w-4" />} label="Practice"
+              badge={st?.counts ? String(st.counts.new + st.counts.review) : undefined} />
+            <TabBtn on={tab === "videos"} onClick={() => setTab("videos")} icon={<PlayCircle className="h-4 w-4" />} label="Video quizzes" />
           </div>
 
           {stateError && !st ? (
             <div className="sq-card">
               <div className="sq-empty">
                 <SeanBot mood="sad" size={96} />
-                <p>The quiz server isn't answering yet. If this page is brand new, the server part may still be deploying.</p>
+                <p>The school server isn't answering. Try again in a minute.</p>
               </div>
             </div>
-          ) : loading && !q ? (
-            <div className="sq-card">
-              <div className="sq-empty">
-                <SeanBot mood="think" size={96} />
-                <p>Finding you a good question…</p>
-              </div>
-            </div>
-          ) : !q ? (
-            <div className="sq-card">
-              <div className="sq-empty">
-                <SeanBot mood={counts?.total ? "party" : "sleep"} size={110} />
-                {counts?.total ? (
-                  <>
-                    <p>Every question here is answered. Practise old ones, or ask the SEAN SCHOOL teacher for a new pack.</p>
-                    <button type="button" className="sq-btn" onClick={() => setMode("random")}>
-                      <Shuffle className="h-4 w-4" /> Practise
-                    </button>
-                  </>
-                ) : (
-                  <p>
-                    No questions yet. In the SEAN SCHOOL lesson chat, type <code>QUIZ BOT</code> and the teacher will
-                    send a pack of questions here (some with chart photos).
-                  </p>
-                )}
-              </div>
-            </div>
+          ) : tab === "path" ? (
+            <PathView onBot={bot} />
+          ) : tab === "practice" ? (
+            <PracticeView onBot={bot} lessons={st?.lessons ?? []} />
           ) : (
-            <div className="sq-card" key={q.id}>
-              <div className="sq-meta">
-                <span className="sq-pill">{q.lesson ? `Lesson ${q.lesson}` : "Bonus"}</span>
-                {q.topic && <span className="sq-pill">{q.topic}</span>}
-                <span className={`sq-pill lv-${q.level}`}>{q.level}</span>
-                {q.photo && (
-                  <span className="sq-pill">
-                    <ImageIcon className="h-3 w-3" style={{ display: "inline", verticalAlign: "-2px" }} /> photo
-                  </span>
-                )}
-                {q.was_wrong && <span className="sq-pill is-review">rematch</span>}
-                {practice && !q.was_wrong && <span className="sq-pill">practice</span>}
-              </div>
-
-              <div className="sq-question">{q.question}</div>
-
-              {q.photo && (
-                <img
-                  className="sq-photo"
-                  src={photoUrl(q.photo)}
-                  alt="Chart for this question (click to zoom)"
-                  onClick={() => setLightbox(photoUrl(q.photo!))}
-                />
-              )}
-
-              {q.hint && !result && (
-                <div className="sq-hint">
-                  {showHint ? (
-                    <>Hint: {q.hint}</>
-                  ) : (
-                    <button type="button" onClick={() => setShowHint(true)}>Need a hint?</button>
-                  )}
-                </div>
-              )}
-
-              <div className="sq-options" role="group" aria-label="Answers">
-                {q.options.map((opt, i) => {
-                  const isRight = result && i === result.answer;
-                  const isWrong = result && i === chosen && !result.correct;
-                  const cls = isRight ? " is-right" : isWrong ? " is-wrong" : result ? " is-dim" : "";
-                  return (
-                    <button
-                      key={i}
-                      type="button"
-                      className={`sq-opt${cls}`}
-                      onClick={() => answer(i)}
-                      disabled={Boolean(result) || busy}
-                    >
-                      <span className="sq-letter">{LETTERS[i]}</span>
-                      <span>{opt}</span>
-                      {isRight && <Check className="sq-mark sq-good" />}
-                      {isWrong && <X className="sq-mark" style={{ color: "hsl(var(--destructive))" }} />}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {result && (
-                <>
-                  <div className={`sq-explain${result.correct ? "" : " is-wrong"}`}>
-                    <span className="sq-explain-head" style={{ color: result.correct ? "hsl(var(--accent))" : "hsl(var(--destructive))" }}>
-                      {result.correct ? "Correct" : `Not quite. The answer is ${LETTERS[result.answer]}`}
-                      {result.repeat ? " · repeat (half XP)" : ""}
-                    </span>
-                    {result.explain || "No explanation was given for this one."}
-                  </div>
-                  {result.answer_photo && (
-                    <img
-                      className="sq-photo"
-                      style={{ marginTop: 14 }}
-                      src={photoUrl(result.answer_photo)}
-                      alt="Answer chart (click to zoom)"
-                      onClick={() => setLightbox(photoUrl(result.answer_photo!))}
-                    />
-                  )}
-                  <div className="sq-actions">
-                    <button type="button" className="sq-btn" onClick={next} autoFocus>
-                      Next question <ArrowRight className="h-4 w-4" />
-                    </button>
-                    <span className="sq-keys">Enter = next</span>
-                  </div>
-                </>
-              )}
-              {!result && <div className="sq-actions"><span className="sq-keys">Keys: 1-4 or A-D to answer</span></div>}
-
-              {pop && result && (
-                <span key={pop.k} className={`sq-xp-pop${result.correct ? "" : " is-small"}`}>+{pop.xp} XP</span>
-              )}
-              {burst > 0 && <Confetti key={burst} />}
-              {error && <p className="sq-muted" style={{ marginTop: 10, color: "hsl(var(--destructive))" }}>{error}</p>}
-            </div>
+            <VideosView onBot={bot} />
           )}
         </div>
 
-        {/* ── side: lessons + recent answers ── */}
         <aside className="sq-side">
-          <div className="sq-panel">
-            <h3>Lessons</h3>
-            {lessonOptions.length === 0 && <p className="sq-muted">Questions appear here lesson by lesson.</p>}
-            {lessonOptions.map((l) => (
-              <div className="sq-lesson" key={l.lesson}>
-                <span className="sq-lesson-name">
-                  {l.lesson ? `Lesson ${l.lesson}` : "Bonus"}
-                  {l.topic ? ` · ${l.topic}` : ""}
-                </span>
-                <span className="sq-lesson-num">
-                  {l.answered}/{l.total}
-                  {l.answered ? ` · ${Math.round((l.correct / l.answered) * 100)}%` : ""}
-                </span>
-                <div className="sq-minibar">
-                  <span style={{ width: `${l.total ? Math.round((l.answered / l.total) * 100) : 0}%` }} />
-                </div>
+          {path && path.total > 0 && (
+            <div className="sq-panel">
+              <h3>Course progress</h3>
+              <div className="sq-bigprog">
+                <span className="sq-bigprog-num">{path.passed}</span>
+                <span className="sq-muted">/ {path.total} lessons passed</span>
               </div>
-            ))}
-          </div>
+              <div className="sq-minibar" style={{ marginTop: 8 }}>
+                <span style={{ width: `${Math.round((path.passed / Math.max(1, path.total)) * 100)}%` }} />
+              </div>
+              {path.stages.map((s) => (
+                <div className="sq-lesson" key={s.stage}>
+                  <span className="sq-lesson-name">Stage {s.stage} · {s.title}</span>
+                  <span className="sq-lesson-num">{s.passed}/{s.lessons.length}</span>
+                  <div className="sq-minibar"><span style={{ width: `${Math.round((s.passed / Math.max(1, s.lessons.length)) * 100)}%` }} /></div>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="sq-panel">
             <h3>Recent answers</h3>
             {(st?.recent ?? []).length === 0 && <p className="sq-muted">Nothing yet. Your first answer shows up here.</p>}
@@ -396,9 +92,7 @@ export default function School() {
                 {r.correct ? <Check className="sq-ic sq-good" /> : <X className="sq-ic" style={{ color: "hsl(var(--destructive))" }} />}
                 <div style={{ minWidth: 0 }}>
                   <div className="sq-recent-q">{r.question}</div>
-                  <span className="sq-muted" style={{ fontSize: 11 }}>
-                    {fmtLocal(r.at)} · +{r.xp} XP
-                  </span>
+                  <span className="sq-muted" style={{ fontSize: 11 }}>{fmtLocal(r.at)} · +{r.xp} XP</span>
                   <span className="sq-src">{r.source === "chat" ? "chat" : "dashboard"}</span>
                 </div>
               </div>
@@ -406,53 +100,197 @@ export default function School() {
           </div>
         </aside>
       </div>
-
-      {lightbox && (
-        <div className="sq-lightbox" onClick={() => setLightbox(null)} role="dialog" aria-label="Zoomed chart">
-          <img src={lightbox} alt="Zoomed chart" />
-        </div>
-      )}
     </PageLayout>
   );
 }
 
-function Stat({ icon, value, label }: { icon: React.ReactNode; value: React.ReactNode; label: string }) {
+function TabBtn({ on, onClick, icon, label, badge }: { on: boolean; onClick: () => void; icon: React.ReactNode; label: string; badge?: string }) {
   return (
-    <div className="sq-stat">
-      <div className="sq-stat-top">
-        {icon}
-        <span className="sq-stat-val">{value}</span>
-      </div>
-      <span className="sq-label">{label}</span>
-    </div>
+    <button type="button" role="tab" aria-selected={on} className={`sq-tab${on ? " is-on" : ""}`} onClick={onClick}>
+      {icon}
+      {label}
+      {badge && badge !== "0" ? <span className="sq-chip-count">{badge}</span> : null}
+    </button>
   );
 }
 
-function Confetti() {
-  const bits = useMemo(
-    () =>
-      Array.from({ length: 26 }, (_, i) => {
-        const a = (i / 26) * Math.PI * 2 + Math.random() * 0.4;
-        const d = 120 + Math.random() * 160;
-        return {
-          x: `${Math.cos(a) * d}px`,
-          y: `${Math.sin(a) * d - 60}px`,
-          r: `${Math.round(Math.random() * 720 - 360)}deg`,
-          c: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-          delay: `${Math.random() * 0.12}s`,
-        };
-      }),
-    [],
+// ── the 100-lesson map ─────────────────────────────────────────────────────────
+function PathView({ onBot }: { onBot: (m: BotMood, l: string) => void }) {
+  const [, setLocation] = useLocation();
+  const { data: path, isLoading } = useQuery({ queryKey: ["school-path"], queryFn: () => SchoolApi.path() });
+  const currentStage = useMemo(
+    () => path?.stages.find((s) => s.lessons.some((l) => l.lesson === path.current))?.stage ?? 1,
+    [path],
   );
+  const [open, setOpen] = useState<number | null>(null);
+  const shown = open ?? currentStage;
+
+  useEffect(() => {
+    if (path && path.total === 0) onBot("sleep", "The lessons are on their way. The SEAN SCHOOL teacher is writing them.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path?.total]);
+
+  if (isLoading || !path) {
+    return <div className="sq-card"><div className="sq-empty"><SeanBot mood="think" size={96} /><p>Loading your lesson path…</p></div></div>;
+  }
+  if (path.total === 0) {
+    return (
+      <div className="sq-card">
+        <div className="sq-empty">
+          <SeanBot mood="sleep" size={110} />
+          <p>No lessons on the server yet. They appear here as soon as the teacher pushes the course.</p>
+        </div>
+      </div>
+    );
+  }
+  const cur = path.stages.flatMap((s) => s.lessons).find((l) => l.lesson === path.current);
   return (
-    <div className="sq-confetti" aria-hidden="true">
-      {bits.map((b, i) => (
-        <span
-          key={i}
-          className="sq-bit"
-          style={{ ["--x" as string]: b.x, ["--y" as string]: b.y, ["--r" as string]: b.r, ["--c" as string]: b.c, animationDelay: b.delay }}
-        />
-      ))}
+    <>
+      {cur && (
+        <button type="button" className="sq-continue" onClick={() => setLocation(`/school/lesson/${cur.lesson}`)}>
+          <div>
+            <span className="sq-label">{cur.answered ? "Continue" : "Next up"} · lesson {cur.lesson} of {path.total}</span>
+            <div className="sq-continue-title">{cur.title}</div>
+            <div className="sq-muted" style={{ fontSize: 12.5 }}>{cur.goal}</div>
+          </div>
+          <span className="sq-btn">Open lesson <ArrowRight className="h-4 w-4" /></span>
+        </button>
+      )}
+      {path.stages.map((s) => {
+        const isOpen = shown === s.stage;
+        const locked = s.lessons.every((l) => l.status === "locked");
+        return (
+          <div className={`sq-stage${isOpen ? " is-open" : ""}${locked ? " is-locked" : ""}`} key={s.stage}>
+            <button type="button" className="sq-stage-head" onClick={() => setOpen(isOpen ? -1 : s.stage)} aria-expanded={isOpen}>
+              <span className="sq-stage-num">{s.stage}</span>
+              <span className="sq-stage-text">
+                <span className="sq-stage-title">{s.title}</span>
+                <span className="sq-muted sq-stage-about">{s.about}</span>
+              </span>
+              <span className="sq-diff" title={`Difficulty ${s.stage} of 10`}>
+                {Array.from({ length: 10 }, (_, i) => <i key={i} className={i < s.stage ? "on" : ""} />)}
+              </span>
+              <span className="sq-stage-count">{s.passed}/{s.lessons.length}</span>
+            </button>
+            {isOpen && (
+              <div className="sq-nodes">
+                {s.lessons.map((l) => <Node key={l.lesson} l={l} current={l.lesson === path.current} />)}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function Node({ l, current }: { l: PathLesson; current: boolean }) {
+  const body = (
+    <>
+      <span className={`sq-node-num ${l.status}`}>
+        {l.status === "locked" ? <Lock className="h-3.5 w-3.5" /> : l.status === "passed" ? <Check className="h-4 w-4" /> : l.lesson}
+      </span>
+      <span className="sq-node-text">
+        <span className="sq-node-title">{l.lesson}. {l.title}</span>
+        <span className="sq-node-sub">
+          {l.status === "passed" ? (
+            <span className="sq-stars" aria-label={`${l.stars} stars`}>
+              {[1, 2, 3].map((i) => <Star key={i} className={`h-3 w-3${i <= l.stars ? " on" : ""}`} />)}
+            </span>
+          ) : l.status === "open" ? (
+            l.answered ? `${l.answered}/${l.total} answered · ${Math.round(l.pct * 100)}%` : `${l.minutes} min · ${l.total} questions`
+          ) : (
+            "locked"
+          )}
+        </span>
+      </span>
+    </>
+  );
+  if (l.status === "locked") return <div className="sq-node is-locked" title="Pass the lesson before this one first">{body}</div>;
+  return <Link href={`/school/lesson/${l.lesson}`} className={`sq-node${current ? " is-current" : ""}`}>{body}</Link>;
+}
+
+// ── free practice ─────────────────────────────────────────────────────────────
+function PracticeView({ onBot, lessons }: { onBot: (m: BotMood, l: string) => void; lessons: { lesson: number; topic: string; total: number; answered: number }[] }) {
+  const [mode, setMode] = useState<SchoolMode>("smart");
+  const [lesson, setLesson] = useState(0);
+  const [level, setLevel] = useState("");
+  return (
+    <>
+      <div className="sq-controls">
+        {MODES.map(({ key, label, icon: Icon }) => (
+          <button key={key} type="button" className={`sq-chip${mode === key ? " is-on" : ""}`} onClick={() => setMode(key)} aria-pressed={mode === key}>
+            <Icon className="h-3.5 w-3.5" />
+            {label}
+          </button>
+        ))}
+        <select className="sq-select" value={level} onChange={(e) => setLevel(e.target.value)} aria-label="Difficulty">
+          {LEVELS.map((lv) => <option key={lv} value={lv}>{lv ? lv[0].toUpperCase() + lv.slice(1) : "Any level"}</option>)}
+        </select>
+        <select className="sq-select" value={lesson} onChange={(e) => setLesson(Number(e.target.value))} aria-label="Lesson">
+          <option value={0}>All open lessons</option>
+          {lessons.map((l) => (
+            <option key={l.lesson} value={l.lesson}>
+              {l.lesson ? `Lesson ${l.lesson}` : "Bonus"}{l.topic ? ` · ${l.topic}` : ""} ({l.answered}/{l.total})
+            </option>
+          ))}
+        </select>
+      </div>
+      <QuizRunner source={{ kind: "practice", mode, lesson, level }} onBot={onBot} />
+    </>
+  );
+}
+
+// ── video quizzes (made from YouTube videos by the SEAN SCHOOL teacher) ─────────
+function VideosView({ onBot }: { onBot: (m: BotMood, l: string) => void }) {
+  const { data } = useQuery({ queryKey: ["school-packs"], queryFn: () => SchoolApi.packs(), refetchInterval: 60_000 });
+  const [pack, setPack] = useState<SchoolPack | null>(null);
+  const packs = data?.packs ?? [];
+  if (pack) {
+    return (
+      <>
+        <div className="sq-controls">
+          <button type="button" className="sq-chip" onClick={() => setPack(null)}>← All packs</button>
+          <span className="sq-muted" style={{ fontSize: 13 }}>{pack.title}</span>
+        </div>
+        <QuizRunner source={{ kind: "practice", mode: "smart", pack: pack.pack }} onBot={onBot} />
+      </>
+    );
+  }
+  return (
+    <div className="sq-card">
+      {packs.length === 0 ? (
+        <div className="sq-empty">
+          <SeanBot mood="sleep" size={100} />
+          <p>
+            No video quizzes yet. In the SEAN SCHOOL chat, paste a YouTube link and type <code>VIDEO QUIZ</code>: the teacher
+            turns the video into questions, easy to very hard, and sends them here.
+          </p>
+        </div>
+      ) : (
+        <div className="sq-packs">
+          {packs.map((p) => (
+            <div className="sq-pack" key={p.pack}>
+              <div className="sq-pack-top">
+                <span className="sq-pill">{p.kind === "video" ? "Video" : `Lesson ${p.lesson ?? ""} pack`}</span>
+                <span className="sq-muted" style={{ fontSize: 12 }}>{p.answered}/{p.total} answered{p.answered ? ` · ${Math.round((p.correct / p.answered) * 100)}% right` : ""}</span>
+              </div>
+              <div className="sq-pack-title">{p.title}</div>
+              <div className="sq-pack-levels">
+                {Object.entries(p.levels).map(([lv, n]) => <span key={lv} className={`sq-pill lv-${lv}`}>{n} {lv}</span>)}
+              </div>
+              <div className="sq-actions" style={{ marginTop: 10 }}>
+                <button type="button" className="sq-btn" onClick={() => setPack(p)}>Play <ArrowRight className="h-4 w-4" /></button>
+                {p.url && (
+                  <a className="sq-link" href={p.url} target="_blank" rel="noopener noreferrer">
+                    Watch the video <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

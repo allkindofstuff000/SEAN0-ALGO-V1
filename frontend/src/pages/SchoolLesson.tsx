@@ -1,0 +1,221 @@
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useLocation, useParams } from "wouter";
+import { ArrowLeft, ArrowRight, Lock, Clock, Target, ListChecks, AlertTriangle, BookOpen, Star, RotateCcw, Trophy } from "lucide-react";
+import { PageLayout } from "@/components/layout/PageLayout";
+import { SeanBot, type BotMood } from "@/components/school/SeanBot";
+import { SchoolHero, RichText } from "@/components/school/SchoolHero";
+import { QuizRunner, DataTable, Confetti } from "@/components/school/QuizRunner";
+import { LessonChart } from "@/components/school/LessonChart";
+import "@/components/school/school.css";
+import { SchoolApi, LINES, pick } from "@/lib/school";
+
+export default function SchoolLesson() {
+  const params = useParams<{ n: string }>();
+  const n = Number(params.n ?? 0);
+  const [, setLocation] = useLocation();
+  const qc = useQueryClient();
+  const [mood, setMood] = useState<BotMood>("idle");
+  const [line, setLine] = useState(() => pick(LINES.reading));
+  const [checking, setChecking] = useState(false);
+  const checkRef = useRef<HTMLDivElement>(null);
+  const { data: st } = useQuery({ queryKey: ["school-state"], queryFn: () => SchoolApi.state(), refetchInterval: 30_000 });
+  const { data: L, isLoading, isError } = useQuery({ queryKey: ["school-lesson", n], queryFn: () => SchoolApi.lesson(n), enabled: n > 0 });
+
+  useEffect(() => {
+    setChecking(false);
+    setMood("idle");
+    setLine(pick(LINES.reading));
+    document.querySelector("main")?.scrollTo({ top: 0 });
+  }, [n]);
+  useEffect(() => {
+    if (L?.status === "locked") {
+      setMood("sleep");
+      setLine("This door is still locked. Pass the lesson before it first.");
+    }
+  }, [L?.status]);
+
+  const bot = (m: BotMood, l: string) => {
+    setMood(m);
+    setLine(l);
+  };
+  const startCheck = () => {
+    setChecking(true);
+    setMood("think");
+    setLine("Lesson check time. 80% opens the next lesson. No pressure. (Some pressure.)");
+    setTimeout(() => checkRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
+
+  return (
+    <PageLayout>
+      <div className="sq-page sq-page-lesson">
+        <SchoolHero player={st?.player} mood={mood} line={line} botSize={96} totalLessons={st?.path?.total || undefined} />
+
+        <div className="sq-main">
+          <div className="sq-controls">
+            <Link href="/school" className="sq-chip"><ArrowLeft className="h-3.5 w-3.5" /> Lesson path</Link>
+            {L?.prev && <Link href={`/school/lesson/${L.prev}`} className="sq-chip">← Lesson {L.prev}</Link>}
+            {L?.next && L.next <= (L.unlocked_upto ?? 0) && <Link href={`/school/lesson/${L.next}`} className="sq-chip">Lesson {L.next} →</Link>}
+          </div>
+
+          {isLoading ? (
+            <div className="sq-card"><div className="sq-empty"><SeanBot mood="think" size={96} /><p>Opening the lesson…</p></div></div>
+          ) : isError || !L ? (
+            <div className="sq-card"><div className="sq-empty"><SeanBot mood="sad" size={96} /><p>This lesson isn't on the server yet.</p></div></div>
+          ) : L.status === "locked" ? (
+            <div className="sq-card">
+              <div className="sq-empty">
+                <Lock className="h-8 w-8" style={{ color: "hsl(var(--muted-foreground))" }} />
+                <p><b>Lesson {L.lesson}: {L.title}</b></p>
+                <p>{L.message}</p>
+                <Link href={`/school/lesson/${L.unlocked_upto}`} className="sq-btn">Go to lesson {L.unlocked_upto} <ArrowRight className="h-4 w-4" /></Link>
+              </div>
+            </div>
+          ) : (
+            <>
+              <article className="sq-card sq-lesson-card">
+                <div className="sq-meta">
+                  <span className="sq-pill">Stage {L.stage} · {L.stage_title}</span>
+                  <span className="sq-pill">Lesson {L.lesson}</span>
+                  <span className="sq-pill"><Clock className="sq-inline-ic" /> {L.minutes} min</span>
+                  <span className="sq-diff" title={`Difficulty ${L.difficulty} of 10`}>
+                    {Array.from({ length: 10 }, (_, i) => <i key={i} className={i < L.difficulty ? "on" : ""} />)}
+                  </span>
+                  {L.status === "passed" && (
+                    <span className="sq-pill lv-easy">
+                      passed {[1, 2, 3].map((i) => <Star key={i} className={`sq-inline-ic sq-star${i <= L.progress.stars ? " on" : ""}`} />)}
+                    </span>
+                  )}
+                </div>
+                <h1 className="sq-lesson-title">{L.title}</h1>
+                <div className="sq-goal"><Target className="sq-inline-ic" /> {L.goal}</div>
+                {L.intro && <p className="sq-p sq-intro">{L.intro}</p>}
+
+                {(L.sections ?? []).map((s, i) => (
+                  <section className="sq-section" key={i}>
+                    <h2>{s.title}</h2>
+                    <RichText text={s.text} />
+                  </section>
+                ))}
+
+                {L.example && (
+                  <section className="sq-section sq-example">
+                    <h2>{L.example.title}</h2>
+                    {L.example.text && <p className="sq-p">{L.example.text}</p>}
+                    {L.example.chart && <LessonChart chart={L.example.chart} height={340} />}
+                    {L.example.table && <DataTable table={L.example.table} />}
+                    <ol className="sq-steps">
+                      {L.example.steps.map((s, i) => <li key={i}>{s}</li>)}
+                    </ol>
+                  </section>
+                )}
+
+                <div className="sq-twocol">
+                  {(L.rules ?? []).length > 0 && (
+                    <section className="sq-box">
+                      <h3><ListChecks className="sq-inline-ic" /> Rules to remember</h3>
+                      <ul className="sq-ul">{L.rules!.map((r, i) => <li key={i}>{r}</li>)}</ul>
+                    </section>
+                  )}
+                  {(L.mistakes ?? []).length > 0 && (
+                    <section className="sq-box">
+                      <h3><AlertTriangle className="sq-inline-ic" /> Common mistakes</h3>
+                      <ul className="sq-ul">{L.mistakes!.map((r, i) => <li key={i}>{r}</li>)}</ul>
+                    </section>
+                  )}
+                </div>
+
+                {(L.words ?? []).length > 0 && (
+                  <section className="sq-box">
+                    <h3><BookOpen className="sq-inline-ic" /> New words</h3>
+                    <dl className="sq-words">
+                      {L.words!.map((w, i) => (
+                        <div key={i}><dt>{w.word}</dt><dd>{w.means}</dd></div>
+                      ))}
+                    </dl>
+                  </section>
+                )}
+
+                {L.one_line && <div className="sq-oneline"><span className="sq-label">In one line</span>{L.one_line}</div>}
+
+                {!checking && (
+                  <div className="sq-checkbar">
+                    <div>
+                      <div className="sq-checkbar-title">Lesson check · {L.progress.total} questions</div>
+                      <div className="sq-muted" style={{ fontSize: 12.5 }}>
+                        {L.progress.answered
+                          ? `${L.progress.answered}/${L.progress.total} answered · ${Math.round(L.progress.pct * 100)}% right now · need 80%`
+                          : "Get 80% or more to pass and unlock the next lesson. Wrong ones can be retried."}
+                      </div>
+                    </div>
+                    <button type="button" className="sq-btn" onClick={startCheck}>
+                      {L.status === "passed" ? "Practise the check again" : L.progress.answered ? "Continue the check" : "Start the lesson check"}
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+              </article>
+
+              {checking && (
+                <div ref={checkRef} className="sq-checkzone">
+                  <QuizRunner
+                    source={{ kind: "check", lesson: L.lesson }}
+                    onBot={bot}
+                    renderDone={({ progress, award, retry }) => {
+                      const passed = progress?.passed || Boolean(award);
+                      const pct = Math.round((progress?.pct ?? 0) * 100);
+                      const stars = award?.stars ?? progress?.stars ?? 0;
+                      const next = award?.next_lesson ?? L.next;
+                      return (
+                        <div className="sq-card sq-result">
+                          {award && <Confetti />}
+                          <SeanBot mood={passed ? "party" : "think"} size={110} />
+                          {passed ? (
+                            <>
+                              <div className="sq-result-title"><Trophy className="sq-inline-ic sq-gold" /> Lesson {L.lesson} passed!</div>
+                              <div className="sq-stars sq-stars-big">
+                                {[1, 2, 3].map((i) => <Star key={i} className={`h-7 w-7${i <= stars ? " on" : ""}`} />)}
+                              </div>
+                              <p className="sq-muted">
+                                {pct}% right{award ? ` · +${award.bonus_xp} bonus XP` : ""}. Stars come from your FIRST try:
+                                95%+ = 3 stars, 80%+ = 2, otherwise 1.
+                              </p>
+                              <div className="sq-actions" style={{ justifyContent: "center" }}>
+                                {next ? (
+                                  <button type="button" className="sq-btn" onClick={() => { qc.invalidateQueries({ queryKey: ["school-path"] }); setLocation(`/school/lesson/${next}`); }}>
+                                    Next: lesson {next} <ArrowRight className="h-4 w-4" />
+                                  </button>
+                                ) : (
+                                  <Link href="/school" className="sq-btn">Back to the path <ArrowRight className="h-4 w-4" /></Link>
+                                )}
+                                <button type="button" className="sq-chip" onClick={retry}><RotateCcw className="h-3.5 w-3.5" /> Practise again</button>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="sq-result-title">{pct}% right · you need 80%</div>
+                              <p className="sq-muted">
+                                {progress ? `${progress.correct} of ${progress.total} right.` : ""} Read the explanations, look at the lesson
+                                again if you want, then retry the ones you missed. Only the misses come back.
+                              </p>
+                              <div className="sq-actions" style={{ justifyContent: "center" }}>
+                                <button type="button" className="sq-btn" onClick={retry}><RotateCcw className="h-4 w-4" /> Retry the misses</button>
+                                <button type="button" className="sq-chip" onClick={() => { setChecking(false); document.querySelector("main")?.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                                  Read the lesson again
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    }}
+                  />
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </PageLayout>
+  );
+}
