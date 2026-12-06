@@ -3,6 +3,7 @@ import { Activity, Crosshair } from "lucide-react";
 import { clsx } from "clsx";
 import { usePlans } from "@/hooks/use-trading-data";
 import { toUtcDate } from "@/lib/tz";
+import { SeanBot } from "@/components/school/SeanBot";
 
 const ACTIVE_PLAN = new Set(["WAITING", "CONFIRMED", "SIGNAL_SENT", "ORDER_PLACED"]);
 
@@ -73,6 +74,22 @@ export function TopNav() {
                 {activeCount}
               </span>
             )}
+          </Link>
+        </div>
+
+        {/* SEAN SCHOOL quiz bot */}
+        <div className="shrink-0">
+          <Link
+            href="/school"
+            className={clsx(
+              "flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-bold uppercase transition-all duration-200",
+              location === "/school"
+                ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                : "border-border text-muted-foreground hover:text-foreground hover:bg-secondary/50",
+            )}
+          >
+            <SeanBot mood={location === "/school" ? "happy" : "idle"} size={22} title="SEAN SCHOOL" />
+            SCHOOL
           </Link>
         </div>
 

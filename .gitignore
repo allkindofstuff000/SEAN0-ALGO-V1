@@ -47,6 +47,7 @@ web/static-old-*/
 **/settings.local.json
 state_*.txt
 state_*.json
+school_photos/
 state_*.tmp
 pending_signals*.jsonl
 .bridgespace/

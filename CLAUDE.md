@@ -86,6 +86,23 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   (research/smc_sweep/RESULTS.md section 4); the owner judges each alert. ~5 alerts/week.
 - `smcAlert` in `/api/bot/status`, `/api/bot/smc-alert/{start|stop}`, card on Live Bot.
 
+## SEAN SCHOOL quiz bot (dashboard page /school, added 2026-12-07)
+- Learning game for the owner: a little SEAN bot (`components/school/SeanBot.tsx`, SVG, moods idle/think/happy/sad/
+  party/sleep) asks MCQs with XP, levels + funny titles, combo, Dhaka day streak and spaced review of wrong answers.
+  Page `pages/School.tsx` (keys 1-4 / A-D, Enter = next), floating launcher `components/school/BotLauncher.tsx` on every
+  page (badge = new + review count), SCHOOL link after MY PLANS. Styles in `components/school/school.css` (own `sb-*` /
+  `sq-*` classes, because index.css is frozen). API client `lib/school.ts`.
+- Backend `web/school.py` (APIRouter, registered in web_server.py before the SPA catch-all, inside try/except).
+  Public: `GET /api/school/state`, `GET /api/school/next?mode=smart|new|review|random&lesson=`, `POST /api/school/answer`
+  `{id, choice, source, ms}`, `GET /api/school/photo/{name}`. Keyed (header `X-School-Key` = env `SCHOOL_KEY` in .env):
+  `POST /api/school/questions`, `POST /api/school/photo`, `GET /api/school/answers`, `POST /api/school/questions/{id}/
+  retire|purge`. Storage `/opt/sean0algo/state_school.json` + `/opt/sean0algo/school_photos/` (back these up too).
+- Questions are WRITTEN by the separate SEAN SCHOOL session (`C:\Users\ALGO\Desktop\SEAN-SCHOOL`, its CLAUDE.md §4d) and
+  pushed with `SEAN-SCHOOL/tools/quizbot.py push`; the key lives in `SEAN-SCHOOL/.quizbot_key` (never print it).
+  Any session can play in chat: `python ../SEAN-SCHOOL/tools/quizbot.py next`, then `... answer <id> <letter>`
+  (source "chat", same XP). The page is public like the rest of the dashboard (anyone with the URL could answer);
+  only Bookmap/CME photos are banned from it.
+
 ## Operations state and robustness pass (2026-11-08)
 - **Live 30-day scorecard drove config changes:** BTC and SOL RSI EMA are **PAUSED** via the
   dashboard/API (`bot_state` = stopped; units stay enabled, so a reboot restarts them — stop again
@@ -151,7 +168,7 @@ $//'` before tarring; ship `core/__init__.py` so staged imports work; run import
   (Signal History reads this)
 
 ## Frontend layout
-Routes: `/` & `/live-bot` → `LiveBot`; `/rsi-ema` → `RsiEma`; `/vwap-st` → `VwapSt`.
+Routes: `/` & `/live-bot` → `LiveBot`; `/rsi-ema` → `RsiEma`; `/vwap-st` → `VwapSt`; `/school` → `School` (quiz bot).
 **Styling gotcha:** there is NO Tailwind compiler in `frontend/` (vite.config.ts has only the React plugin). `src/index.css` is a frozen, pre-built Tailwind v4 file from the Replit era, so a class that is not already in it does nothing. New utilities go hand-written into `src/extra-utilities.css` (imported in main.tsx); check with the class diff before relying on a class. The page shell scrolls (`main` is `overflow-y-auto`) and each strategy page's tab area has `min-h-[480px]`.
 
 Both strategy pages share the same shape: a **Backtest** tab (config sliders +

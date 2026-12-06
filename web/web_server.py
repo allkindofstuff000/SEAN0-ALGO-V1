@@ -3337,6 +3337,13 @@ async def rsi_eth_optimizer_status():
     return {"status": "idle"}
 
 
+# SEAN SCHOOL quiz bot (/api/school/*, page /school). Must be registered before the SPA catch-all.
+try:
+    from web.school import router as _school_router
+    app.include_router(_school_router)
+except Exception as _school_exc:  # noqa: BLE001
+    LOGGER.warning("[SCHOOL] quiz bot not loaded: %s", _school_exc)
+
 # Serve compiled React/Vite assets
 app.mount("/assets", StaticFiles(directory=str(STATIC_DIR / "assets")), name="assets")
 

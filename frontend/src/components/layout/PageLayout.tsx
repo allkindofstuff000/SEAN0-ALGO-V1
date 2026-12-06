@@ -1,5 +1,6 @@
 import { ReactNode } from "react";
 import { TopNav } from "./TopNav";
+import { BotLauncher } from "@/components/school/BotLauncher";
 
 interface PageLayoutProps {
   children: ReactNode;
@@ -12,6 +13,7 @@ export function PageLayout({ children }: PageLayoutProps) {
       <main className="flex-1 flex flex-col min-h-0 overflow-y-auto pb-safe">
         {children}
       </main>
+      <BotLauncher />
     </div>
   );
 }

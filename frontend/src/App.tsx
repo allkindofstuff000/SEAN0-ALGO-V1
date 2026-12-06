@@ -17,6 +17,7 @@ const Charts = lazy(() => import("./pages/Charts"));
 const NyOrb = lazy(() => import("./pages/NyOrb"));
 const OrbCfd = lazy(() => import("./pages/OrbCfd"));
 const Plans = lazy(() => import("./pages/Plans"));
+const School = lazy(() => import("./pages/School"));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -43,6 +44,7 @@ function Router() {
       <Route path="/orb-oil">{() => <OrbCfd market="OIL" />}</Route>
       <Route path="/macd-gold" component={MacdGold} />
       <Route path="/plans" component={Plans} />
+      <Route path="/school" component={School} />
       <Route component={NotFound} />
     </Switch>
   );
