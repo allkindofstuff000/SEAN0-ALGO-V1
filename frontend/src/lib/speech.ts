@@ -1,0 +1,277 @@
+// SEAN bot voice: the browser's own text-to-speech (Web Speech API, no server, works for every lesson), trading-word
+// pronunciation, word-by-word timing for the highlight, and little bot sound effects (Web Audio beeps).
+
+export type Tok = { t: string; bold: boolean; s: number; e: number }; // shown word + its span in the spoken text
+export type SpokenLine = { toks: Tok[]; speak: string };
+
+export const canSpeak = typeof window !== "undefined" && "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+
+// how SEAN says trading words (the screen keeps the short form)
+const SAY: Record<string, string> = {
+  XAUUSD: "X A U U S D", XAU: "X A U", USD: "U S D", BD: "Bangladesh time", UTC: "U T C", NY: "New York",
+  CHoCH: "change of character", CHoCHs: "changes of character", BOS: "B O S", MSS: "M S S",
+  FVG: "F V G", FVGs: "F V Gs", OB: "O B", OBs: "O Bs", BSL: "buy side liquidity", SSL: "sell side liquidity",
+  EQH: "equal highs", EQL: "equal lows", EQHs: "equal highs", EQLs: "equal lows", ERL: "E R L", IRL: "I R L",
+  SMC: "S M C", ICT: "I C T", OTE: "O T E", ATR: "A T R", POC: "P O C", VAH: "V A H", VAL: "V A L",
+  VWAP: "vee wap", AVWAP: "anchored vee wap", CVD: "C V D", HTF: "higher time frame", LTF: "lower time frame",
+  RR: "risk to reward", "R:R": "risk to reward", PDH: "previous day high", PDL: "previous day low",
+  PWH: "previous week high", PWL: "previous week low", SL: "stop loss", TP: "take profit", TP1: "take profit 1",
+  TP2: "take profit 2", BTC: "B T C", ETH: "E T H", NAS100: "NASDAQ 100", GC: "G C", CME: "C M E", MT5: "M T 5",
+  OANDA: "Oanda", SEAN: "Sean", ALGO: "Algo", PA: "price action", "R": "R", PD: "P D", DOL: "draw on liquidity",
+  D1: "daily", W1: "weekly", MN: "monthly", "vs": "versus", "e.g.": "for example", "i.e.": "that is", "etc.": "and so on",
+};
+
+function spokenWord(w: string): string {
+  const m = w.match(/^([("“‘'[]*)(.*?)([)"”’'\].,;:!?]*)$/);
+  const pre = m ? m[1] : "";
+  let core = m ? m[2] : w;
+  const post = m ? m[3] : "";
+  if (SAY[core] != null) core = SAY[core];
+  else if (SAY[core + post] != null) return SAY[core + post];
+  else if (/^\d:\d(\.\d+)?$/.test(core)) core = core.replace(":", " to ");
+  else if (/^-?\d+(\.\d+)?R$/.test(core)) core = `${core.slice(0, -1)} R`;
+  else if (/^[MH]\d{1,3}$/.test(core)) core = `${core[0]} ${core.slice(1)}`;
+  else if (/^[A-Z]{2,5}s$/.test(core) && SAY[core.slice(0, -1)]) core = `${SAY[core.slice(0, -1)]}s`;
+  core = core
+    .replace(/->|→/g, " then ").replace(/≥/g, " at least ").replace(/≤/g, " at most ").replace(/^~/, "about ")
+    .replace(/&/g, " and ").replace(/\*\*/g, "");
+  return `${pre.replace(/["“‘'[]/g, "")}${core}${post.replace(/["”’'\]]/g, "")}`;
+}
+
+/** Split "text with **bold** words" into shown words. */
+export function parseMarked(text: string): { t: string; bold: boolean }[] {
+  const out: { t: string; bold: boolean }[] = [];
+  (text || "").split(/(\*\*[^*]+\*\*)/g).forEach((part) => {
+    if (!part) return;
+    const bold = part.length > 4 && part.startsWith("**") && part.endsWith("**");
+    (bold ? part.slice(2, -2) : part).split(/\s+/).filter(Boolean).forEach((t) => out.push({ t, bold }));
+  });
+  return out;
+}
+
+/** One line SEAN says. `prefix` is spoken but not shown (e.g. "Rule 2."). */
+export function buildLine(text: string, prefix = ""): SpokenLine {
+  let speak = prefix ? parseMarked(prefix).map((k) => spokenWord(k.t)).join(" ") : "";
+  const toks = parseMarked(text).map((k) => {
+    const sp = spokenWord(k.t);
+    if (speak) speak += " ";
+    const s = speak.length;
+    speak += sp;
+    return { ...k, s, e: speak.length };
+  });
+  return { toks, speak };
+}
+
+/** Sentences of a paragraph ("3794.59" and "e.g." stay whole). */
+export function sentences(text: string): string[] {
+  return (text || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"“(*$])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function tokAt(line: SpokenLine, ci: number): number {
+  if (!line.toks.length || ci < line.toks[0].s) return -1;
+  for (let i = line.toks.length - 1; i >= 0; i--) if (ci >= line.toks[i].s) return i;
+  return 0;
+}
+
+export function estimateMs(line: SpokenLine, rate: number): number {
+  return Math.round(((line.speak.length / 14.5) * 1000) / Math.max(0.5, rate) + 300);
+}
+
+// ── preferences ──────────────────────────────────────────────────────────────────────────────────────────────────
+export type VoiceStyle = "bot" | "deep" | "natural";
+export type VoicePrefs = { voice: string; rate: number; style: VoiceStyle; beeps: boolean };
+export const PITCH: Record<VoiceStyle, number> = { bot: 1.3, deep: 0.7, natural: 1 };
+const PREFS_KEY = "school-voice";
+
+export function loadPrefs(): VoicePrefs {
+  const d: VoicePrefs = { voice: "", rate: 1, style: "bot", beeps: true };
+  try {
+    return { ...d, ...JSON.parse(localStorage.getItem(PREFS_KEY) || "{}") };
+  } catch {
+    return d;
+  }
+}
+export function savePrefs(p: VoicePrefs) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(p));
+  } catch {
+    /* private mode */
+  }
+}
+
+const RANK = [
+  /Microsoft (Andrew|Brian|Guy|Aria|Jenny|Ava|Emma|Christopher|Eric|Steffan|Roger).*Natural/i,
+  /Natural/i,
+  /Google US English/i,
+  /Google UK English Male/i,
+  /Google UK English/i,
+  /Microsoft (Mark|David|Zira)/i,
+  /Samantha|Daniel|Alex|Karen/i,
+];
+export function sortVoices(list: SpeechSynthesisVoice[]): SpeechSynthesisVoice[] {
+  const en = list.filter((v) => /^en([-_]|$)/i.test(v.lang));
+  const score = (v: SpeechSynthesisVoice) => {
+    const i = RANK.findIndex((r) => r.test(v.name));
+    return (i < 0 ? 50 : i) + (/^en[-_]US/i.test(v.lang) ? 0 : 0.5);
+  };
+  return en.sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name));
+}
+export const shortVoiceName = (n: string) =>
+  n.replace(/^Microsoft\s+/i, "").replace(/\s+Online \(Natural\)/i, " (natural)").replace(/\s+-\s+English.*$/i, "").replace(/^Google\s+/i, "Google ");
+
+// ── the speaker ──────────────────────────────────────────────────────────────────────────────────────────────────
+type SayOpts = {
+  voice?: SpeechSynthesisVoice | null;
+  rate: number;
+  pitch: number;
+  onWord: (i: number) => void;
+  onEnd: () => void;
+};
+
+/** Says one line at a time. Word highlight follows the voice's word events, or a timer when the voice has none. */
+export class LineSpeaker {
+  private token = 0;
+  private timers: number[] = [];
+
+  private clear() {
+    this.timers.forEach((t) => window.clearTimeout(t));
+    this.timers = [];
+  }
+
+  stop() {
+    this.token++;
+    this.clear();
+    if (canSpeak) window.speechSynthesis.cancel();
+  }
+
+  /** Call inside a click: browsers (iOS) only allow speech that starts from a user tap. */
+  static unlock() {
+    if (!canSpeak) return;
+    try {
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      window.speechSynthesis.speak(u);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  say(line: SpokenLine, o: SayOpts) {
+    this.stop();
+    const my = ++this.token;
+    const est = estimateMs(line, o.rate);
+    let gotWord = false;
+    let ended = false;
+    const live = () => my === this.token && !ended;
+    const later = (fn: () => void, ms: number) => this.timers.push(window.setTimeout(() => live() && fn(), ms));
+    const finish = () => {
+      if (!live()) return;
+      ended = true;
+      this.clear();
+      o.onWord(line.toks.length);
+      o.onEnd();
+    };
+    // timed highlight: weight each word by how long it is to say
+    const timed = (total: number) => {
+      const w = line.toks.map((k) => Math.max(2, k.e - k.s) + 1.5);
+      const sum = w.reduce((a, b) => a + b, 0) || 1;
+      const head = line.toks.length ? (line.toks[0].s / Math.max(1, line.speak.length)) * total : 0;
+      let acc = head;
+      line.toks.forEach((_, i) => {
+        later(() => { if (!gotWord) o.onWord(i); }, acc);
+        acc += (w[i] / sum) * (total - head);
+      });
+    };
+
+    if (!canSpeak || !o.voice) {
+      o.onWord(-1);
+      timed(est);
+      later(finish, est + 150);
+      return;
+    }
+    const synth = window.speechSynthesis;
+    const u = new SpeechSynthesisUtterance(line.speak);
+    u.voice = o.voice;
+    u.lang = o.voice.lang;
+    u.rate = o.rate;
+    u.pitch = o.pitch;
+    let started = false;
+    u.onstart = () => {
+      if (!live()) return;
+      started = true;
+      o.onWord(-1);
+      later(() => { if (!gotWord) timed(Math.max(400, est - 450)); }, 450);
+    };
+    u.onboundary = (e) => {
+      if (!live() || (e.name && e.name !== "word")) return;
+      gotWord = true;
+      o.onWord(tokAt(line, e.charIndex));
+    };
+    u.onend = () => finish();
+    u.onerror = (e) => {
+      if (e.error === "interrupted" || e.error === "canceled") return;
+      finish();
+    };
+    // speech that never starts (blocked / no audio): carry on silently with the timed highlight
+    later(() => {
+      if (started) return;
+      synth.cancel();
+      o.onWord(-1);
+      timed(est);
+      later(finish, est + 150);
+    }, 2600);
+    later(finish, est * 2.2 + 4000); // watchdog: some engines never fire onend
+    later(() => {
+      if (synth.paused) synth.resume();
+      synth.speak(u);
+    }, 60);
+  }
+}
+
+// ── bot sound effects ───────────────────────────────────────────────────────────────────────────────────────────
+let ctx: AudioContext | null = null;
+function audio(): AudioContext | null {
+  try {
+    if (!ctx) {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return null;
+      ctx = new AC();
+    }
+    if (ctx.state === "suspended") void ctx.resume();
+    return ctx;
+  } catch {
+    return null;
+  }
+}
+
+const TUNES: Record<string, { f: number; at: number; d: number; type: OscillatorType }[]> = {
+  boot: [{ f: 523, at: 0, d: 0.07, type: "square" }, { f: 784, at: 0.08, d: 0.07, type: "square" }, { f: 1047, at: 0.16, d: 0.12, type: "square" }],
+  blip: [{ f: 880, at: 0, d: 0.05, type: "square" }, { f: 1320, at: 0.055, d: 0.06, type: "square" }],
+  pop: [{ f: 740, at: 0, d: 0.045, type: "triangle" }],
+  ding: [{ f: 1047, at: 0, d: 0.14, type: "sine" }, { f: 1568, at: 0.11, d: 0.3, type: "sine" }],
+  done: [{ f: 523, at: 0, d: 0.1, type: "square" }, { f: 659, at: 0.1, d: 0.1, type: "square" }, { f: 784, at: 0.2, d: 0.1, type: "square" }, { f: 1047, at: 0.3, d: 0.32, type: "square" }],
+};
+export type Beep = keyof typeof TUNES;
+
+export function beep(kind: Beep, volume = 0.045) {
+  const ac = audio();
+  if (!ac) return;
+  const t0 = ac.currentTime + 0.01;
+  for (const n of TUNES[kind] ?? []) {
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = n.type;
+    o.frequency.setValueAtTime(n.f, t0 + n.at);
+    g.gain.setValueAtTime(0, t0 + n.at);
+    g.gain.linearRampToValueAtTime(volume, t0 + n.at + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + n.at + n.d);
+    o.connect(g).connect(ac.destination);
+    o.start(t0 + n.at);
+    o.stop(t0 + n.at + n.d + 0.02);
+  }
+}

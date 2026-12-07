@@ -127,6 +127,14 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   questions as chat bubbles. `/state` and `/path` players carry `game: {level, total, done}` (level = first open,
   unpassed lesson). Hero shows game level ring + XP **Rank** (the 30 titles). Tabs: Level map, SEAN chat, Practice,
   Video quizzes. Styles at the end of `school.css` (`gm-*`, `lc-*`, `ch-*`, all with reduced-motion fallbacks).
+- **v4 Listen mode (2026-12-07):** the lesson page opens in "Listen with SEAN" (toggle "Read it myself", saved in
+  localStorage `school-lesson-mode`). `components/school/LessonPlayer.tsx` turns any lesson JSON into parts (title+goal+
+  intro, each section, example with its chart + step cards, rules, mistakes, word flashcards, one line, challenge) and the
+  bot reads them line by line with the browser's own voice (`lib/speech.ts`: Web Speech API, no server/audio files,
+  trading-word pronunciation map `SAY`, word highlight from boundary events or a timer fallback, Web Audio beeps).
+  `SeanBot talking` = moving mouth. Controls: play/pause, line / part skip (Space, ←/→, Shift+←/→), speed 0.75-1.5x,
+  voice style (bot / deep / natural = pitch), voice pick (Edge has the natural voices), beeps; resume point saved per
+  lesson (`school-listen-<n>`). `SpeakButton.tsx` = "Listen" on every quiz question. Nothing to push for new lessons.
 
 ## Operations state and robustness pass (2026-11-08)
 - **Live 30-day scorecard drove config changes:** BTC and SOL RSI EMA are **PAUSED** via the

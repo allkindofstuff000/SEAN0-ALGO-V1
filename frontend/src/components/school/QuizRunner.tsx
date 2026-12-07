@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, X, ArrowRight, Image as ImageIcon, CandlestickChart, Table2, PlayCircle } from "lucide-react";
 import { SeanBot, type BotMood } from "@/components/school/SeanBot";
 import { LessonChart } from "@/components/school/LessonChart";
+import { SpeakButton } from "@/components/school/SpeakButton";
 import {
   SchoolApi, LINES, LETTERS, pick, photoUrl,
   type QuizSource, type SchoolQuestion, type SchoolAnswerResult, type LessonProgress, type LessonAward, type SchoolTable,
@@ -222,6 +223,7 @@ export function QuizRunner({ source, onBot, renderDone, empty }: Props) {
         {q.table && <span className="sq-pill"><Table2 className="sq-inline-ic" /> numbers</span>}
         {q.was_wrong && <span className="sq-pill is-review">rematch</span>}
         {practice && !q.was_wrong && <span className="sq-pill">practice</span>}
+        <SpeakButton text={`${q.question} ${q.options.map((o, i) => `${LETTERS[i]}: ${o}.`).join(" ")}`} />
       </div>
 
       <div className="sq-question">{q.question}</div>

@@ -3,10 +3,12 @@ import "./school.css";
 export type BotMood = "idle" | "think" | "happy" | "sad" | "party" | "sleep";
 
 /** The little SEAN ALGO bot: gold-framed robot with a candlestick chest. Pure SVG + CSS animation. */
-export function SeanBot({ mood = "idle", size = 120, title = "SEAN bot" }: { mood?: BotMood; size?: number; title?: string }) {
+export function SeanBot({ mood = "idle", size = 120, title = "SEAN bot", talking = false }: {
+  mood?: BotMood; size?: number; title?: string; talking?: boolean;
+}) {
   return (
     <svg
-      className={`sb-svg sb-mood-${mood}`}
+      className={`sb-svg sb-mood-${mood}${talking ? " sb-talking" : ""}`}
       width={size}
       height={size}
       viewBox="0 0 120 120"
@@ -23,7 +25,7 @@ export function SeanBot({ mood = "idle", size = 120, title = "SEAN bot" }: { moo
         {/* head */}
         <rect x="22" y="21" width="76" height="58" rx="18" className="sb-shell" />
         <rect x="31" y="31" width="58" height="38" rx="11" className="sb-screen" />
-        <Face mood={mood} />
+        <Face mood={mood} talking={talking} />
         {/* neck + body */}
         <rect x="53" y="79" width="14" height="5" rx="2" className="sb-gold" />
         <rect x="35" y="84" width="50" height="30" rx="11" className="sb-shell" />
@@ -64,7 +66,28 @@ export function SeanBot({ mood = "idle", size = 120, title = "SEAN bot" }: { moo
   );
 }
 
-function Face({ mood }: { mood: BotMood }) {
+function Face({ mood, talking }: { mood: BotMood; talking?: boolean }) {
+  // talking: the screen face with a mouth that opens and closes (CSS), eyes stay friendly
+  if (talking && mood !== "sad" && mood !== "sleep") {
+    return (
+      <g>
+        {mood === "happy" || mood === "party" ? (
+          <>
+            <path d="M40 50 Q46 42 52 50" className="sb-eye-line" />
+            <path d="M68 50 Q74 42 80 50" className="sb-eye-line" />
+          </>
+        ) : (
+          <g className="sb-eyes">
+            <rect x="41" y="40" width="10" height="12" rx="4" className="sb-eye" />
+            <rect x="69" y="40" width="10" height="12" rx="4" className="sb-eye" />
+          </g>
+        )}
+        <circle cx="38" cy="58" r="3" className="sb-cheek" />
+        <circle cx="82" cy="58" r="3" className="sb-cheek" />
+        <ellipse cx="60" cy="60" rx="8" ry="5" className="sb-mouth-talk" />
+      </g>
+    );
+  }
   switch (mood) {
     case "happy":
     case "party":

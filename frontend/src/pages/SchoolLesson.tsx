@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "wouter";
-import { ArrowLeft, ArrowRight, Lock, Clock, Target, ListChecks, AlertTriangle, BookOpen, Star, RotateCcw, Trophy } from "lucide-react";
+import { ArrowLeft, ArrowRight, Lock, Clock, Target, ListChecks, AlertTriangle, BookOpen, Star, RotateCcw, Trophy, Headphones } from "lucide-react";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { SeanBot, type BotMood } from "@/components/school/SeanBot";
 import { SchoolHero, RichText } from "@/components/school/SchoolHero";
 import { QuizRunner, DataTable, Confetti } from "@/components/school/QuizRunner";
 import { LessonChart } from "@/components/school/LessonChart";
 import { LevelComplete } from "@/components/school/LevelComplete";
+import { LessonPlayer } from "@/components/school/LessonPlayer";
 import "@/components/school/school.css";
 import { SchoolApi, LINES, pick, WORLDS, worldOf, type LessonAward } from "@/lib/school";
 
@@ -19,6 +20,11 @@ export default function SchoolLesson() {
   const [mood, setMood] = useState<BotMood>("idle");
   const [line, setLine] = useState(() => pick(LINES.reading));
   const [checking, setChecking] = useState(false);
+  const [mode, setModeState] = useState<"listen" | "read">(() => (localStorage.getItem("school-lesson-mode") === "read" ? "read" : "listen"));
+  const setMode = (m: "listen" | "read") => {
+    setModeState(m);
+    localStorage.setItem("school-lesson-mode", m);
+  };
   const [celebrate, setCelebrate] = useState<{ award: LessonAward; pct: number; retry: () => void } | null>(null);
   const shownAward = useRef<number | null>(null);
   const { data: path } = useQuery({ queryKey: ["school-path"], queryFn: () => SchoolApi.path() });
@@ -92,6 +98,17 @@ export default function SchoolLesson() {
                     </span>
                   )}
                 </div>
+                <div className="lp-mode" role="tablist" aria-label="How to learn this level">
+                  <button type="button" role="tab" aria-selected={mode === "listen"} className={`lp-mode-btn${mode === "listen" ? " is-on" : ""}`} onClick={() => setMode("listen")}>
+                    <Headphones className="h-4 w-4" /> Listen with SEAN
+                  </button>
+                  <button type="button" role="tab" aria-selected={mode === "read"} className={`lp-mode-btn${mode === "read" ? " is-on" : ""}`} onClick={() => setMode("read")}>
+                    <BookOpen className="h-4 w-4" /> Read it myself
+                  </button>
+                </div>
+                {mode === "listen" ? (
+                  <LessonPlayer key={L.lesson} lesson={L} onStartCheck={startCheck} onBot={bot} active={!checking && !celebrate} />
+                ) : (<>
                 <h1 className="sq-lesson-title">{L.title}</h1>
                 <div className="sq-goal"><Target className="sq-inline-ic" /> {L.goal}</div>
                 {L.intro && <p className="sq-p sq-intro">{L.intro}</p>}
@@ -142,6 +159,7 @@ export default function SchoolLesson() {
                 )}
 
                 {L.one_line && <div className="sq-oneline"><span className="sq-label">In one line</span>{L.one_line}</div>}
+                </>)}
 
                 {!checking && (
                   <div className="sq-checkbar">
