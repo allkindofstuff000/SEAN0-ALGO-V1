@@ -1154,3 +1154,10 @@ a.sq-node:hover { border-color: hsl(var(--primary) / 0.7); transform: translateY
 
 /* quiz answer sounds toggle (next to Listen) */
 .sq-sfx.is-off { opacity: 0.6; }
+
+/* homework first: a level's challenge waits for the earlier homework */
+.sq-checkbar.hw-gate { border-color: hsl(39 95% 55% / 0.55); background: hsl(39 95% 55% / 0.07); }
+.hw-gate-card { border-color: hsl(39 95% 55% / 0.6) !important; }
+.hw-gate-note { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; padding: 8px 12px; font-size: 12.5px;
+  border: 1px solid hsl(39 95% 55% / 0.45); border-radius: 10px; background: hsl(39 95% 55% / 0.06); color: hsl(var(--muted-foreground)); }
+.hw-gate-note a { color: hsl(39 95% 60%); font-weight: 600; }

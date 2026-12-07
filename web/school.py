@@ -280,18 +280,25 @@ def _maybe_pass(n: int) -> dict[str, Any] | None:
             "next_lesson": n + 1 if (n + 1) in S.lessons else None}
 
 
-def _allowed(q: dict[str, Any], upto: int) -> bool:
-    """Practice only draws from unlocked lessons; video packs and general questions are always open."""
+def _allowed(q: dict[str, Any], upto: int, gate: int | None = None) -> bool:
+    """Practice only draws from unlocked lessons; video packs and general questions are always open.
+    gate = the first level whose homework is still not handed in: questions of a level after it that is not
+    passed yet stay closed (homework first)."""
     if q.get("retired"):
         return False
     if str(q.get("pack") or "").startswith("video"):
         return True
-    return not q.get("lesson") or int(q["lesson"]) <= upto
+    if not q.get("lesson"):
+        return True
+    n = int(q["lesson"])
+    if n > upto:
+        return False
+    return not (gate is not None and n > gate and str(n) not in _passed())
 
 
 def _counts(lesson: int = 0) -> dict[str, int]:
-    upto = _unlocked_upto()
-    qs = [q for q in S.q.values() if _allowed(q, upto) and (not lesson or q.get("lesson") == lesson)]
+    upto, gate = _unlocked_upto(), _hw_gate()
+    qs = [q for q in S.q.values() if _allowed(q, upto, gate) and (not lesson or q.get("lesson") == lesson)]
     return {"total": len(qs), "new": sum(1 for q in qs if q["id"] not in S.agg),
             "review": sum(1 for q in qs if q["id"] in S.agg and not S.agg[q["id"]]["last_correct"]),
             "all_questions": sum(1 for q in S.q.values() if not q.get("retired"))}
@@ -660,10 +667,10 @@ def backup(request: Request):
 def school_state() -> dict[str, Any]:
     with _LOCK:
         db = _db()
-        upto = _unlocked_upto()
+        upto, gate = _unlocked_upto(), _hw_gate()
         lessons: dict[int, dict[str, Any]] = {}
         for q in S.q.values():
-            if not _allowed(q, upto) or str(q.get("pack") or "").startswith("video"):
+            if not _allowed(q, upto, gate) or str(q.get("pack") or "").startswith("video"):
                 continue
             n = int(q.get("lesson") or 0)
             title = (S.lessons.get(n) or {}).get("title") or q.get("topic") or ""
@@ -684,7 +691,8 @@ def school_state() -> dict[str, Any]:
         return {"player": _player(), "counts": _counts(), "lessons": sorted(lessons.values(), key=lambda r: r["lesson"]),
                 "recent": recent, "server_time": _iso(_now()),
                 "path": {"total": len(S.lessons), "passed": len(_passed()), "unlocked_upto": upto, "current": current,
-                         "current_title": (S.lessons.get(current) or {}).get("title") if current else None}}
+                         "current_title": (S.lessons.get(current) or {}).get("title") if current else None,
+                         "hw_needed": _hw_missing(current) if current else []}}
 
 
 @router.get("/path")
@@ -696,6 +704,7 @@ def path() -> dict[str, Any]:
         stages: dict[int, dict[str, Any]] = {}
         current = None
         hw_done, hw_open = _hw_done(), _hw_pending()
+        missing = _hw_missing(10 ** 9)
         for n in sorted(S.lessons):
             L = S.lessons[n]
             st = stages.setdefault(L["stage"], {"stage": L["stage"], "title": L["stage_title"], "about": L["stage_about"],
@@ -708,8 +717,10 @@ def path() -> dict[str, Any]:
             st["lessons"].append({"lesson": n, "title": L["title"], "difficulty": L["difficulty"], "minutes": L["minutes"],
                                   "goal": L["goal"], "status": status, "stars": pr["stars"], "total": pr["total"],
                                   "answered": pr["answered"], "correct": pr["correct"], "pct": pr["pct"],
-                                  "hw": _hw_status(n, hw_done, hw_open), "hw_stars": int((hw_done.get(n) or {}).get("stars") or 0)})
+                                  "hw": _hw_status(n, hw_done, hw_open), "hw_stars": int((hw_done.get(n) or {}).get("stars") or 0),
+                                  "hw_needed": [m for m in missing if m < n] if status == "open" else []})
         return {"stages": [stages[k] for k in sorted(stages)], "unlocked_upto": upto, "current": current,
+                "hw_missing": missing,
                 "passed": len(_passed()), "total": len(S.lessons), "pass_pct": PASS_PCT, "player": _player()}
 
 
@@ -728,6 +739,7 @@ def lesson(n: int) -> dict[str, Any]:
             return {**head, "status": status, "progress": pr, "unlocked_upto": upto,
                     "message": f"Pass lesson {upto} first. Every lesson opens the next one."}
         return {**L, "status": status, "progress": pr, "unlocked_upto": upto,
+                "hw_needed": _hw_missing(n) if status == "open" else [],
                 "prev": max([m for m in S.lessons if m < n] or [0]) or None,
                 "next": min([m for m in S.lessons if m > n] or [0]) or None}
 
@@ -763,16 +775,20 @@ def next_questions(mode: str = "smart", lesson: int = 0, n: int = 1, exclude: st
         _db()
         skip = {x for x in exclude.split(",") if x}
         n = max(1, min(n, 20))
-        upto = _unlocked_upto()
+        upto, gate = _unlocked_upto(), _hw_gate()
         if check and lesson:
             if lesson > upto:
                 raise HTTPException(status_code=423, detail="lesson is locked")
+            need = _hw_missing(lesson) if str(lesson) not in _passed() else []
+            if need:
+                raise HTTPException(status_code=423, detail=f"homework first: hand in homework {_and_list(need)} to open "
+                                                            f"the level {lesson} challenge")
             ids = [i for i in _lesson_check_ids(lesson) if i not in skip]
             todo = [i for i in ids if i not in S.agg] + [i for i in ids if i in S.agg and not S.agg[i]["last_correct"]]
             return {"questions": [_public(S.q[i]) for i in todo[:n]], "counts": _counts(lesson), "mode": "check",
                     "practice": False, "progress": _lesson_progress(lesson)}
         now = _now()
-        qs = [q for q in S.q.values() if _allowed(q, upto) and q["id"] not in skip
+        qs = [q for q in S.q.values() if _allowed(q, upto, gate) and q["id"] not in skip
               and (not lesson or q.get("lesson") == lesson) and (not pack or q.get("pack") == pack)
               and (not level or q.get("level") == level)]
         new = sorted((q for q in qs if q["id"] not in S.agg), key=lambda q: (int(q.get("lesson") or 0), q["seq"]))
@@ -810,6 +826,10 @@ def answer(req: Answer) -> dict[str, Any]:
         q = S.q.get(req.id)
         if not q or q.get("retired"):
             raise HTTPException(status_code=404, detail="no such question")
+        if not _allowed(q, _unlocked_upto(), _hw_gate()):
+            need = _hw_missing(int(q.get("lesson") or 0))
+            raise HTTPException(status_code=423, detail=(f"homework first: hand in homework {_and_list(need)}" if need
+                                                         else "this level is locked"))
         if not 0 <= req.choice < len(q["options"]):
             raise HTTPException(status_code=400, detail="choice out of range")
         now = _now()
@@ -932,6 +952,26 @@ def _hw_status(n: int, done: dict[int, Any], pending: set[int]) -> str:
     if str(n) not in _passed():
         return "locked"
     return "submitted" if n in pending else "open"
+
+
+def _hw_missing(before: int) -> list[int]:
+    """Homework to hand in before the questions of level `before` open: every earlier, passed level whose homework
+    exists but was never handed in (a hand-in still waiting for its self-check counts as handed in)."""
+    if not S.hw:
+        return []
+    passed, done, pending = _passed(), _hw_done(), _hw_pending()
+    return [m for m in sorted(S.hw) if m < before and str(m) in passed and m not in done and m not in pending]
+
+
+def _hw_gate() -> int | None:
+    """The first passed level whose homework is not handed in yet (levels after it stay closed), or None."""
+    missing = _hw_missing(10 ** 9)
+    return missing[0] if missing else None
+
+
+def _and_list(xs: list[int]) -> str:
+    xs = [str(x) for x in xs]
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
 
 
 def _clean_homework(H: dict[str, Any]) -> dict[str, Any]:

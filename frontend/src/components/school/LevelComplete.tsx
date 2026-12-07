@@ -90,7 +90,7 @@ export function LevelComplete({ award, title, pct, nextTitle, homework, onHomewo
         {homework && (
           <div className="lc-unlock lc-hw">
             <NotebookPen className="h-4 w-4" />
-            <span><b>Homework {award.lesson}</b> is open: practise this level on your own chart.</span>
+            <span><b>Homework {award.lesson}</b> is open: practise this level on your own chart. Hand it in to open the next level's challenge.</span>
           </div>
         )}
         <div className="lc-actions">

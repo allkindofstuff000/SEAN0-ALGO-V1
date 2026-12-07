@@ -72,3 +72,53 @@ yearly R in `out/years_range.csv`.
 - **H2–H12: NO.**
 - **Daily CRT with the trend:** a small, unproven plus. Fine as a **daily bias / context** idea (which side of yesterday's range to look for), not as an automatic money strategy.
 - **Possible next test:** the Daily CRT bias combined with an intraday entry (sweep → OB → FVG on M5/M15), judged on unseen data.
+
+## 4. Follow-up: the two "pro" versions (`test_combos.py`, rules fixed before the run)
+
+### Test 1: Daily CRT bias + intraday sweep → OB → FVG entry (M5, the video rules of research/smc_sweep)
+
+OANDA cost:
+
+| version | trades | / month | win % | PF | net R | 2017-22 R | 2023-26 R |
+|---|---|---|---|---|---|---|---|
+| control: same entry, no bias | 1,096 | 9.1 | 28.7 | 0.75 | -195 | -140 | -55 |
+| control: H1 trend (the original model) | 350 | 2.9 | 30.6 | 0.79 | -52 | -57 | +5 |
+| control: Daily trend alone | 291 | 2.6 | 33.0 | 0.89 | -22 | -3 | -20 |
+| CRT bias for the C3 day, 2R | 18 | 0.2 | 38.9 | 1.24 | +3 | +4 | -1 |
+| CRT bias for the C3 day, CRT target | 18 | 0.2 | 11.1 | 0.86 | -2 | -1 | -2 |
+| CRT bias up to 10 days, 2R | 48 | 0.4 | 33.3 | 0.90 | -3 | 0 | -3 |
+| CRT bias up to 10 days, CRT target | 48 | 0.4 | 20.8 | 1.30 | +12 | +12 | -1 |
+
+- **The Daily CRT bias leaves only 18–52 trades in 10 years** (one every 2–5 months). That's far too few to prove anything.
+- The versions are mixed: two are slightly up, two slightly down, and the best one made nothing in 2023–2026.
+- Exness-like cost lifts every row a little. The best row becomes 52 trades, PF 1.94, +37R, but still only +1R in 2023–2026.
+- **Side finding:** over 10 years, the sweep → OB → FVG model with the H1 trend (the model behind the SMC alerts) **loses**:
+  - OANDA cost: -52R.
+  - Exness-like cost: -18R.
+  - It was positive only in 2023–2026 (+5R / +14R). The 2-year study in research/smc_sweep saw only the good part.
+
+### Test 2: H4 CRT at 1 / 5 / 9 am New York + previous-day high/low sweep + Daily trend
+
+| version (OANDA cost, hold C3) | trades | win % | PF | net R | 2017-22 R | 2023-26 R | years + |
+|---|---|---|---|---|---|---|---|
+| **time + level + trend (main)** | 208 | 49.5 | **0.64** | **-26** | -17 | -9 | 3/10 |
+| time + level, no trend filter | 415 | 54.2 | 0.89 | -14 | -1 | -13 | 4/10 |
+| level only, no trend filter | 771 | 51.5 | 0.97 | -9 | +6 | -15 | 4/10 |
+| time only, with trend | 1,210 | 45.9 | 0.75 | -128 | -83 | -46 | 1/10 |
+| plain H4 CRT, no filters | 4,456 | 43.1 | 0.75 | -530 | -421 | -109 | 1/10 |
+
+- **The main version loses in both periods and at both costs** (Exness-like: PF 0.71, -20R).
+- Holding up to 3 candles does not change it.
+- The previous-day level filter helps the most: it gets close to break-even, but it is not positive at OANDA cost and not in 2023–2026.
+- Here the trend filter makes it *worse*.
+
+### Verdict after the follow-ups
+
+**No CRT version tested here has a proven edge on gold.** Versions tested:
+- plain CRT on H1, H2, H4, H6, H8, H12, D and W;
+- the trend filters;
+- the middle-of-range target;
+- the Daily bias with an intraday entry;
+- the H4 key-time / key-level filters.
+
+The idea is still useful for READING a chart (which range edge was swept, where the other side is), but not as an automatic trade rule.

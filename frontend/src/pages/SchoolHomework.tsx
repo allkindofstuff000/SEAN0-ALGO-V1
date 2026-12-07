@@ -133,6 +133,9 @@ export default function SchoolHomework() {
       );
       qc.invalidateQueries({ queryKey: ["school-hw", n] });
       qc.invalidateQueries({ queryKey: ["school-hw-list"] });
+      qc.invalidateQueries({ queryKey: ["school-path"] });
+      qc.invalidateQueries({ queryKey: ["school-state"] });
+      qc.invalidateQueries({ queryKey: ["school-lesson"] });
       setTimeout(() => topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
       if (!r.needs_selfcheck) await finish(r.sub_id, {});
     } catch (e) {

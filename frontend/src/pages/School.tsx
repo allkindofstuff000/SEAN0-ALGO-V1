@@ -12,7 +12,7 @@ import { QuizRunner } from "@/components/school/QuizRunner";
 import { GameMap } from "@/components/school/GameMap";
 import { ChatView } from "@/components/school/ChatView";
 import "@/components/school/school.css";
-import { SchoolApi, LINES, pick, WORLDS, worldOf, type SchoolMode, type SchoolPack, type HwItem } from "@/lib/school";
+import { SchoolApi, LINES, pick, WORLDS, worldOf, type SchoolMode, type SchoolPack, type HwItem, andList } from "@/lib/school";
 import { fmtLocal } from "@/lib/tz";
 
 type Tab = "path" | "homework" | "chat" | "practice" | "videos";
@@ -156,6 +156,20 @@ function PathView({ onBot }: { onBot: (m: BotMood, l: string) => void }) {
   const w = WORLDS[worldOf(lvl)];
   return (
     <>
+      {cur && !path.player.game?.done && (cur.hw_needed?.length ?? 0) > 0 && (
+        <button type="button" className="sq-continue gm-continue hw-gate-card" style={{ ["--wh" as string]: String(w?.hue ?? 39) }}
+          onClick={() => setLocation(`/school/homework/${cur.hw_needed![0]}`)}>
+          <span className="gm-continue-num"><NotebookPen className="h-5 w-5" /></span>
+          <div style={{ minWidth: 0 }}>
+            <span className="sq-label">Homework first · level {cur.lesson} is waiting</span>
+            <div className="sq-continue-title">Hand in homework {andList(cur.hw_needed!)}</div>
+            <div className="sq-muted" style={{ fontSize: 12.5 }}>
+              The level {cur.lesson} challenge opens when every earlier homework is handed in. You can still read level {cur.lesson}.
+            </div>
+          </div>
+          <span className="sq-btn"><NotebookPen className="h-4 w-4" /> Homework {cur.hw_needed![0]}</span>
+        </button>
+      )}
       {cur && !path.player.game?.done && (
         <button type="button" className="sq-continue gm-continue" style={{ ["--wh" as string]: String(w?.hue ?? 39) }}
           onClick={() => setLocation(`/school/lesson/${cur.lesson}`)}>
@@ -264,6 +278,8 @@ function HomeworkView({ onBot }: { onBot: (m: BotMood, l: string) => void }) {
 
 // ── free practice ─────────────────────────────────────────────────────────────
 function PracticeView({ onBot, lessons }: { onBot: (m: BotMood, l: string) => void; lessons: { lesson: number; topic: string; total: number; answered: number }[] }) {
+  const { data: path } = useQuery({ queryKey: ["school-path"], queryFn: () => SchoolApi.path() });
+  const gated = path?.stages.flatMap((s) => s.lessons).find((l) => (l.hw_needed?.length ?? 0) > 0);
   const [mode, setMode] = useState<SchoolMode>("smart");
   const [lesson, setLesson] = useState(0);
   const [level, setLevel] = useState("");
@@ -288,6 +304,12 @@ function PracticeView({ onBot, lessons }: { onBot: (m: BotMood, l: string) => vo
           ))}
         </select>
       </div>
+      {gated && (
+        <div className="hw-gate-note">
+          <Lock className="h-3.5 w-3.5" /> Level {gated.lesson} questions are closed until you hand in homework {andList(gated.hw_needed!)}.{" "}
+          <Link href={`/school/homework/${gated.hw_needed![0]}`}>Do homework {gated.hw_needed![0]} →</Link>
+        </div>
+      )}
       <QuizRunner source={{ kind: "practice", mode, lesson, level }} onBot={onBot} />
     </>
   );

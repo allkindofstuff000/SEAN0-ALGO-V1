@@ -121,6 +121,8 @@ export type PathLesson = {
    * waiting) or done */
   hw?: HwStatus;
   hw_stars?: number;
+  /** open level whose questions wait for earlier homework to be handed in (homework first) */
+  hw_needed?: number[];
 };
 
 export type PathStage = { stage: number; title: string; about: string; passed: number; lessons: PathLesson[] };
@@ -133,6 +135,8 @@ export type SchoolPath = {
   total: number;
   pass_pct: number;
   player: SchoolPlayer;
+  /** passed levels whose homework is not handed in yet */
+  hw_missing?: number[];
 };
 
 export type LessonContent = {
@@ -148,6 +152,8 @@ export type LessonContent = {
   progress: LessonProgress;
   unlocked_upto: number;
   message?: string;
+  /** homework to hand in before this level's challenge opens (homework first) */
+  hw_needed?: number[];
   intro?: string;
   sections?: { title: string; text: string }[];
   example?: { title: string; text: string; steps: string[]; chart?: SchoolChart | null; table?: SchoolTable | null };
@@ -431,4 +437,9 @@ export const LINES = {
 export function pick(list: string[], vars: Record<string, string | number> = {}): string {
   const s = list[Math.floor(Math.random() * list.length)] ?? "";
   return s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
+}
+
+/** [1, 2, 3] -> "1, 2 and 3" */
+export function andList(xs: number[]): string {
+  return xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
 }

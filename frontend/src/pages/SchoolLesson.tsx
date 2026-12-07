@@ -11,7 +11,7 @@ import { LevelComplete } from "@/components/school/LevelComplete";
 import { LessonPlayer } from "@/components/school/LessonPlayer";
 import { SourceList } from "@/pages/SchoolHomework";
 import "@/components/school/school.css";
-import { SchoolApi, LINES, pick, WORLDS, worldOf, type LessonAward } from "@/lib/school";
+import { SchoolApi, LINES, pick, WORLDS, worldOf, type LessonAward, andList } from "@/lib/school";
 
 export default function SchoolLesson() {
   const params = useParams<{ n: string }>();
@@ -44,8 +44,11 @@ export default function SchoolLesson() {
     if (L?.status === "locked") {
       setMood("sleep");
       setLine("This door is still locked. Pass the lesson before it first.");
+    } else if (L?.status === "open" && (L.hw_needed?.length ?? 0) > 0) {
+      setMood("think");
+      setLine(`Homework first! Hand in homework ${andList(L.hw_needed!)}, then this level's challenge opens. Reading is allowed meanwhile.`);
     }
-  }, [L?.status]);
+  }, [L?.status, L?.hw_needed?.join(",")]);
 
   const bot = (m: BotMood, l: string) => {
     setMood(m);
@@ -189,7 +192,21 @@ export default function SchoolLesson() {
 
                 <SourceList sources={L.sources} what="lesson" />
 
-                {!checking && (
+                {!checking && L.status !== "passed" && (L.hw_needed?.length ?? 0) > 0 && (
+                  <div className="sq-checkbar hw-gate">
+                    <div>
+                      <div className="sq-checkbar-title"><Lock className="sq-inline-ic" /> Homework first</div>
+                      <div className="sq-muted" style={{ fontSize: 12.5 }}>
+                        Hand in homework {andList(L.hw_needed!)} to open the level {L.lesson} challenge. You can still read and
+                        listen to this lesson now.
+                      </div>
+                    </div>
+                    <Link href={`/school/homework/${L.hw_needed![0]}`} className="sq-btn">
+                      <NotebookPen className="h-4 w-4" /> Do homework {L.hw_needed![0]}
+                    </Link>
+                  </div>
+                )}
+                {!checking && !(L.status !== "passed" && (L.hw_needed?.length ?? 0) > 0) && (
                   <div className="sq-checkbar">
                     <div>
                       <div className="sq-checkbar-title">Level {L.lesson} challenge · {L.progress.total} questions</div>
