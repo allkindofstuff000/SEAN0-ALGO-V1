@@ -219,6 +219,19 @@ export class LineSpeaker {
   private timers: number[] = [];
   private raf = 0;
   private ownsPlayer = false;
+  private own: HTMLAudioElement | null = null;
+
+  /** separate = its own audio element (the quiz "Listen" buttons), so it never cuts into the lesson player */
+  constructor(private separate = false) {}
+
+  private audioEl(): HTMLAudioElement {
+    if (!this.separate) return narrator();
+    if (!this.own) {
+      this.own = new Audio();
+      this.own.preload = "auto";
+    }
+    return this.own;
+  }
 
   private clear() {
     this.timers.forEach((t) => window.clearTimeout(t));
@@ -230,7 +243,8 @@ export class LineSpeaker {
   stop() {
     this.token++;
     this.clear();
-    if (this.ownsPlayer && player && !player.paused) player.pause();
+    const p = this.separate ? this.own : player;
+    if (this.ownsPlayer && p && !p.paused) p.pause();
     this.ownsPlayer = false;
     if (canSpeak) window.speechSynthesis.cancel();
   }
@@ -352,8 +366,16 @@ export class LineSpeaker {
     // the narrator: play the recorded line, light up each word at its time in the recording
     if (o.clip) {
       const c = o.clip;
-      const a = narrator();
+      const a = this.audioEl();
       this.ownsPlayer = true;
+      // a missing / broken clip: the browser voice says the line (once, even if both error paths fire)
+      let fell = false;
+      const fallback = () => {
+        if (fell || !live()) return;
+        fell = true;
+        this.clear();
+        browser();
+      };
       const at = line.toks.map((k) => {
         let t = 0;
         for (const [ci, ms] of c.w) {
@@ -384,10 +406,7 @@ export class LineSpeaker {
         if (my === this.token) finish();
       };
       a.onerror = () => {
-        if (my === this.token && !ended) {
-          this.clear();
-          browser(); // the clip did not load: the browser voice says this line
-        }
+        if (my === this.token && !ended) fallback(); // the clip did not load
       };
       a.src = warm.get(c.url) || c.url;
       a.defaultPlaybackRate = o.rate; // a new src resets playbackRate to this
@@ -403,8 +422,7 @@ export class LineSpeaker {
         .catch((e: DOMException) => {
           if (!live() || e?.name === "AbortError") return;
           if (e?.name === "NotAllowedError") return silent("blocked");
-          this.clear();
-          browser();
+          fallback();
         });
       return;
     }

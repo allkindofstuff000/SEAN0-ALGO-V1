@@ -1,7 +1,10 @@
-// "Read it to me": SEAN says a question and its answers out loud (browser voice, natural pitch).
+// "Read it to me": SEAN says a question and its answers out loud with the narrator voice of our video lessons
+// (a recorded clip, made by SEAN-SCHOOL/tools/voice_build.py quiz). Not recorded yet -> the browser voice reads it.
 import { useEffect, useRef, useState } from "react";
 import { Volume2, Square } from "lucide-react";
-import { LineSpeaker, buildLine, canSpeak, loadPrefs, sortVoices } from "@/lib/speech";
+import { LineSpeaker, buildLine, canSpeak, estimateMs, loadPrefs, sortVoices } from "@/lib/speech";
+import { narratorKey } from "@/lib/sha1";
+import { voiceUrl } from "@/lib/school";
 
 export function SpeakButton({ text, label = "Read it to me" }: { text: string; label?: string }) {
   const [on, setOn] = useState(false);
@@ -12,10 +15,9 @@ export function SpeakButton({ text, label = "Read it to me" }: { text: string; l
     sp.current?.stop();
     setOn(false);
   }, [text]);
-  if (!canSpeak) return null;
 
   const click = () => {
-    if (!sp.current) sp.current = new LineSpeaker();
+    if (!sp.current) sp.current = new LineSpeaker(true);
     if (on) {
       sp.current.stop();
       setOn(false);
@@ -23,11 +25,14 @@ export function SpeakButton({ text, label = "Read it to me" }: { text: string; l
     }
     LineSpeaker.unlock();
     const prefs = loadPrefs();
-    const voices = sortVoices(window.speechSynthesis.getVoices());
+    const voices = canSpeak ? sortVoices(window.speechSynthesis.getVoices()) : [];
     const voice = voices.find((v) => v.name === prefs.voice) ?? voices[0] ?? null;
+    const line = buildLine(text);
+    const clip = { url: voiceUrl(narratorKey(line.speak)), ms: estimateMs(line, 1), w: [] as [number, number][] };
     setOn(true);
-    sp.current.say(buildLine(text), {
-      voice, fallbacks: voices, rate: prefs.rate, pitch: 1, onWord: () => {}, onEnd: () => setOn(false),
+    setMsg("");
+    sp.current.say(line, {
+      clip, voice, fallbacks: voices, rate: prefs.rate, pitch: 1, onWord: () => {}, onEnd: () => setOn(false),
       onSound: (s) => setMsg(s.kind === "silent" ? "No sound: check the tab is not muted and the volume is up" : ""),
     });
   };
