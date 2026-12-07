@@ -158,8 +158,11 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   .venv-tts` on CPU, Whisper small.en in `.venv` on GPU; numbers read trader-style; clip key = sha1 of the spoken text, so
   only new / edited lines are recorded). Server: `/opt/sean0algo/school_voice/{f,lessons}`, `GET /api/school/voice/lesson/{n}`
   (423 when locked) and `/voice/f/{key}.mp3` (immutable cache). A line without a clip falls back to the browser voice (note
-  on the start screen). **After pushing new or edited lesson text, run `voice_build.py all N-M`.** Quiz "Listen" buttons still
-  use the browser voice. Back up school_voice with the rest (or rebuild it from the PC cache `SEAN-SCHOOL/course/voice`).
+  on the start screen). **After pushing new or edited lesson text, run `voice_build.py all N-M`.** Quiz and homework "Listen"
+  buttons (`SpeakButton.tsx`) play narrator clips too: key = `narratorKey(buildLine(text).speak)` (`lib/sha1.ts`, JS SHA-1
+  because the http dashboard has no crypto.subtle), browser voice only when a clip is missing. Record them with
+  `voice_build.py quiz` (reads the question/homework texts from school.db over ssh; run it after pushing new questions or
+  homework). Back up school_voice with the rest (or rebuild it from the PC cache `SEAN-SCHOOL/course/voice`).
 - **v7 Homework first + quiz sounds (2026-12-07).**
   - **Homework first:** the owner asked that a level's MCQs stay closed until the earlier homework is handed in.
     - Server: `_hw_missing(n)` = passed levels below n whose homework has no hand-in (a hand-in still waiting for its
