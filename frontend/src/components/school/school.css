@@ -1151,3 +1151,6 @@ a.sq-node:hover { border-color: hsl(var(--primary) / 0.7); transform: translateY
 @media (prefers-reduced-motion: reduce) {
   .hw-task, .hw-tile, .hw-tile.is-open .hw-tile-num, .gm-hw.is-open, .gm-hw.is-submitted, .hw-stamp, .hw-check.is-on .hw-box { animation: none; }
 }
+
+/* quiz answer sounds toggle (next to Listen) */
+.sq-sfx.is-off { opacity: 0.6; }

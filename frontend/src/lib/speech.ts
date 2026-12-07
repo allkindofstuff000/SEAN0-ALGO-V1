@@ -93,12 +93,12 @@ export function estimateMs(line: SpokenLine, rate: number): number {
 
 // ── preferences ──────────────────────────────────────────────────────────────────────────────────────────────────
 export type VoiceStyle = "bot" | "deep" | "natural";
-export type VoicePrefs = { voice: string; rate: number; style: VoiceStyle; beeps: boolean };
+export type VoicePrefs = { voice: string; rate: number; style: VoiceStyle; beeps: boolean; sfx: boolean };
 export const PITCH: Record<VoiceStyle, number> = { bot: 1.3, deep: 0.7, natural: 1 };
 const PREFS_KEY = "school-voice";
 
 export function loadPrefs(): VoicePrefs {
-  const d: VoicePrefs = { voice: "", rate: 1, style: "bot", beeps: true };
+  const d: VoicePrefs = { voice: "", rate: 1, style: "bot", beeps: true, sfx: true };
   try {
     return { ...d, ...JSON.parse(localStorage.getItem(PREFS_KEY) || "{}") };
   } catch {
@@ -452,5 +452,73 @@ export function beep(kind: Beep, volume = 0.045) {
     o.connect(g).connect(ac.destination);
     o.start(t0 + n.at);
     o.stop(t0 + n.at + n.d + 0.02);
+  }
+}
+
+// ── quiz answer sounds (made here with Web Audio, no sound files) ──────────────────────────────────────────────
+type SfxNote = { f: number; to?: number; at: number; d: number; type: OscillatorType; v?: number; lp?: number };
+const SFX: Record<"right" | "wrong" | "combo" | "win", SfxNote[]> = {
+  // bright two-note "coin" chime with a soft bell under it
+  right: [
+    { f: 988, at: 0, d: 0.08, type: "square", v: 0.45, lp: 4000 },
+    { f: 1319, at: 0.07, d: 0.3, type: "square", v: 0.45, lp: 4000 },
+    { f: 1319, at: 0.07, d: 0.45, type: "sine", v: 0.8 },
+    { f: 2637, at: 0.07, d: 0.16, type: "sine", v: 0.18 },
+  ],
+  // low, soft "bonk-bonk" that slides down (not a harsh buzzer)
+  wrong: [
+    { f: 220, to: 185, at: 0, d: 0.15, type: "sawtooth", v: 0.7, lp: 650 },
+    { f: 165, to: 110, at: 0.16, d: 0.36, type: "sawtooth", v: 0.75, lp: 520 },
+    { f: 82, at: 0.16, d: 0.3, type: "sine", v: 0.5 },
+  ],
+  // combo of 3+: quick rising power-up run
+  combo: [
+    { f: 1047, at: 0, d: 0.07, type: "square", v: 0.4, lp: 4500 },
+    { f: 1319, at: 0.055, d: 0.07, type: "square", v: 0.4, lp: 4500 },
+    { f: 1568, at: 0.11, d: 0.07, type: "square", v: 0.4, lp: 4500 },
+    { f: 2093, at: 0.165, d: 0.35, type: "square", v: 0.4, lp: 4500 },
+    { f: 2093, at: 0.165, d: 0.5, type: "sine", v: 0.7 },
+  ],
+  // level up / level passed: little fanfare ending on a chord
+  win: [
+    { f: 523, at: 0, d: 0.1, type: "square", v: 0.4, lp: 3500 },
+    { f: 659, at: 0.1, d: 0.1, type: "square", v: 0.4, lp: 3500 },
+    { f: 784, at: 0.2, d: 0.1, type: "square", v: 0.4, lp: 3500 },
+    { f: 1047, at: 0.3, d: 0.6, type: "square", v: 0.35, lp: 3500 },
+    { f: 1319, at: 0.3, d: 0.6, type: "sine", v: 0.5 },
+    { f: 1568, at: 0.3, d: 0.6, type: "sine", v: 0.45 },
+  ],
+};
+export type Sfx = keyof typeof SFX;
+
+/** Wake the audio engine inside the click itself (Safari only allows sound that starts from a tap). */
+export function warmSfx() {
+  audio();
+}
+
+export function sfx(kind: Sfx, volume = 0.08) {
+  const ac = audio();
+  if (!ac) return;
+  const t0 = ac.currentTime + 0.01;
+  for (const n of SFX[kind] ?? []) {
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    const peak = volume * (n.v ?? 1);
+    o.type = n.type;
+    o.frequency.setValueAtTime(n.f, t0 + n.at);
+    if (n.to) o.frequency.exponentialRampToValueAtTime(n.to, t0 + n.at + n.d);
+    g.gain.setValueAtTime(0, t0 + n.at);
+    g.gain.linearRampToValueAtTime(peak, t0 + n.at + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + n.at + n.d);
+    let node: AudioNode = o;
+    if (n.lp) {
+      const f = ac.createBiquadFilter();
+      f.type = "lowpass";
+      f.frequency.value = n.lp;
+      node = o.connect(f);
+    }
+    node.connect(g).connect(ac.destination);
+    o.start(t0 + n.at);
+    o.stop(t0 + n.at + n.d + 0.03);
   }
 }

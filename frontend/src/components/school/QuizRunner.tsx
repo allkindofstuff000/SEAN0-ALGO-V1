@@ -2,7 +2,8 @@
 // shows the reveal on chart questions, pops XP and confetti. The page around it drives the big bot.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, X, ArrowRight, Image as ImageIcon, CandlestickChart, Table2, PlayCircle } from "lucide-react";
+import { Check, X, ArrowRight, Image as ImageIcon, CandlestickChart, Table2, PlayCircle, Bell, BellOff } from "lucide-react";
+import { loadPrefs, savePrefs, sfx, warmSfx } from "@/lib/speech";
 import { SeanBot, type BotMood } from "@/components/school/SeanBot";
 import { LessonChart } from "@/components/school/LessonChart";
 import { SpeakButton } from "@/components/school/SpeakButton";
@@ -37,6 +38,9 @@ export function QuizRunner({ source, onBot, renderDone, empty }: Props) {
   const [done, setDone] = useState<{ progress?: LessonProgress; award?: LessonAward | null } | null>(null);
   const [award, setAward] = useState<LessonAward | null>(null);
   const [total, setTotal] = useState(0);
+  const [sound, setSound] = useState(() => loadPrefs().sfx);
+  const soundOn = useRef(sound);
+  soundOn.current = sound;
   const seen = useRef<string[]>([]);
   const shownAt = useRef(Date.now());
   const thinkTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -102,12 +106,16 @@ export function QuizRunner({ source, onBot, renderDone, empty }: Props) {
       setBusy(true);
       setChosen(i);
       clearTimeout(thinkTimer.current);
+      if (soundOn.current) warmSfx();
       try {
         const r = await SchoolApi.answer(q.id, i, Date.now() - shownAt.current);
         seen.current = [...seen.current, q.id];
         setResult(r);
         setPop({ xp: r.xp, k: Date.now() });
         const combo = r.player.combo;
+        if (soundOn.current) {
+          sfx(r.lesson_passed || (r.correct && r.leveled_up) ? "win" : !r.correct ? "wrong" : combo >= 3 ? "combo" : "right");
+        }
         if (r.lesson_passed) {
           setAward(r.lesson_passed);
           bot.current?.("party", pick(LINES.passed, { n: r.lesson_passed.lesson, stars: r.lesson_passed.stars }));
@@ -224,6 +232,18 @@ export function QuizRunner({ source, onBot, renderDone, empty }: Props) {
         {q.was_wrong && <span className="sq-pill is-review">rematch</span>}
         {practice && !q.was_wrong && <span className="sq-pill">practice</span>}
         <SpeakButton text={`${q.question} ${q.options.map((o, i) => `${LETTERS[i]}: ${o}.`).join(" ")}`} />
+        <button type="button" className={`sq-speak sq-sfx${sound ? "" : " is-off"}`}
+          onClick={() => {
+            const on = !sound;
+            setSound(on);
+            savePrefs({ ...loadPrefs(), sfx: on });
+            if (on) sfx("right");
+          }}
+          aria-label={sound ? "Answer sounds on (click to turn off)" : "Answer sounds off (click to turn on)"}
+          title={sound ? "Answer sounds on" : "Answer sounds off"}>
+          {sound ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
+          <span>{sound ? "Sounds" : "Muted"}</span>
+        </button>
       </div>
 
       <div className="sq-question">{q.question}</div>
