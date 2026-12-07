@@ -994,6 +994,19 @@ def _clean_homework(H: dict[str, Any]) -> dict[str, Any]:
             "intro": s(H.get("intro"), 1500), "tasks": tasks, "sources": _clean_sources(H.get("sources"))}
 
 
+def _hw_number(raw: str, unit: str) -> float | None:
+    """A typed answer as a number: accepts 1,064.60 / $461.10 / 40% / 0.87R / +1.5 / 19:30 (= 19.5 hours)."""
+    x = raw.replace(",", "").replace("$", "").replace("%", "").replace("−", "-").strip()
+    if unit and x.lower().endswith(unit.lower()):
+        x = x[: -len(unit)].strip()
+    x = re.sub(r"\s*(r|usd|lots?|points?|pips?|hours?|h|candles?|oz)$", "", x, flags=re.I).strip()
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", x)
+    try:
+        return int(m.group(1)) + int(m.group(2)) / 60 if m else _num(x)
+    except (ValueError, TypeError):
+        return None
+
+
 def _hw_public_task(t: dict[str, Any]) -> dict[str, Any]:
     out = {k: t.get(k) for k in ("id", "type", "level", "question", "hint", "table", "options", "unit", "fields", "where")}
     if t.get("chart"):
@@ -1129,11 +1142,8 @@ def homework_submit(n: int, req: HwSubmit) -> dict[str, Any]:
                 answers[t["id"]] = {"choice": c}
                 results[t["id"]] = {"correct": c == t["answer"]}
             elif t["type"] == "number":
-                raw = str(a.get("value") if a.get("value") is not None else "").strip().replace(",", "")[:40]
-                try:
-                    v = _num(raw)
-                except (ValueError, TypeError):
-                    v = None
+                raw = str(a.get("value") if a.get("value") is not None else "").strip()[:40]
+                v = _hw_number(raw, t.get("unit") or "")
                 answers[t["id"]] = {"value": raw}
                 results[t["id"]] = {"correct": v is not None and abs(v - t["answer"]) <= t["tolerance"] + 1e-9}
             else:
