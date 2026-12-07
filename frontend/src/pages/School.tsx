@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import {
   Map as MapIcon, Dumbbell, PlayCircle, Sparkles, RotateCcw, Shuffle, Inbox, Check, X, ArrowRight, ExternalLink, MessageCircle, Play,
+  NotebookPen, Lock, Star, Clock, MessageSquareQuote,
 } from "lucide-react";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { SeanBot, type BotMood } from "@/components/school/SeanBot";
@@ -11,10 +12,10 @@ import { QuizRunner } from "@/components/school/QuizRunner";
 import { GameMap } from "@/components/school/GameMap";
 import { ChatView } from "@/components/school/ChatView";
 import "@/components/school/school.css";
-import { SchoolApi, LINES, pick, WORLDS, worldOf, type SchoolMode, type SchoolPack } from "@/lib/school";
+import { SchoolApi, LINES, pick, WORLDS, worldOf, type SchoolMode, type SchoolPack, type HwItem } from "@/lib/school";
 import { fmtLocal } from "@/lib/tz";
 
-type Tab = "path" | "chat" | "practice" | "videos";
+type Tab = "path" | "homework" | "chat" | "practice" | "videos";
 const MODES: { key: SchoolMode; label: string; icon: typeof Sparkles }[] = [
   { key: "smart", label: "Smart mix", icon: Sparkles },
   { key: "new", label: "New", icon: Inbox },
@@ -29,6 +30,8 @@ export default function School() {
   const [line, setLine] = useState(() => pick(LINES.path));
   const { data: st, isError: stateError } = useQuery({ queryKey: ["school-state"], queryFn: () => SchoolApi.state(), refetchInterval: 30_000 });
   const { data: path } = useQuery({ queryKey: ["school-path"], queryFn: () => SchoolApi.path(), refetchInterval: 60_000 });
+  const { data: hw } = useQuery({ queryKey: ["school-hw-list"], queryFn: () => SchoolApi.homeworkList(), refetchInterval: 60_000 });
+  const hwTodo = (hw?.items ?? []).filter((x) => x.status === "open" || x.status === "submitted").length;
 
   useEffect(() => localStorage.setItem("school-tab", tab), [tab]);
   const bot = (m: BotMood, l: string) => {
@@ -45,6 +48,8 @@ export default function School() {
           <div className="sq-tabs" role="tablist">
             <TabBtn on={tab === "path"} onClick={() => setTab("path")} icon={<MapIcon className="h-4 w-4" />} label="Level map"
               badge={path?.player?.game ? `Lv ${path.player.game.level}` : undefined} />
+            <TabBtn on={tab === "homework"} onClick={() => setTab("homework")} icon={<NotebookPen className="h-4 w-4" />} label="Homework"
+              badge={hwTodo ? String(hwTodo) : undefined} />
             <TabBtn on={tab === "chat"} onClick={() => setTab("chat")} icon={<MessageCircle className="h-4 w-4" />} label="SEAN chat" />
             <TabBtn on={tab === "practice"} onClick={() => setTab("practice")} icon={<Dumbbell className="h-4 w-4" />} label="Practice"
               badge={st?.counts ? String(st.counts.new + st.counts.review) : undefined} />
@@ -60,6 +65,8 @@ export default function School() {
             </div>
           ) : tab === "path" ? (
             <PathView onBot={bot} />
+          ) : tab === "homework" ? (
+            <HomeworkView onBot={bot} />
           ) : tab === "chat" ? (
             <ChatView onBot={bot} />
           ) : tab === "practice" ? (
@@ -171,6 +178,86 @@ function PathView({ onBot }: { onBot: (m: BotMood, l: string) => void }) {
         </div>
       )}
       <GameMap path={path} onBot={onBot} />
+    </>
+  );
+}
+
+// ── homework: one per level, opens when the level is beaten ────────────────────
+function HomeworkView({ onBot }: { onBot: (m: BotMood, l: string) => void }) {
+  const [, setLocation] = useLocation();
+  const { data, isLoading } = useQuery({ queryKey: ["school-hw-list"], queryFn: () => SchoolApi.homeworkList() });
+  const items = data?.items ?? [];
+  const todo = items.filter((x) => x.status === "open" || x.status === "submitted");
+  useEffect(() => {
+    if (!data) return;
+    if (!items.length) onBot("sleep", "The homework is still being written and fact-checked. It shows up here soon.");
+    else if (todo.length) onBot("happy", `You have ${todo.length} homework${todo.length > 1 ? "s" : ""} waiting. Real charts, real practice.`);
+    else onBot("idle", "No homework waiting. Beat your next level and its homework opens.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.total, todo.length]);
+
+  if (isLoading || !data) {
+    return <div className="sq-card"><div className="sq-empty"><SeanBot mood="think" size={96} /><p>Opening your homework book…</p></div></div>;
+  }
+  if (!items.length) {
+    return (
+      <div className="sq-card">
+        <div className="sq-empty">
+          <SeanBot mood="sleep" size={110} />
+          <p>No homework on the server yet. Every level gets one: the teacher is writing them and checking every fact first.</p>
+        </div>
+      </div>
+    );
+  }
+  const worlds = new Map<number, HwItem[]>();
+  items.forEach((x) => worlds.set(worldOf(x.lesson), [...(worlds.get(worldOf(x.lesson)) ?? []), x]));
+  return (
+    <>
+      <div className="sq-card hw-intro">
+        <div className="hw-intro-num"><span>{data.done}</span><small>/ {data.total} done</small></div>
+        <div>
+          <div className="sq-continue-title">Your homework book</div>
+          <p className="sq-muted" style={{ fontSize: 13 }}>
+            Each level has homework. It opens when you beat that level. Picks and numbers are marked at once; chart and journal
+            tasks you do on your own TradingView or journal, then check against a model answer. Stars and XP come from your
+            first finished try.
+          </p>
+        </div>
+        {todo[0] && (
+          <button type="button" className="sq-btn" onClick={() => setLocation(`/school/homework/${todo[0].lesson}`)}>
+            <NotebookPen className="h-4 w-4" /> {todo[0].status === "submitted" ? "Finish" : "Do"} homework {todo[0].lesson}
+          </button>
+        )}
+      </div>
+      {[...worlds.entries()].map(([wn, list]) => (
+        <section key={wn} className="hw-world" style={{ ["--wh" as string]: String(WORLDS[wn]?.hue ?? 39) }}>
+          <h3 className="hw-world-title">World {wn} · {WORLDS[wn]?.name}</h3>
+          <div className="hw-grid">
+            {list.map((x) => (
+              <button
+                key={x.lesson}
+                type="button"
+                className={`hw-tile is-${x.status}`}
+                onClick={() => setLocation(`/school/homework/${x.lesson}`)}
+                title={x.status === "locked" ? `Beat level ${x.lesson} to open it` : x.title}
+              >
+                <span className="hw-tile-num">{x.status === "locked" ? <Lock className="h-3.5 w-3.5" /> : x.status === "done" ? <Check className="h-4 w-4" /> : x.lesson}</span>
+                <span className="hw-tile-body">
+                  <span className="hw-tile-lv">Homework {x.lesson}{x.lesson % 10 === 0 ? " · boss" : ""}</span>
+                  <span className="hw-tile-title">{x.title.replace(/^Homework \d+:\s*/i, "")}</span>
+                  <span className="hw-tile-sub">
+                    {x.status === "locked" ? `Beat level ${x.lesson} first`
+                      : x.status === "done" ? <>{[1, 2, 3].map((k) => <Star key={k} className={`sq-inline-ic sq-star${k <= x.stars ? " on" : ""}`} />)} {Math.round((x.score ?? 0) * 100)}%</>
+                      : x.status === "submitted" ? "Handed in · self-check waiting"
+                      : <><Clock className="sq-inline-ic" /> {x.minutes} min · {x.tasks} tasks</>}
+                    {x.reviewed && <> · <MessageSquareQuote className="sq-inline-ic" /> feedback</>}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
     </>
   );
 }

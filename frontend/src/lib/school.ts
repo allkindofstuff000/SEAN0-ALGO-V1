@@ -54,6 +54,8 @@ export type SchoolPlayer = {
   stars?: number;
   /** the course as a 1-100 level game: the level you are on */
   game?: { level: number; total: number; done: boolean };
+  homework_done?: number;
+  homework_stars?: number;
 };
 
 export type SchoolCounts = { total: number; new: number; review: number; all_questions?: number };
@@ -115,6 +117,10 @@ export type PathLesson = {
   answered: number;
   correct: number;
   pct: number;
+  /** homework of this level: none (not written yet), locked (beat the level first), open, submitted (self-check
+   * waiting) or done */
+  hw?: HwStatus;
+  hw_stars?: number;
 };
 
 export type PathStage = { stage: number; title: string; about: string; passed: number; lessons: PathLesson[] };
@@ -149,6 +155,8 @@ export type LessonContent = {
   mistakes?: string[];
   one_line?: string;
   words?: { word: string; means: string }[];
+  /** web pages the lesson's facts were checked against */
+  sources?: Source[];
   prev?: number | null;
   next?: number | null;
 };
@@ -204,6 +212,89 @@ export type ChatItem =
       stage_title: string | null; stars: number; xp: number; next_lesson: number | null;
     };
 
+// ── homework (one per level; opens when the level is beaten) ──────────────────
+export type Source = { title: string; url: string };
+export type HwStatus = "none" | "locked" | "open" | "submitted" | "done";
+export type HwWhere = "tradingview" | "bookmap" | "journal" | "calculator";
+export type HwField = { key: string; label: string; kind: "number" | "text" | "long" };
+export type HwTask = {
+  id: string;
+  type: "choice" | "number" | "practice";
+  level: SchoolLevel;
+  question: string;
+  hint?: string | null;
+  chart?: SchoolChart | null;
+  table?: SchoolTable | null;
+  options?: string[];
+  unit?: string;
+  fields?: HwField[];
+  where?: HwWhere;
+};
+export type HwSolution = {
+  id: string;
+  type: HwTask["type"];
+  answer?: number;
+  tolerance?: number;
+  explain?: string | null;
+  model?: string | null;
+  checklist?: string[] | null;
+  reveal?: ChartDrawings | null;
+};
+export type HwAnswer = { choice?: number | null; value?: string; fields?: Record<string, string> };
+export type HwSub = {
+  id: number;
+  lesson: number;
+  at: string;
+  answers: Record<string, HwAnswer>;
+  results: Record<string, { correct: boolean }>;
+  checks: Record<string, boolean[]>;
+  score: number | null;
+  stars: number | null;
+  done: boolean;
+  xp: number;
+  done_at: string | null;
+  review: string | null;
+  reviewed_at: string | null;
+};
+export type HwItem = {
+  lesson: number; title: string; minutes: number; tasks: number; status: HwStatus; stars: number;
+  score: number | null; reviewed: boolean; lesson_title: string | null;
+};
+export type HwContent = {
+  lesson: number;
+  title: string;
+  minutes: number;
+  status: HwStatus;
+  tasks_count: number;
+  lesson_title: string | null;
+  message?: string;
+  intro?: string;
+  sources?: Source[];
+  tasks?: HwTask[];
+  subs?: HwSub[];
+  first_done?: { id: number; score: number; stars: number; at: string } | null;
+  solutions?: HwSolution[];
+  prev?: number | null;
+  next?: number | null;
+};
+export type HwSubmitResult = {
+  sub_id: number;
+  results: Record<string, { correct: boolean }>;
+  auto_right: number;
+  auto_total: number;
+  solutions: HwSolution[];
+  needs_selfcheck: boolean;
+};
+export type HwSelfCheckResult = {
+  score: number; stars: number; xp: number; first: boolean; player: SchoolPlayer; next?: number | null; already?: boolean;
+};
+export const HW_WHERE: Record<HwWhere, string> = {
+  tradingview: "On your TradingView chart",
+  bookmap: "On your Bookmap (write it in words)",
+  journal: "In your journal",
+  calculator: "Work it out",
+};
+
 /** Where the next question comes from: free practice (with filters) or one lesson's check. */
 export type QuizSource =
   | { kind: "practice"; mode: SchoolMode; lesson?: number; pack?: string; level?: string }
@@ -231,6 +322,12 @@ export const SchoolApi = {
     ),
   answer: (id: string, choice: number, ms: number) =>
     apiPost<SchoolAnswerResult>("/api/school/answer", { id, choice, ms, source: "dashboard" }),
+  homeworkList: () => apiGet<{ items: HwItem[]; done: number; total: number; player: SchoolPlayer }>("/api/school/homework"),
+  homework: (n: number) => apiGet<HwContent>(`/api/school/homework/${n}`),
+  hwSubmit: (n: number, answers: Record<string, HwAnswer>) =>
+    apiPost<HwSubmitResult>(`/api/school/homework/${n}/submit`, { answers }),
+  hwSelfCheck: (n: number, sub_id: number, checks: Record<string, boolean[]>) =>
+    apiPost<HwSelfCheckResult>(`/api/school/homework/${n}/selfcheck`, { sub_id, checks }),
   chat: (before = "", limit = 40) =>
     apiGet<{ items: ChatItem[]; more: boolean; player: SchoolPlayer }>("/api/school/chat?" + qs({ before, limit })),
 };

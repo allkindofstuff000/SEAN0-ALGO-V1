@@ -53,6 +53,9 @@ TITLES = ["Candle Rookie", "Wick Watcher", "Session Scout", "Risk Rookie", "Swin
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _PACK_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 _PHOTO_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}\.png$")
+_URL_RE = re.compile(r"^https://[^\s\"'<>]{4,300}$")
+_KEY_RE = re.compile(r"^[a-z0-9_]{1,24}$")
+HW_WHERE = ("tradingview", "bookmap", "journal", "calculator")
 _VIDEO_URL_RE = re.compile(r"^https://(www\.youtube\.com/watch\?v=|youtu\.be/|www\.youtube\.com/shorts/)[A-Za-z0-9_-]{6,20}")
 
 
@@ -86,6 +89,7 @@ class _Store:
         self.db: sqlite3.Connection | None = None
         self.q: dict[str, dict[str, Any]] = {}           # question id -> question
         self.lessons: dict[int, dict[str, Any]] = {}      # lesson n -> lesson content
+        self.hw: dict[int, dict[str, Any]] = {}           # lesson n -> homework (tasks with answers)
         self.agg: dict[str, dict[str, Any]] = {}          # question id -> {n, last_correct, last_at, first_correct}
         self.kv: dict[str, Any] = {}
         self.xp = self.answered = self.correct = self.combo = self.best = 0
@@ -113,6 +117,11 @@ def _db() -> sqlite3.Connection:
             CREATE TABLE IF NOT EXISTS bonuses(n INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, lesson INTEGER, xp INTEGER,
                 at TEXT, day TEXT);
             CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+            CREATE TABLE IF NOT EXISTS homework(n INTEGER PRIMARY KEY, data TEXT NOT NULL, updated TEXT);
+            CREATE TABLE IF NOT EXISTS hw_subs(id INTEGER PRIMARY KEY AUTOINCREMENT, lesson INTEGER NOT NULL, at TEXT,
+                answers TEXT, results TEXT, checks TEXT, score REAL, stars INTEGER, done INTEGER DEFAULT 0,
+                xp INTEGER DEFAULT 0, done_at TEXT, review TEXT, reviewed_at TEXT);
+            CREATE INDEX IF NOT EXISTS hw_subs_lesson ON hw_subs(lesson);
         """)
         S.db = db
         _migrate_legacy(db)
@@ -149,6 +158,7 @@ def _reload() -> None:
     S.q = {r[0]: json.loads(r[1]) for r in db.execute("SELECT id, data FROM questions")}
     S.seq = max([q.get("seq", 0) for q in S.q.values()] or [0])
     S.lessons = {r[0]: json.loads(r[1]) for r in db.execute("SELECT n, data FROM lessons")}
+    S.hw = {r[0]: json.loads(r[1]) for r in db.execute("SELECT n, data FROM homework")}
     S.kv = {r[0]: json.loads(r[1]) for r in db.execute("SELECT k, v FROM kv")}
     S.agg, S.days = {}, {}
     S.xp = S.answered = S.correct = S.combo = S.best = 0
@@ -201,6 +211,8 @@ def _player() -> dict[str, Any]:
          "correct": S.correct, "accuracy": round(S.correct / S.answered, 3) if S.answered else None,
          "today": S.days.get(today.isoformat(), 0), "lessons_passed": len(_passed()),
          "stars": sum(int(x.get("stars", 0)) for x in _passed().values())}
+    hw = _hw_done()
+    p["homework_done"], p["homework_stars"] = len(hw), sum(int(x["stars"] or 0) for x in hw.values())
     p.update(_level(xp))
     p["game"] = _game_level()
     return p
@@ -421,7 +433,16 @@ def _clean_lesson(L: dict[str, Any]) -> dict[str, Any]:
         "one_line": s(L.get("one_line"), 400),
         "words": [{"word": s(w.get("word"), 40), "means": s(w.get("means"), 300)} for w in (L.get("words") or [])[:12]],
         "check_ids": [str(i) for i in (L.get("check_ids") or []) if _ID_RE.match(str(i))][:30],
+        "sources": _clean_sources(L.get("sources")),
     }
+
+
+def _clean_sources(src: Any) -> list[dict[str, str]]:
+    out = []
+    for x in (src or [])[:12] if isinstance(src, list) else []:
+        if isinstance(x, dict) and _URL_RE.match(str(x.get("url") or "")) and str(x.get("title") or "").strip():
+            out.append({"title": str(x["title"]).strip()[:120], "url": str(x["url"])[:300]})
+    return out
 
 
 # ---------------------------------------------------------------- API models
@@ -577,10 +598,12 @@ def reset_progress(req: Reset, request: Request) -> dict[str, Any]:
                 n = int(req.lesson)
                 removed = sum(db.execute("DELETE FROM answers WHERE qid=?", (i,)).rowcount for i in _lesson_check_ids(n))
                 db.execute("DELETE FROM bonuses WHERE lesson=?", (n,))
+                db.execute("DELETE FROM hw_subs WHERE lesson=?", (n,))
                 passed = {k: v for k, v in _passed().items() if k != str(n)}
             else:
                 removed = db.execute("DELETE FROM answers").rowcount
                 db.execute("DELETE FROM bonuses")
+                db.execute("DELETE FROM hw_subs")
                 passed = {}
             db.execute("INSERT OR REPLACE INTO kv(k, v) VALUES('passed', ?)", (json.dumps(passed),))
             db.execute("COMMIT")
@@ -671,6 +694,7 @@ def path() -> dict[str, Any]:
         upto = _unlocked_upto()
         stages: dict[int, dict[str, Any]] = {}
         current = None
+        hw_done, hw_open = _hw_done(), _hw_pending()
         for n in sorted(S.lessons):
             L = S.lessons[n]
             st = stages.setdefault(L["stage"], {"stage": L["stage"], "title": L["stage_title"], "about": L["stage_about"],
@@ -682,7 +706,8 @@ def path() -> dict[str, Any]:
             st["passed"] += pr["passed"]
             st["lessons"].append({"lesson": n, "title": L["title"], "difficulty": L["difficulty"], "minutes": L["minutes"],
                                   "goal": L["goal"], "status": status, "stars": pr["stars"], "total": pr["total"],
-                                  "answered": pr["answered"], "correct": pr["correct"], "pct": pr["pct"]})
+                                  "answered": pr["answered"], "correct": pr["correct"], "pct": pr["pct"],
+                                  "hw": _hw_status(n, hw_done, hw_open), "hw_stars": int((hw_done.get(n) or {}).get("stars") or 0)})
         return {"stages": [stages[k] for k in sorted(stages)], "unlocked_upto": upto, "current": current,
                 "passed": len(_passed()), "total": len(S.lessons), "pass_pct": PASS_PCT, "player": _player()}
 
@@ -880,6 +905,359 @@ def chat_history(before: str = "", limit: int = 40) -> dict[str, Any]:
         for i in items:
             i["cursor"] = f"{i['at']}|{_KIND_RANK[i['kind']]}|{i['n']}"
         return {"items": items, "more": more, "player": _player()}
+
+# ---------------------------------------------------------------- homework (1 per level, opens when the level is passed)
+HW_PASS_STARS = ((0.9, 3), (0.7, 2))          # score >= 90% = 3 stars, >= 70% = 2, else 1
+
+
+def _hw_done() -> dict[int, dict[str, Any]]:
+    """lesson -> the FIRST finished homework submission (its score and stars count; later ones are practice)."""
+    out: dict[int, dict[str, Any]] = {}
+    for lesson_n, sid, score, stars, done_at in _db().execute(
+            "SELECT lesson, id, score, stars, done_at FROM hw_subs WHERE done=1 ORDER BY id"):
+        out.setdefault(lesson_n, {"id": sid, "score": score, "stars": stars, "at": done_at})
+    return out
+
+
+def _hw_pending() -> set[int]:
+    return {r[0] for r in _db().execute("SELECT DISTINCT lesson FROM hw_subs WHERE done=0")}
+
+
+def _hw_status(n: int, done: dict[int, Any], pending: set[int]) -> str:
+    if n not in S.hw:
+        return "none"
+    if n in done:
+        return "done"
+    if str(n) not in _passed():
+        return "locked"
+    return "submitted" if n in pending else "open"
+
+
+def _clean_homework(H: dict[str, Any]) -> dict[str, Any]:
+    n = int(H.get("lesson") or 0)
+    if not 1 <= n <= 1000:
+        raise ValueError(f"homework lesson {n} must be 1-1000")
+    s = lambda v, k: str(v or "").strip()[:k]  # noqa: E731
+    if not s(H.get("title"), 160):
+        raise ValueError(f"homework {n}: no title")
+    tasks, ids = [], set()
+    for t in (H.get("tasks") or [])[:10]:
+        tid = str(t.get("id") or "")
+        if not _ID_RE.match(tid) or tid in ids:
+            raise ValueError(f"homework {n}: bad or duplicate task id {tid!r}")
+        ids.add(tid)
+        typ = t.get("type")
+        if typ not in ("choice", "number", "practice"):
+            raise ValueError(f"{tid}: type must be choice / number / practice")
+        q = s(t.get("question"), 2000)
+        if not q:
+            raise ValueError(f"{tid}: empty question")
+        level = str(t.get("level") or "medium").lower()
+        try:
+            chart, table = _clean_chart(t.get("chart")), _clean_table(t.get("table"))
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"{tid}: {exc}") from None
+        row: dict[str, Any] = {"id": tid, "type": typ, "level": level if level in XP_BASE else "medium", "question": q,
+                               "hint": s(t.get("hint"), 400) or None, "chart": chart, "table": table}
+        if typ == "choice":
+            opts = [s(o, 300) for o in (t.get("options") or [])]
+            if not 2 <= len(opts) <= 4 or not all(opts):
+                raise ValueError(f"{tid}: needs 2-4 non-empty options")
+            ans = t.get("answer")
+            if isinstance(ans, str) and len(ans.strip()) == 1 and ans.strip().upper() in "ABCD":
+                ans = "ABCD".index(ans.strip().upper())
+            if not isinstance(ans, int) or isinstance(ans, bool) or not 0 <= ans < len(opts):
+                raise ValueError(f"{tid}: answer must be a letter inside the options")
+            row.update(options=opts, answer=ans, explain=s(t.get("explain"), 2500))
+        elif typ == "number":
+            row.update(answer=_num(t.get("answer")), tolerance=abs(_num(t.get("tolerance") or 0)),
+                       unit=s(t.get("unit"), 20), explain=s(t.get("explain"), 2500))
+        else:
+            fields = []
+            for f in (t.get("fields") or [])[:6]:
+                key = str(f.get("key") or "")
+                if not _KEY_RE.match(key) or any(x["key"] == key for x in fields):
+                    raise ValueError(f"{tid}: bad or duplicate field key {key!r}")
+                kind = f.get("kind") if f.get("kind") in ("number", "text", "long") else "text"
+                fields.append({"key": key, "label": s(f.get("label"), 200) or key, "kind": kind})
+            if not fields:
+                raise ValueError(f"{tid}: practice needs 1+ fields")
+            checklist = [s(x, 300) for x in (t.get("checklist") or [])[:6] if s(x, 300)]
+            if len(checklist) < 2:
+                raise ValueError(f"{tid}: practice needs 2+ checklist items")
+            row.update(fields=fields, checklist=checklist, model=s(t.get("model"), 3000),
+                       where=t.get("where") if t.get("where") in HW_WHERE else "journal")
+        tasks.append(row)
+    if len(tasks) < 2:
+        raise ValueError(f"homework {n}: needs 2+ tasks")
+    return {"lesson": n, "title": s(H.get("title"), 160), "minutes": max(1, min(90, int(H.get("minutes") or 15))),
+            "intro": s(H.get("intro"), 1500), "tasks": tasks, "sources": _clean_sources(H.get("sources"))}
+
+
+def _hw_public_task(t: dict[str, Any]) -> dict[str, Any]:
+    out = {k: t.get(k) for k in ("id", "type", "level", "question", "hint", "table", "options", "unit", "fields", "where")}
+    if t.get("chart"):
+        out["chart"] = {k: v for k, v in t["chart"].items() if k != "reveal"}
+    return out
+
+
+def _hw_solution(t: dict[str, Any]) -> dict[str, Any]:
+    out = {"id": t["id"], "type": t["type"], "explain": t.get("explain"), "model": t.get("model"),
+           "checklist": t.get("checklist"), "reveal": (t.get("chart") or {}).get("reveal")}
+    if t["type"] in ("choice", "number"):
+        out["answer"] = t["answer"]
+    if t["type"] == "number":
+        out["tolerance"] = t["tolerance"]
+    return out
+
+
+def _hw_sub_row(r: tuple) -> dict[str, Any]:
+    sid, lesson_n, at, answers, results, checks, score, stars, done, xp, done_at, review, reviewed_at = r
+    return {"id": sid, "lesson": lesson_n, "at": at, "answers": json.loads(answers or "{}"),
+            "results": json.loads(results or "{}"), "checks": json.loads(checks or "{}"), "score": score,
+            "stars": stars, "done": bool(done), "xp": xp, "done_at": done_at, "review": review, "reviewed_at": reviewed_at}
+
+
+_SUB_COLS = "id, lesson, at, answers, results, checks, score, stars, done, xp, done_at, review, reviewed_at"
+
+
+def _hw_open_or_423(n: int) -> dict[str, Any]:
+    H = S.hw.get(n)
+    if not H:
+        raise HTTPException(status_code=404, detail="no homework for this level yet")
+    if str(n) not in _passed():
+        raise HTTPException(status_code=423, detail=f"beat level {n} first: its homework opens after the level check")
+    return H
+
+
+class HomeworkPush(BaseModel):
+    homework: list[dict[str, Any]]
+
+
+class HwSubmit(BaseModel):
+    answers: dict[str, Any]
+
+
+class HwSelfCheck(BaseModel):
+    sub_id: int
+    checks: dict[str, list[bool]]
+
+
+class HwReview(BaseModel):
+    sub_id: int
+    text: str
+
+
+@router.post("/homework")
+def push_homework(req: HomeworkPush, request: Request) -> dict[str, Any]:
+    """Add or update homework (one per level; same level = update; submissions stay)."""
+    _need_key(request)
+    stored, errors = 0, []
+    with _LOCK:
+        db = _db()
+        db.execute("BEGIN")
+        for H in req.homework[:50]:
+            try:
+                clean = _clean_homework(H)
+            except (ValueError, TypeError, KeyError) as exc:
+                errors.append(str(exc))
+                continue
+            db.execute("INSERT OR REPLACE INTO homework(n, data, updated) VALUES(?,?,?)",
+                       (clean["lesson"], json.dumps(clean, ensure_ascii=False), _iso(_now())))
+            S.hw[clean["lesson"]] = clean
+            stored += 1
+        db.execute("COMMIT")
+        return {"ok": not errors, "stored": stored, "errors": errors[:20], "homework": len(S.hw)}
+
+
+@router.get("/homework")
+def homework_list() -> dict[str, Any]:
+    """Every homework level with its status: locked (level not beaten), open, submitted (waiting for your self-check),
+    done (stars from the first finished try)."""
+    with _LOCK:
+        _db()
+        done, pending = _hw_done(), _hw_pending()
+        reviewed = {r[0] for r in S.db.execute("SELECT DISTINCT lesson FROM hw_subs WHERE review IS NOT NULL AND review != ''")}
+        items = []
+        for n in sorted(S.hw):
+            H, d = S.hw[n], done.get(n) or {}
+            items.append({"lesson": n, "title": H["title"], "minutes": H["minutes"], "tasks": len(H["tasks"]),
+                          "status": _hw_status(n, done, pending), "stars": int(d.get("stars") or 0),
+                          "score": d.get("score"), "reviewed": n in reviewed,
+                          "lesson_title": (S.lessons.get(n) or {}).get("title")})
+        return {"items": items, "done": len(done), "total": len(S.hw), "player": _player()}
+
+
+@router.get("/homework/{n}")
+def homework_get(n: int) -> dict[str, Any]:
+    with _LOCK:
+        db = _db()
+        H = S.hw.get(n)
+        if not H:
+            raise HTTPException(status_code=404, detail="no homework for this level yet")
+        done, pending = _hw_done(), _hw_pending()
+        status = _hw_status(n, done, pending)
+        head = {"lesson": n, "title": H["title"], "minutes": H["minutes"], "status": status, "tasks_count": len(H["tasks"]),
+                "lesson_title": (S.lessons.get(n) or {}).get("title")}
+        if status == "locked":
+            return {**head, "message": f"Beat level {n} first. Its homework opens when you pass the level check."}
+        subs = [_hw_sub_row(r) for r in db.execute(f"SELECT {_SUB_COLS} FROM hw_subs WHERE lesson=? ORDER BY id", (n,))]
+        out = {**head, "intro": H["intro"], "sources": H.get("sources") or [],
+               "tasks": [_hw_public_task(t) for t in H["tasks"]], "subs": subs[-5:], "first_done": done.get(n),
+               "prev": max([m for m in S.hw if m < n] or [0]) or None, "next": min([m for m in S.hw if m > n] or [0]) or None}
+        if subs:                                        # answers are shown only after a submission
+            out["solutions"] = [_hw_solution(t) for t in H["tasks"]]
+        return out
+
+
+@router.post("/homework/{n}/submit")
+def homework_submit(n: int, req: HwSubmit) -> dict[str, Any]:
+    """Hand in the homework: choice / number tasks are marked now; practice tasks come back with the model answer and
+    a checklist for the self-check."""
+    if len(json.dumps(req.answers)) > 60_000:
+        raise HTTPException(status_code=413, detail="answers are too long")
+    with _LOCK:
+        db = _db()
+        H = _hw_open_or_423(n)
+        answers, results = {}, {}
+        for t in H["tasks"]:
+            a = req.answers.get(t["id"])
+            a = a if isinstance(a, dict) else {}
+            if t["type"] == "choice":
+                c = a.get("choice")
+                c = c if isinstance(c, int) and not isinstance(c, bool) and 0 <= c < len(t["options"]) else None
+                answers[t["id"]] = {"choice": c}
+                results[t["id"]] = {"correct": c == t["answer"]}
+            elif t["type"] == "number":
+                raw = str(a.get("value") if a.get("value") is not None else "").strip().replace(",", "")[:40]
+                try:
+                    v = _num(raw)
+                except (ValueError, TypeError):
+                    v = None
+                answers[t["id"]] = {"value": raw}
+                results[t["id"]] = {"correct": v is not None and abs(v - t["answer"]) <= t["tolerance"] + 1e-9}
+            else:
+                fields = a.get("fields") if isinstance(a.get("fields"), dict) else {}
+                answers[t["id"]] = {"fields": {f["key"]: str(fields.get(f["key"]) or "")[:4000] for f in t["fields"]}}
+        if not any((x.get("choice") is not None) or x.get("value") or any((x.get("fields") or {}).values())
+                   for x in answers.values()):
+            raise HTTPException(status_code=400, detail="the homework is empty: answer at least one task")
+        now = _now()
+        cur = db.execute("INSERT INTO hw_subs(lesson, at, answers, results) VALUES(?,?,?,?)",
+                         (n, _iso(now), json.dumps(answers, ensure_ascii=False), json.dumps(results)))
+        auto = [r["correct"] for r in results.values()]
+        return {"sub_id": cur.lastrowid, "results": results, "auto_right": sum(auto), "auto_total": len(auto),
+                "solutions": [_hw_solution(t) for t in H["tasks"]],
+                "needs_selfcheck": any(t["type"] == "practice" for t in H["tasks"])}
+
+
+@router.post("/homework/{n}/selfcheck")
+def homework_selfcheck(n: int, req: HwSelfCheck) -> dict[str, Any]:
+    """Finish a submission with the honest self-check of the practice tasks. Score = every task worth 1 (auto tasks
+    right/wrong, practice tasks = ticked share of the checklist). The first finished try gives stars and XP."""
+    with _LOCK:
+        db = _db()
+        H = _hw_open_or_423(n)
+        r = db.execute(f"SELECT {_SUB_COLS} FROM hw_subs WHERE id=? AND lesson=?", (req.sub_id, n)).fetchone()
+        if not r:
+            raise HTTPException(status_code=404, detail="no such submission")
+        sub = _hw_sub_row(r)
+        if sub["done"]:
+            return {"score": sub["score"], "stars": sub["stars"], "xp": sub["xp"], "first": False, "player": _player(),
+                    "already": True}
+        checks, total = {}, 0.0
+        for t in H["tasks"]:
+            if t["type"] == "practice":
+                ticks = [bool(x) for x in (req.checks.get(t["id"]) or [])][: len(t["checklist"])]
+                ticks += [False] * (len(t["checklist"]) - len(ticks))
+                filled = any((sub["answers"].get(t["id"], {}).get("fields") or {}).values())
+                if not filled:
+                    ticks = [False] * len(ticks)            # an empty practice task cannot be ticked
+                checks[t["id"]] = ticks
+                total += sum(ticks) / len(ticks)
+            else:
+                total += 1.0 if sub["results"].get(t["id"], {}).get("correct") else 0.0
+        score = round(total / len(H["tasks"]), 3)
+        stars = next((st for cut, st in HW_PASS_STARS if score >= cut), 1)
+        first = n not in _hw_done()
+        xp = 0
+        now = _now()
+        if first:
+            diff = int((S.lessons.get(n) or {}).get("difficulty") or 1)
+            xp = 25 + 5 * diff + 10 * (stars - 1)
+            db.execute("INSERT INTO bonuses(kind, lesson, xp, at, day) VALUES('homework', ?, ?, ?, ?)",
+                       (n, xp, _iso(now), now.astimezone(BD).date().isoformat()))
+            S.bonus_xp += xp
+        db.execute("UPDATE hw_subs SET checks=?, score=?, stars=?, done=1, xp=?, done_at=? WHERE id=?",
+                   (json.dumps(checks), score, stars, xp, _iso(now), req.sub_id))
+        return {"score": score, "stars": stars, "xp": xp, "first": first, "player": _player(),
+                "next": min([m for m in S.hw if m > n] or [0]) or None}
+
+
+@router.get("/homework_subs")
+def homework_subs(request: Request, since: str | None = None, lesson: int = 0, limit: int = 200) -> dict[str, Any]:
+    """Teacher: every homework submission with the answers, to read and write feedback."""
+    _need_key(request)
+    with _LOCK:
+        db = _db()
+        sql, args = f"SELECT {_SUB_COLS} FROM hw_subs WHERE 1=1", []
+        if since:
+            sql += " AND at > ?"
+            args.append(_iso(_parse(since)))
+        if lesson:
+            sql += " AND lesson = ?"
+            args.append(int(lesson))
+        sql += " ORDER BY id DESC LIMIT ?"
+        args.append(max(1, min(int(limit), 2000)))
+        subs = [_hw_sub_row(r) for r in db.execute(sql, args)]
+        for x in subs:
+            H = S.hw.get(x["lesson"]) or {}
+            x["title"] = H.get("title")
+            x["tasks"] = [{"id": t["id"], "type": t["type"], "question": t["question"],
+                           "fields": t.get("fields"), "checklist": t.get("checklist")} for t in H.get("tasks", [])]
+        return {"subs": subs[::-1]}
+
+
+@router.post("/homework/{n}/subs/{sid}/purge")
+def homework_purge_sub(n: int, sid: int, request: Request) -> dict[str, Any]:
+    """Teacher: delete one submission for good (and its XP if it was the first finished try): test clean-up."""
+    _need_key(request)
+    with _LOCK:
+        db = _db()
+        r = db.execute("SELECT xp, done_at FROM hw_subs WHERE id=? AND lesson=?", (sid, n)).fetchone()
+        if not r:
+            raise HTTPException(status_code=404, detail="no such submission")
+        if r[0]:
+            db.execute("DELETE FROM bonuses WHERE kind='homework' AND lesson=? AND xp=? AND at=?", (n, r[0], r[1]))
+        db.execute("DELETE FROM hw_subs WHERE id=?", (sid,))
+        _reload()
+        return {"ok": True, "player": _player()}
+
+
+@router.post("/homework/{n}/delete")
+def homework_delete(n: int, request: Request) -> dict[str, Any]:
+    """Teacher: remove a homework with all its submissions and homework XP."""
+    _need_key(request)
+    with _LOCK:
+        db = _db()
+        db.execute("DELETE FROM homework WHERE n=?", (n,))
+        subs = db.execute("DELETE FROM hw_subs WHERE lesson=?", (n,)).rowcount
+        db.execute("DELETE FROM bonuses WHERE kind='homework' AND lesson=?", (n,))
+        _reload()
+        return {"ok": True, "subs_removed": subs, "homework": len(S.hw)}
+
+
+@router.post("/homework/{n}/review")
+def homework_review(n: int, req: HwReview, request: Request) -> dict[str, Any]:
+    """Teacher feedback on one submission (shown on the homework page)."""
+    _need_key(request)
+    with _LOCK:
+        db = _db()
+        ok = db.execute("UPDATE hw_subs SET review=?, reviewed_at=? WHERE id=? AND lesson=?",
+                        (req.text.strip()[:6000] or None, _iso(_now()), req.sub_id, n)).rowcount
+        if not ok:
+            raise HTTPException(status_code=404, detail="no such submission")
+        return {"ok": True}
 
 
 @router.get("/photo/{name}")

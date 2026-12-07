@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "wouter";
-import { ArrowLeft, ArrowRight, Lock, Clock, Target, ListChecks, AlertTriangle, BookOpen, Star, RotateCcw, Trophy, Headphones } from "lucide-react";
+import { ArrowLeft, ArrowRight, Lock, Clock, Target, ListChecks, AlertTriangle, BookOpen, Star, RotateCcw, Trophy, Headphones, NotebookPen } from "lucide-react";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { SeanBot, type BotMood } from "@/components/school/SeanBot";
 import { SchoolHero, RichText } from "@/components/school/SchoolHero";
@@ -9,6 +9,7 @@ import { QuizRunner, DataTable, Confetti } from "@/components/school/QuizRunner"
 import { LessonChart } from "@/components/school/LessonChart";
 import { LevelComplete } from "@/components/school/LevelComplete";
 import { LessonPlayer } from "@/components/school/LessonPlayer";
+import { SourceList } from "@/pages/SchoolHomework";
 import "@/components/school/school.css";
 import { SchoolApi, LINES, pick, WORLDS, worldOf, type LessonAward } from "@/lib/school";
 
@@ -161,6 +162,33 @@ export default function SchoolLesson() {
                 {L.one_line && <div className="sq-oneline"><span className="sq-label">In one line</span>{L.one_line}</div>}
                 </>)}
 
+                {(() => {
+                  const pl = path?.stages.flatMap((s) => s.lessons).find((x) => x.lesson === L.lesson);
+                  if (!pl?.hw || pl.hw === "none") return null;
+                  const open = pl.hw !== "locked";
+                  return (
+                    <div className={`hw-lessonbar is-${pl.hw}`}>
+                      <NotebookPen className="h-5 w-5" />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="sq-checkbar-title">Homework {L.lesson}</div>
+                        <div className="sq-muted" style={{ fontSize: 12.5 }}>
+                          {pl.hw === "locked" ? "Opens when you beat this level. Practice on your own chart, with a model answer."
+                            : pl.hw === "done" ? `Done · ${pl.hw_stars ?? 0} of 3 stars. Open it to see your answers and any teacher feedback.`
+                            : pl.hw === "submitted" ? "Handed in. Finish your self-check to get your stars."
+                            : "Open now: real-chart tasks and practice on your own TradingView."}
+                        </div>
+                      </div>
+                      {open && (
+                        <Link href={`/school/homework/${L.lesson}`} className="sq-chip">
+                          {pl.hw === "done" ? "View" : pl.hw === "submitted" ? "Finish it" : "Do the homework"} <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                <SourceList sources={L.sources} what="lesson" />
+
                 {!checking && (
                   <div className="sq-checkbar">
                     <div>
@@ -258,6 +286,8 @@ export default function SchoolLesson() {
             if (nx) setLocation(`/school/lesson/${nx}`);
           }}
           onMap={() => { setCelebrate(null); setLocation("/school"); }}
+          homework={(() => { const h = path?.stages.flatMap((s) => s.lessons).find((x) => x.lesson === L.lesson)?.hw; return !!h && h !== "none"; })()}
+          onHomework={() => { setCelebrate(null); qc.invalidateQueries({ queryKey: ["school-path"] }); setLocation(`/school/homework/${L.lesson}`); }}
           onRetry={() => { const r = celebrate.retry; setCelebrate(null); r(); }}
           onClose={() => setCelebrate(null)}
         />

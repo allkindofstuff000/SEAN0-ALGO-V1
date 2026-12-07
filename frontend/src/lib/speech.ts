@@ -19,6 +19,13 @@ const SAY: Record<string, string> = {
   TP2: "take profit 2", BTC: "B T C", ETH: "E T H", NAS100: "NASDAQ 100", GC: "G C", CME: "C M E", MT5: "M T 5",
   OANDA: "Oanda", SEAN: "Sean", ALGO: "Algo", PA: "price action", "R": "R", PD: "P D", DOL: "draw on liquidity",
   D1: "daily", W1: "weekly", MN: "monthly", "vs": "versus", "e.g.": "for example", "i.e.": "that is", "etc.": "and so on",
+  POI: "P O I", LVN: "L V N", HVN: "H V N", HH: "higher high", HL: "higher low", LH: "lower high", LL: "lower low",
+  HHs: "higher highs", HLs: "higher lows", LHs: "lower highs", LLs: "lower lows", IDM: "inducement", EQ: "equilibrium",
+  BPR: "balanced price range", SD: "S D", CE: "C E", MT: "M T", COMEX: "Comex", PO3: "power of 3", IFVG: "inverse F V G",
+  IFVGs: "inverse F V Gs", PF: "profit factor", DOM: "D O M", VI: "V I", BE: "break even", OTC: "O T C", GCG7: "G C G 7",
+  GCJ7: "G C J 7", GC1: "G C 1", MGC: "M G C", MAE: "M A E", MFE: "M F E", OHLC: "O H L C", ETHUSDT: "E T H U S D T",
+  BTCUSDT: "B T C U S D T", EURUSD: "E U R U S D", RSI: "R S I", EMA: "E M A", AMD: "A M D", DST: "daylight saving time",
+  CPI: "C P I", NFP: "N F P", FOMC: "F O M C", US: "U S", USA: "U S A", SOL: "Sol", E2: "E 2", T1: "T 1", T2: "T 2", T3: "T 3",
 };
 
 function spokenWord(w: string): string {

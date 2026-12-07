@@ -19,6 +19,7 @@ const OrbCfd = lazy(() => import("./pages/OrbCfd"));
 const Plans = lazy(() => import("./pages/Plans"));
 const School = lazy(() => import("./pages/School"));
 const SchoolLesson = lazy(() => import("./pages/SchoolLesson"));
+const SchoolHomework = lazy(() => import("./pages/SchoolHomework"));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -47,6 +48,7 @@ function Router() {
       <Route path="/plans" component={Plans} />
       <Route path="/school" component={School} />
       <Route path="/school/lesson/:n" component={SchoolLesson} />
+      <Route path="/school/homework/:n" component={SchoolHomework} />
       <Route component={NotFound} />
     </Switch>
   );

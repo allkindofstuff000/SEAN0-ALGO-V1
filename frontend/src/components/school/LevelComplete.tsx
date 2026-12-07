@@ -2,7 +2,7 @@
 // counts up, the next level unlocks. Esc / the buttons close it.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Star, ArrowRight, Map as MapIcon, Unlock, RotateCcw, Crown } from "lucide-react";
+import { Star, ArrowRight, Map as MapIcon, Unlock, RotateCcw, Crown, NotebookPen } from "lucide-react";
 import { SeanBot } from "./SeanBot";
 import { Confetti } from "./QuizRunner";
 import { WORLDS, worldOf, type LessonAward } from "@/lib/school";
@@ -27,8 +27,11 @@ export function useCountUp(target: number, ms = 900, from = 0): number {
   return v;
 }
 
-export function LevelComplete({ award, title, pct, nextTitle, onNext, onMap, onRetry, onClose }: {
+export function LevelComplete({ award, title, pct, nextTitle, homework, onHomework, onNext, onMap, onRetry, onClose }: {
   award: LessonAward;
+  /** this level has homework: it just opened */
+  homework?: boolean;
+  onHomework?: () => void;
   title: string;
   pct: number;
   nextTitle?: string | null;
@@ -84,11 +87,20 @@ export function LevelComplete({ award, title, pct, nextTitle, onNext, onMap, onR
         ) : (
           <div className="lc-unlock"><Crown className="h-4 w-4" /><span>That was the last level on the server. Legend.</span></div>
         )}
+        {homework && (
+          <div className="lc-unlock lc-hw">
+            <NotebookPen className="h-4 w-4" />
+            <span><b>Homework {award.lesson}</b> is open: practise this level on your own chart.</span>
+          </div>
+        )}
         <div className="lc-actions">
           {next && (
             <button type="button" ref={nextBtn} className="sq-btn lc-go" onClick={onNext}>
               Play level {next} <ArrowRight className="h-4 w-4" />
             </button>
+          )}
+          {homework && onHomework && (
+            <button type="button" className="sq-chip" onClick={onHomework}><NotebookPen className="h-3.5 w-3.5" /> Homework {award.lesson}</button>
           )}
           <button type="button" className="sq-chip" onClick={onMap}><MapIcon className="h-3.5 w-3.5" /> World map</button>
           <button type="button" className="sq-chip" onClick={onRetry}><RotateCcw className="h-3.5 w-3.5" /> Practise again</button>

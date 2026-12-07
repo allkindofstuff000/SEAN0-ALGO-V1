@@ -3,7 +3,7 @@
 // draws forward, the new node pops and the bot hops over to it.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { Lock, Check, Star, Crown, ChevronLeft, ChevronRight, Flag, DoorOpen, DoorClosed, Sparkles } from "lucide-react";
+import { Lock, Check, Star, Crown, ChevronLeft, ChevronRight, Flag, DoorOpen, DoorClosed, Sparkles, NotebookPen } from "lucide-react";
 import { SeanBot, type BotMood } from "./SeanBot";
 import { WORLDS, worldOf, pick, LINES, type SchoolPath, type PathLesson, type PathStage } from "@/lib/school";
 
@@ -95,6 +95,7 @@ export function GameMap({ path, onBot }: { path: SchoolPath; onBot: (m: BotMood,
           anim={anim}
           shake={shake}
           onOpen={(l) => setLocation(`/school/lesson/${l.lesson}`)}
+          onHomework={(n) => setLocation(`/school/homework/${n}`)}
           onLocked={(l) => {
             setShake(l.lesson);
             setTimeout(() => setShake(null), 500);
@@ -158,13 +159,14 @@ function WorldStrip({ stages, worlds, world, level, onPick }: {
   );
 }
 
-function WorldMap({ stage, level, anim, shake, onOpen, onLocked, onWorld, hasNextWorld, hasPrevWorld }: {
+function WorldMap({ stage, level, anim, shake, onOpen, onLocked, onHomework, onWorld, hasNextWorld, hasPrevWorld }: {
   stage: PathStage;
   level: number;
   anim: { from: number; to: number; phase: 0 | 1 } | null;
   shake: number | null;
   onOpen: (l: PathLesson) => void;
   onLocked: (l: PathLesson) => void;
+  onHomework?: (n: number) => void;
   onWorld: (w: number) => void;
   hasNextWorld: boolean;
   hasPrevWorld: boolean;
@@ -301,6 +303,17 @@ function WorldMap({ stage, level, anim, shake, onOpen, onLocked, onWorld, hasNex
                   {l.status === "locked" ? <Lock className="h-4 w-4" /> : l.lesson}
                 </span>
               </button>
+              {(l.hw === "open" || l.hw === "submitted" || l.hw === "done") && (
+                <button
+                  type="button"
+                  className={`gm-hw is-${l.hw}`}
+                  onClick={() => onHomework?.(l.lesson)}
+                  title={l.hw === "done" ? `Homework ${l.lesson} done (${l.hw_stars ?? 0} stars)` : `Homework ${l.lesson} is waiting`}
+                  aria-label={l.hw === "done" ? `Homework ${l.lesson} done` : `Open homework ${l.lesson}`}
+                >
+                  {l.hw === "done" ? <Check className="h-3 w-3" /> : <NotebookPen className="h-3 w-3" />}
+                </button>
+              )}
               {l.status === "passed" && (
                 <span className="gm-stars" aria-hidden="true">
                   {[1, 2, 3].map((k) => <Star key={k} className={k <= l.stars ? "on" : ""} />)}
