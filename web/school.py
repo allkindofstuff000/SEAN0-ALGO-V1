@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DB_FILE = ROOT / "school.db"
 LEGACY_FILE = ROOT / "state_school.json"
 PHOTO_DIR = ROOT / "school_photos"
+VOICE_DIR = ROOT / "school_voice"           # narrator MP3s (f/) + per-lesson manifests (lessons/)
 MAX_QUESTIONS = 200_000
 PHOTO_QUOTA = 5 * 1024 ** 3                 # 5 GB of quiz photos
 REVIEW_AFTER = dt.timedelta(minutes=10)     # a wrong answer comes back after this long (practice modes)
@@ -1278,3 +1279,34 @@ def photo(name: str):
     if not f.exists():
         raise HTTPException(status_code=404, detail="no such photo")
     return FileResponse(str(f), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+# ── narrator voice (Listen mode): one MP3 per spoken line, recorded on the PC by SEAN-SCHOOL/tools/voice_build.py ──
+_VOICE_FILE_RE = re.compile(r"^[0-9a-f]{20}\.mp3$")
+
+
+@router.get("/voice/lesson/{n}")
+def voice_lesson(n: int):
+    """The narrator manifest of a lesson: {lines: {spoken text: [clip key, ms, [[char, ms], ...]]}}. Locked lessons
+    give nothing, like /lesson/{n} (the manifest holds the lesson text)."""
+    with _LOCK:
+        _db()
+        if n not in S.lessons:
+            raise HTTPException(status_code=404, detail="no such lesson")
+        if not _lesson_progress(n)["passed"] and n > _unlocked_upto():
+            raise HTTPException(status_code=423, detail="lesson locked")
+    f = VOICE_DIR / "lessons" / f"L{n:03d}.json"
+    if not f.exists():
+        raise HTTPException(status_code=404, detail="no narrator voice for this lesson yet")
+    return FileResponse(str(f), media_type="application/json", headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/voice/f/{name}")
+def voice_file(name: str):
+    if not _VOICE_FILE_RE.match(name):
+        raise HTTPException(status_code=400, detail="bad name")
+    f = VOICE_DIR / "f" / name
+    if not f.exists():
+        raise HTTPException(status_code=404, detail="no such clip")
+    # the name is a hash of the text, so a clip never changes
+    return FileResponse(str(f), media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})

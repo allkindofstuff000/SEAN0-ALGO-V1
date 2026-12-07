@@ -1,7 +1,7 @@
-// "Read it to me": SEAN says a question and its answers out loud with the same bot voice as the lesson player.
+// "Read it to me": SEAN says a question and its answers out loud (browser voice, natural pitch).
 import { useEffect, useRef, useState } from "react";
 import { Volume2, Square } from "lucide-react";
-import { LineSpeaker, buildLine, canSpeak, loadPrefs, sortVoices, PITCH } from "@/lib/speech";
+import { LineSpeaker, buildLine, canSpeak, loadPrefs, sortVoices } from "@/lib/speech";
 
 export function SpeakButton({ text, label = "Read it to me" }: { text: string; label?: string }) {
   const [on, setOn] = useState(false);
@@ -27,7 +27,7 @@ export function SpeakButton({ text, label = "Read it to me" }: { text: string; l
     const voice = voices.find((v) => v.name === prefs.voice) ?? voices[0] ?? null;
     setOn(true);
     sp.current.say(buildLine(text), {
-      voice, fallbacks: voices, rate: prefs.rate, pitch: PITCH[prefs.style], onWord: () => {}, onEnd: () => setOn(false),
+      voice, fallbacks: voices, rate: prefs.rate, pitch: 1, onWord: () => {}, onEnd: () => setOn(false),
       onSound: (s) => setMsg(s.kind === "silent" ? "No sound: check the tab is not muted and the volume is up" : ""),
     });
   };

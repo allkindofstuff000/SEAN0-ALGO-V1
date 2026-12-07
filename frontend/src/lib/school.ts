@@ -349,6 +349,12 @@ export const worldOf = (lesson: number) => Math.min(10, Math.max(1, Math.ceil(le
 
 export const photoUrl = (name: string) => apiUrl(`/api/school/photo/${encodeURIComponent(name)}`);
 
+/** Narrator voice of a lesson (Listen mode): spoken line -> [clip key, length ms, [[char in line, ms], ...]]. */
+export type VoiceClip = [string, number, [number, number][]];
+export type VoiceManifest = { v: number; voice: string; lesson: number; lines: Record<string, VoiceClip> };
+export const voiceManifest = (n: number) => apiGet<VoiceManifest>(`/api/school/voice/lesson/${n}`);
+export const voiceUrl = (key: string) => apiUrl(`/api/school/voice/f/${key}.mp3`);
+
 export const LETTERS = ["A", "B", "C", "D"];
 
 // ── The bot's voice: simple trading English, a bit cheeky, never mean ─────────

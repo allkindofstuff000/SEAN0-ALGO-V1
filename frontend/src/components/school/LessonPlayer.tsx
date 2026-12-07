@@ -1,114 +1,33 @@
-// Listen mode: SEAN explains the lesson out loud with his bot voice. The words light up as he says them, key words
-// glow, bullets / steps / rules / mistakes / new words pop in as cards and the example chart sits on the stage while
-// he walks through it. Space = play / pause, arrows = back / next line, Shift + arrows = back / next part.
+// Listen mode: SEAN explains the lesson out loud with the narrator voice of our video lessons (recorded clips, one per
+// line, see lib/speech.ts). The words light up karaoke-style as he says them, key words glow, bullets / steps / rules /
+// mistakes / new words pop in as cards and the example chart sits on the stage while he walks through it.
+// Space = play / pause, arrows = back / next line, Shift + arrows = back / next part.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Play, Pause, SkipBack, SkipForward, ChevronsLeft, ChevronsRight, RotateCcw, Volume2, VolumeX, Headphones,
-  ListChecks, AlertTriangle, BookOpen, Quote, Target, ArrowRight, Check, X, Sparkles, Settings2,
+  ListChecks, AlertTriangle, BookOpen, Quote, Target, ArrowRight, Check, X, Sparkles,
 } from "lucide-react";
 import { SeanBot, type BotMood } from "./SeanBot";
 import { LessonChart } from "./LessonChart";
 import { DataTable, Confetti } from "./QuizRunner";
-import { WORLDS, worldOf, type LessonContent } from "@/lib/school";
+import { WORLDS, worldOf, voiceManifest, voiceUrl, type LessonContent, type VoiceClip } from "@/lib/school";
+import { buildScript, type Item, type ItemKind, type Scene } from "@/lib/lessonScript";
 import {
-  LineSpeaker, buildLine, sentences, canSpeak, loadPrefs, savePrefs, sortVoices, shortVoiceName, estimateMs, beep, PITCH,
-  failedVoices, isFlakyOnline, type SpokenLine, type VoicePrefs, type VoiceStyle, type SoundState,
+  LineSpeaker, canSpeak, loadPrefs, savePrefs, sortVoices, estimateMs, beep, preloadClip,
+  unlockNarrator, type SpokenLine, type VoicePrefs, type SoundState, type NarratorClip,
 } from "@/lib/speech";
-
-type ItemKind = "title" | "goal" | "heading" | "say" | "bullet" | "step" | "rule" | "mistake" | "word" | "quote" | "outro";
-type Item = { kind: ItemKind; line: SpokenLine; para?: number; n?: number; term?: string };
-type SceneKind = "title" | "text" | "example" | "rules" | "mistakes" | "words" | "oneline" | "end";
-type Scene = { kind: SceneKind; label: string; items: Item[]; first: number };
 
 const CARD: ItemKind[] = ["bullet", "step", "rule", "mistake", "word"];
 const RATES = [0.75, 1, 1.25, 1.5];
-const STYLES: [VoiceStyle, string][] = [["bot", "Bot voice"], ["deep", "Deep bot"], ["natural", "Natural"]];
 const MUTED_TIP = "Check that this browser tab is not muted (right-click the tab) and that your computer's volume is up.";
 
-/** A plain sentence about the sound, for the warning bar and the sound test. */
-export function soundText(s: SoundState): string {
-  if (s.kind === "ok") return `SEAN is talking with the voice ${shortVoiceName(s.voice)}. Can't hear him? ${MUTED_TIP}`;
-  if (s.kind === "switched") return `The voice ${shortVoiceName(s.from)} gave no sound here, so SEAN switched to ${shortVoiceName(s.to)}.`;
-  if (s.why === "no-voice") return "This browser has no voices, so SEAN can't talk here. Open the dashboard in Google Chrome or Microsoft Edge.";
-  if (s.why === "blocked") return "The browser blocked the sound until you click. Press play (or Test sound) once more.";
-  return `None of the voices made a sound, so SEAN is showing the words without sound. ${MUTED_TIP} Then open the voice settings (gear button) and press Test sound.`;
+/** A plain sentence for the sound warning bar. */
+function soundText(s: SoundState): string {
+  if (s.kind === "silent" && s.why === "blocked") return "The browser blocked the sound until you click. Press play once more.";
+  if (s.kind === "silent") return `This line could not be played, so SEAN is showing the words without sound. ${MUTED_TIP}`;
+  return "";
 }
-
-function paragraphs(text: string): { bullets: boolean; parts: string[] }[] {
-  const out: { bullets: boolean; parts: string[] }[] = [];
-  (text || "").split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean).forEach((b) => {
-    const lines = b.split("\n").map((l) => l.trim()).filter(Boolean);
-    const head = lines.filter((l) => !/^[-*] /.test(l));
-    const bul = lines.filter((l) => /^[-*] /.test(l)).map((l) => l.slice(2));
-    if (head.length) out.push({ bullets: false, parts: [head.join(" ")] });
-    if (bul.length) out.push({ bullets: true, parts: bul });
-  });
-  return out;
-}
-
-function buildScript(L: LessonContent): Scene[] {
-  const scenes: Scene[] = [];
-  let para = 0;
-  const add = (kind: SceneKind, label: string, items: Item[]) => {
-    if (items.length) scenes.push({ kind, label, items, first: 0 });
-  };
-  const textItems = (text: string): Item[] => {
-    const items: Item[] = [];
-    paragraphs(text).forEach((p) => {
-      if (p.bullets) p.parts.forEach((b) => items.push({ kind: "bullet", line: buildLine(b) }));
-      else {
-        para++;
-        sentences(p.parts[0]).forEach((s) => items.push({ kind: "say", line: buildLine(s), para }));
-      }
-    });
-    return items;
-  };
-
-  add("title", "Start", [
-    { kind: "title", line: buildLine(L.title, `Level ${L.lesson}.`) },
-    { kind: "goal", line: buildLine(L.goal, "Your goal.") },
-    ...textItems(L.intro ?? ""),
-  ]);
-  (L.sections ?? []).forEach((s) => add("text", s.title, [{ kind: "heading", line: buildLine(s.title) }, ...textItems(s.text)]));
-  if (L.example) {
-    add("example", "Real example", [
-      { kind: "heading", line: buildLine(L.example.title, "Real example.") },
-      ...textItems(L.example.text ?? ""),
-      ...L.example.steps.map((s, i) => ({ kind: "step" as const, line: buildLine(s, `Step ${i + 1}.`), n: i + 1 })),
-    ]);
-  }
-  if (L.rules?.length) {
-    add("rules", "Rules", [
-      { kind: "heading", line: buildLine("Rules to remember") },
-      ...L.rules.map((r, i) => ({ kind: "rule" as const, line: buildLine(r, `Rule ${i + 1}.`), n: i + 1 })),
-    ]);
-  }
-  if (L.mistakes?.length) {
-    add("mistakes", "Mistakes", [
-      { kind: "heading", line: buildLine("Common mistakes to avoid") },
-      ...L.mistakes.map((r, i) => ({ kind: "mistake" as const, line: buildLine(r, `Mistake ${i + 1}.`), n: i + 1 })),
-    ]);
-  }
-  if (L.words?.length) {
-    add("words", "New words", [
-      { kind: "heading", line: buildLine("New words") },
-      ...L.words.map((w) => ({ kind: "word" as const, line: buildLine(w.means, `${w.word}.`), term: w.word })),
-    ]);
-  }
-  if (L.one_line) add("oneline", "In one line", [{ kind: "quote", line: buildLine(L.one_line, "In one line.") }]);
-  add("end", "Challenge", [{
-    kind: "outro",
-    line: buildLine(L.status === "passed"
-      ? `That is the whole lesson. You already beat level ${L.lesson}. Play the challenge again for more stars, or go on to the next level.`
-      : `That is the whole lesson. Now beat the level ${L.lesson} challenge: ${L.progress.total} questions, and 80 percent opens the next level. You can do this!`),
-  }]);
-  let g = 0;
-  scenes.forEach((s) => {
-    s.first = g;
-    g += s.items.length;
-  });
-  return scenes;
-}
+const clipOf = (c: VoiceClip | undefined): NarratorClip | null => (c ? { url: voiceUrl(c[0]), ms: c[1], w: c[2] } : null);
 
 export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: {
   lesson: LessonContent;
@@ -131,42 +50,37 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
   const [finished, setFinished] = useState(false);
   const [run, setRun] = useState(0);
   const [prefs, setPrefsState] = useState<VoicePrefs>(loadPrefs);
+  // the narrator recordings of this level (null = still loading, {} = none yet)
+  const [narr, setNarr] = useState<Record<string, VoiceClip> | null>(null);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [voicesChecked, setVoicesChecked] = useState(false);
   const [sound, setSound] = useState<SoundState | null>(null);
-  const [note, setNote] = useState("");
-  const [test, setTest] = useState("");
-  const [settings, setSettings] = useState(false);
   const [pop, setPop] = useState(0);
   const speaker = useRef<LineSpeaker | null>(null);
   if (!speaker.current) speaker.current = new LineSpeaker();
-  const tester = useRef<LineSpeaker | null>(null);
-  const noteTimer = useRef<number | undefined>(undefined);
   const gap = useRef<number | undefined>(undefined);
   const panel = useRef<HTMLDivElement>(null);
   const bot = useRef(onBot);
   bot.current = onBot;
 
   useEffect(() => {
+    let off = false;
+    setNarr(null);
+    voiceManifest(L.lesson)
+      .then((m) => !off && setNarr(m.lines ?? {}))
+      .catch(() => !off && setNarr({}));
+    return () => {
+      off = true;
+    };
+  }, [L.lesson]);
+  // the browser voices are only a backup for a line that has no recording yet (no choice shown)
+  useEffect(() => {
     if (!canSpeak) return;
     const load = () => setVoices(sortVoices(window.speechSynthesis.getVoices()));
     load();
     window.speechSynthesis.addEventListener("voiceschanged", load);
-    const t = window.setTimeout(() => setVoicesChecked(true), 1500);
-    return () => {
-      window.clearTimeout(t);
-      window.speechSynthesis.removeEventListener("voiceschanged", load);
-    };
+    return () => window.speechSynthesis.removeEventListener("voiceschanged", load);
   }, []);
-  // what the last line sounded like: keep the warning bar honest, remember a switched voice for a while
-  const onSound = (s: SoundState) => {
-    setSound((old) => (old && JSON.stringify(old) === JSON.stringify(s) ? old : s));
-    if (s.kind === "switched") {
-      setNote(soundText(s));
-      window.clearTimeout(noteTimer.current);
-      noteTimer.current = window.setTimeout(() => setNote(""), 9000);
-    }
-  };
+  const onSound = (s: SoundState) => setSound((old) => (old && JSON.stringify(old) === JSON.stringify(s) ? old : s));
   const voice = useMemo(() => voices.find((v) => v.name === prefs.voice) ?? voices[0] ?? null, [voices, prefs.voice]);
   const setPrefs = (p: Partial<VoicePrefs>) =>
     setPrefsState((old) => {
@@ -177,9 +91,7 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
 
   useEffect(() => () => {
     speaker.current?.stop();
-    tester.current?.stop();
     window.clearTimeout(gap.current);
-    window.clearTimeout(noteTimer.current);
   }, []);
   useEffect(() => {
     if (!active) setPlaying(false);
@@ -191,7 +103,7 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
 
   // say the current line while playing, then move on
   useEffect(() => {
-    if (!playing || !item) return;
+    if (!playing || !item || narr === null) return; // wait for the recordings list
     setWord(-1);
     if (prefs.beeps) {
       if (cur.ii === 0 && pos > 0) beep("blip");
@@ -199,12 +111,18 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
       else if (item.kind === "quote") beep("ding");
     }
     if (CARD.includes(item.kind) || item.kind === "quote" || item.kind === "heading") setPop((p) => p + 1);
+    // fetch the next two recordings now, so the next lines start without a gap
+    for (const f of flat.slice(pos + 1, pos + 3)) {
+      const c = narr[scenes[f.si].items[f.ii].line.speak];
+      if (c) preloadClip(voiceUrl(c[0]));
+    }
     speaker.current!.say(item.line, {
+      clip: clipOf(narr[item.line.speak]),
       voice,
       fallbacks: voices,
       onSound,
       rate: prefs.rate,
-      pitch: PITCH[prefs.style],
+      pitch: 1,
       onWord: setWord,
       onEnd: () => {
         const next = pos + 1;
@@ -224,7 +142,7 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
       window.clearTimeout(gap.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, pos, run, voice, prefs.rate, prefs.style]);
+  }, [playing, pos, run, narr, prefs.rate]);
 
   useEffect(() => {
     if (started && pos > 0 && !finished) localStorage.setItem(posKey, String(pos));
@@ -255,7 +173,7 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
     setRun((r) => r + 1);
   };
   const start = (from: number) => {
-    tester.current?.stop();
+    unlockNarrator();
     LineSpeaker.unlock();
     if (prefs.beeps) beep("boot");
     setStarted(true);
@@ -269,7 +187,7 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
   const toggle = () => {
     if (!started) return start(0);
     if (playing) return setPlaying(false);
-    tester.current?.stop();
+    unlockNarrator();
     LineSpeaker.unlock();
     if (finished) {
       setFinished(false);
@@ -277,27 +195,6 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
     }
     setRun((r) => r + 1);
     setPlaying(true);
-  };
-  // sound test: forget voices that failed, beep, then say one short line and report what happened
-  const testSound = () => {
-    LineSpeaker.unlock();
-    failedVoices.clear();
-    setPlaying(false);
-    setSound(null);
-    setTest("Testing the sound…");
-    beep("blip", 0.08);
-    window.setTimeout(() => {
-      if (!tester.current) tester.current = new LineSpeaker();
-      tester.current.say(buildLine("Hello! I am SEAN. If you can hear me, the sound works."), {
-        voice, fallbacks: voices, rate: prefs.rate, pitch: PITCH[prefs.style],
-        onWord: () => {},
-        onEnd: () => {},
-        onSound: (s) => {
-          setTest(soundText(s));
-          if (s.kind !== "silent") setSound(s);
-        },
-      });
-    }, 200);
   };
   const prevScene = () => go(cur.ii > 0 ? scene.first : scenes[Math.max(0, cur.si - 1)].first);
   const nextScene = () => go(scenes[Math.min(scenes.length - 1, cur.si + 1)].first);
@@ -328,8 +225,13 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
     return () => window.removeEventListener("keydown", onKey);
   }, [active]);
 
-  // time left at the chosen speed
-  const lineMs = useMemo(() => flat.map(({ si, ii }) => estimateMs(scenes[si].items[ii].line, 1) + 260), [flat, scenes]);
+  // time left at the chosen speed (the real recording length when there is one)
+  const lineMs = useMemo(() => flat.map(({ si, ii }) => {
+    const line = scenes[si].items[ii].line;
+    return (narr?.[line.speak]?.[1] ?? estimateMs(line, 1)) + 260;
+  }), [flat, scenes, narr]);
+  const missing = useMemo(() => (narr ? flat.filter(({ si, ii }) => !narr[scenes[si].items[ii].line.speak]).length : 0),
+    [flat, scenes, narr]);
   const leftMin = Math.max(1, Math.round(lineMs.slice(pos).reduce((a, b) => a + b, 0) / prefs.rate / 60000));
   const totalMin = Math.max(1, Math.round(lineMs.reduce((a, b) => a + b, 0) / prefs.rate / 60000));
 
@@ -382,13 +284,18 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
             <div className="lp-start-sub">
               <Headphones className="sq-inline-ic" /> Turn your sound on · about {totalMin} min · words light up as he says them
             </div>
+            <div className="lp-voice-tag">Voice: SEAN narrator, the voice of our video lessons</div>
             {saved > 0 && (
               <button type="button" className="sq-chip" onClick={() => start(saved)}>
                 Continue from part {flat[saved].si + 1}: {scenes[flat[saved].si].label}
               </button>
             )}
-            {(!canSpeak || (voicesChecked && !voices.length)) && (
-              <div className="lp-sound is-bad">This browser has no voices, so SEAN can't talk here: he will show the words without sound. Open the dashboard in Google Chrome or Microsoft Edge.</div>
+            {missing > 0 && (
+              <div className="lp-sound">
+                {missing === total
+                  ? "The narrator voice for this level is still being recorded, so today SEAN reads it with the browser voice."
+                  : `${missing} line${missing === 1 ? " is" : "s are"} still being recorded; SEAN reads ${missing === 1 ? "it" : "those"} with the browser voice.`}
+              </div>
             )}
             <div className="lp-keys">Space = play / pause · ← → = line · Shift + ← → = part</div>
           </div>
@@ -415,46 +322,9 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
           aria-label={prefs.beeps ? "Bot beeps on" : "Bot beeps off"} title="Bot beeps">
           {prefs.beeps ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
         </button>
-        <button type="button" className={`lp-btn${settings ? " is-on" : ""}`} onClick={() => setSettings((s) => !s)} aria-label="Voice settings" title="Voice settings">
-          <Settings2 className="h-4 w-4" />
-        </button>
-        {settings && (
-          <div className="lp-settings">
-            <label>
-              <span className="sq-label">Voice style</span>
-              <select className="sq-select" value={prefs.style} onChange={(e) => setPrefs({ style: e.target.value as VoiceStyle })}>
-                {STYLES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-              </select>
-            </label>
-            <label>
-              <span className="sq-label">Voice</span>
-              <select className="sq-select" value={voice?.name ?? ""} disabled={!voices.length}
-                onChange={(e) => { failedVoices.delete(e.target.value); setPrefs({ voice: e.target.value }); }}>
-                {voices.length ? voices.map((v) => (
-                  <option key={v.name} value={v.name}>
-                    {shortVoiceName(v.name)}{isFlakyOnline(v) ? " (online)" : ""}{failedVoices.has(v.name) ? " (no sound)" : ""}
-                  </option>
-                )) : <option value="">No voice in this browser</option>}
-              </select>
-            </label>
-            <button type="button" className="sq-chip lp-test" onClick={testSound}>
-              <Volume2 className="sq-inline-ic" /> Test sound
-            </button>
-            {test && <span className="lp-test-out" role="status">{test}</span>}
-            <span className="lp-settings-tip">
-              Tip: the Windows voices (Mark, David, Zira) work without internet. Voices marked (online) need Google's server
-              and can stay silent. Microsoft Edge has the most natural voices.
-            </span>
-          </div>
-        )}
       </div>
-      {started && (note || sound?.kind === "silent") && (
-        <div className={`lp-sound${sound?.kind === "silent" ? " is-bad" : ""}`} role="status">
-          {sound?.kind === "silent" ? soundText(sound) : note}
-          {sound?.kind === "silent" && !settings && (
-            <button type="button" className="sq-chip" onClick={() => setSettings(true)}>Open sound settings</button>
-          )}
-        </div>
+      {started && sound?.kind === "silent" && (
+        <div className="lp-sound is-bad" role="status">{soundText(sound)}</div>
       )}
     </section>
   );

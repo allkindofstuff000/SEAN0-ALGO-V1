@@ -149,7 +149,17 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   `sources` (fact-check pages, shown as "Facts ... checked against"). Frontend: Homework tab in `School.tsx`,
   `pages/SchoolHomework.tsx` (`/school/homework/:n`, drafts in localStorage `school-hw-draft-<n>`, `SourceList`), map
   badge `.gm-hw`, homework bar on the lesson page, LevelComplete line; styles `hw-*` at the end of `school.css`.
-  Teacher: `quizbot.py hw-subs [--lesson N]` / `hw-review N SUB "text"`.
+  Teacher: `quizbot.py hw-subs [--lesson N]` / `hw-review N SUB "text"`. All 100 homework levels are live (2026-12-07).
+- **v6 Narrator voice (2026-12-07):** the owner asked for the voice of our video lessons instead of the browser voices.
+  Listen mode now plays one recorded MP3 per spoken line (Kokoro `am_michael`, speed 1.0, the Video Editing project's
+  narrator + its leveling chain) with Whisper word times for the karaoke highlight (rAF + 60 ms timer). The voice / style
+  pickers and Test sound are gone (only speed + beeps). Built on the PC: `python SEAN-SCHOOL/tools/voice_build.py all N-M`
+  (lines from `frontend/scripts/lesson_lines.ts` = the player's own `lib/lessonScript.ts`; Kokoro in `Video Editing/tools/
+  .venv-tts` on CPU, Whisper small.en in `.venv` on GPU; numbers read trader-style; clip key = sha1 of the spoken text, so
+  only new / edited lines are recorded). Server: `/opt/sean0algo/school_voice/{f,lessons}`, `GET /api/school/voice/lesson/{n}`
+  (423 when locked) and `/voice/f/{key}.mp3` (immutable cache). A line without a clip falls back to the browser voice (note
+  on the start screen). **After pushing new or edited lesson text, run `voice_build.py all N-M`.** Quiz "Listen" buttons still
+  use the browser voice. Back up school_voice with the rest (or rebuild it from the PC cache `SEAN-SCHOOL/course/voice`).
 
 ## Operations state and robustness pass (2026-11-08)
 - **Live 30-day scorecard drove config changes:** BTC and SOL RSI EMA are **PAUSED** via the

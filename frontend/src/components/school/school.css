@@ -952,15 +952,10 @@ a.sq-node:hover { border-color: hsl(var(--primary) / 0.7); transform: translateY
   font-size: 11.5px; font-weight: 800; font-variant-numeric: tabular-nums;
 }
 .lp-rate.is-on { background: var(--wc); color: hsl(224 40% 8%); }
-.lp-settings {
-  flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; padding: 8px 4px 2px;
-  border-top: 1px solid hsl(var(--border)); animation: sq-rise 0.25s ease-out;
+.lp-voice-tag {
+  font-size: 11.5px; font-weight: 700; letter-spacing: 0.02em; color: hsl(var(--wh) 85% 68%);
+  padding: 3px 10px; border-radius: 999px; border: 1px solid hsl(var(--wh) 85% 60% / 0.35); background: hsl(var(--wh) 85% 60% / 0.08);
 }
-.lp-settings label { display: flex; flex-direction: column; gap: 4px; }
-.lp-settings .sq-select { margin-left: 0; min-width: 160px; }
-.lp-settings-tip { font-size: 11.5px; color: hsl(var(--muted-foreground)); flex-basis: 100%; }
-.lp-test { align-self: flex-end; }
-.lp-test-out { flex: 1 1 260px; align-self: center; font-size: 12.5px; line-height: 1.45; color: hsl(var(--foreground)); }
 .lp-sound {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; padding: 9px 12px; border-radius: 12px;
   font-size: 13px; line-height: 1.45; color: hsl(var(--foreground));

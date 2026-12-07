@@ -1,5 +1,7 @@
-// SEAN bot voice: the browser's own text-to-speech (Web Speech API, no server, works for every lesson), trading-word
-// pronunciation, word-by-word timing for the highlight, and little bot sound effects (Web Audio beeps).
+// SEAN's voice. Lessons play the NARRATOR: one recorded MP3 per line (Kokoro "am_michael", the voice of our video
+// lessons, made by SEAN-SCHOOL/tools/voice_build.py) with the start time of every word for the karaoke highlight.
+// The browser's own text-to-speech (Web Speech API) is only the backup for a line that has no recording yet, and the
+// voice of the quiz "Listen" buttons. Plus trading-word pronunciation and little bot sound effects (Web Audio beeps).
 
 export type Tok = { t: string; bold: boolean; s: number; e: number }; // shown word + its span in the spoken text
 export type SpokenLine = { toks: Tok[]; speak: string };
@@ -136,14 +138,71 @@ export const failedVoices = new Set<string>();
 
 /** What happened to the sound of the last line. */
 export type SoundState =
+  | { kind: "narrator" }
   | { kind: "ok"; voice: string }
   | { kind: "switched"; from: string; to: string }
   | { kind: "silent"; why: "no-voice" | "blocked" | "failed" };
 export const shortVoiceName = (n: string) =>
   n.replace(/^Microsoft\s+/i, "").replace(/\s+Online \(Natural\)/i, " (natural)").replace(/\s+-\s+English.*$/i, "").replace(/^Google\s+/i, "Google ");
 
+// ── the narrator (recorded clips) ────────────────────────────────────────────────────────────────────────────────
+/** A recorded line: MP3 url, length, and [char in the spoken text, ms] for every spoken word. */
+export type NarratorClip = { url: string; ms: number; w: [number, number][] };
+
+let player: HTMLAudioElement | null = null;
+function narrator(): HTMLAudioElement {
+  if (!player) {
+    player = new Audio();
+    player.preload = "auto";
+  }
+  return player;
+}
+
+// clips fetched ahead of time (the next lines), so a line starts without a gap
+const warm = new Map<string, string | null>();
+export function preloadClip(url: string) {
+  if (warm.has(url)) return;
+  warm.set(url, null);
+  fetch(url)
+    .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+    .then((b) => {
+      if (warm.has(url)) warm.set(url, URL.createObjectURL(b));
+    })
+    .catch(() => warm.delete(url));
+  while (warm.size > 12) {
+    const [k, v] = warm.entries().next().value as [string, string | null];
+    if (v) URL.revokeObjectURL(v);
+    warm.delete(k);
+  }
+}
+
+// iOS / Safari only let an audio element play after it once played inside a tap: play a tiny silent sound then
+function silentWav(): string {
+  const n = 240;
+  const b = new DataView(new ArrayBuffer(44 + n * 2));
+  const str = (o: number, t: string) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); b.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 24000, true);
+  b.setUint32(28, 48000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); str(36, "data"); b.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([b.buffer], { type: "audio/wav" }));
+}
+let silent: string | null = null;
+export function unlockNarrator() {
+  try {
+    const a = narrator();
+    if (!a.paused) return;
+    silent = silent ?? silentWav();
+    a.src = silent;
+    void a.play().catch(() => {});
+  } catch {
+    /* ignore */
+  }
+}
+
 // ── the speaker ──────────────────────────────────────────────────────────────────────────────────────────────────
 type SayOpts = {
+  /** The recorded narrator line. Without it (not recorded yet) the browser voice says the line. */
+  clip?: NarratorClip | null;
   voice?: SpeechSynthesisVoice | null;
   /** Voices to try, in order, when `voice` does not play. */
   fallbacks?: SpeechSynthesisVoice[];
@@ -158,15 +217,21 @@ type SayOpts = {
 export class LineSpeaker {
   private token = 0;
   private timers: number[] = [];
+  private raf = 0;
+  private ownsPlayer = false;
 
   private clear() {
     this.timers.forEach((t) => window.clearTimeout(t));
     this.timers = [];
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
   }
 
   stop() {
     this.token++;
     this.clear();
+    if (this.ownsPlayer && player && !player.paused) player.pause();
+    this.ownsPlayer = false;
     if (canSpeak) window.speechSynthesis.cancel();
   }
 
@@ -217,70 +282,133 @@ export class LineSpeaker {
       timed(est);
       later(finish, est + 150);
     };
-    if (!canSpeak) return silent("no-voice");
-    const seen = new Set<string>();
-    const queue = [o.voice, ...(o.fallbacks ?? [])].filter((v): v is SpeechSynthesisVoice => {
-      if (!v || seen.has(v.name)) return false;
-      seen.add(v.name);
-      return !failedVoices.has(v.name);
-    });
-    if (!queue.length) return silent(seen.size ? "failed" : "no-voice");
-    const synth = window.speechSynthesis;
+    // the browser voice (backup): try the voices one by one
+    const browser = () => {
+      if (!canSpeak) return silent("no-voice");
+      const seen = new Set<string>();
+      const queue = [o.voice, ...(o.fallbacks ?? [])].filter((v): v is SpeechSynthesisVoice => {
+        if (!v || seen.has(v.name)) return false;
+        seen.add(v.name);
+        return !failedVoices.has(v.name);
+      });
+      if (!queue.length) return silent(seen.size ? "failed" : "no-voice");
+      const synth = window.speechSynthesis;
 
-    // try the voices one by one: a voice that does not start within 2.6 s (e.g. Chrome's online Google voices
-    // when Google's speech server does not answer) is marked failed and the line is said again with the next one
-    const attempt = (k: number) => {
-      if (!live()) return;
-      if (k >= queue.length) return silent("failed");
-      const v = queue[k];
-      const u = new SpeechSynthesisUtterance(line.speak);
-      u.voice = v;
-      u.lang = v.lang;
-      u.rate = o.rate;
-      u.pitch = o.pitch;
-      let started = false;
-      let dead = false;
-      const fail = () => {
-        if (dead || started || !live()) return;
-        dead = true;
-        failedVoices.add(v.name);
-        synth.cancel();
-        later(() => attempt(k + 1), 150);
+      // try the voices one by one: a voice that does not start within 2.6 s (e.g. Chrome's online Google voices
+      // when Google's speech server does not answer) is marked failed and the line is said again with the next one
+      const attempt = (k: number) => {
+        if (!live()) return;
+        if (k >= queue.length) return silent("failed");
+        const v = queue[k];
+        const u = new SpeechSynthesisUtterance(line.speak);
+        u.voice = v;
+        u.lang = v.lang;
+        u.rate = o.rate;
+        u.pitch = o.pitch;
+        let started = false;
+        let dead = false;
+        const fail = () => {
+          if (dead || started || !live()) return;
+          dead = true;
+          failedVoices.add(v.name);
+          synth.cancel();
+          later(() => attempt(k + 1), 150);
+        };
+        u.onstart = () => {
+          if (!live() || dead) return;
+          started = true;
+          o.onSound?.(k === 0 ? { kind: "ok", voice: v.name } : { kind: "switched", from: queue[0].name, to: v.name });
+          o.onWord(-1);
+          later(() => { if (!gotWord) timed(Math.max(400, est - 450)); }, 450);
+          later(finish, est * 2.2 + 4000); // watchdog: some engines never fire onend
+        };
+        u.onboundary = (e) => {
+          if (!live() || dead || (e.name && e.name !== "word")) return;
+          gotWord = true;
+          o.onWord(tokAt(line, e.charIndex));
+        };
+        u.onend = () => {
+          if (dead) return;
+          if (started) finish();
+          else fail();
+        };
+        u.onerror = (e) => {
+          if (dead || e.error === "interrupted" || e.error === "canceled") return;
+          if (e.error === "not-allowed") {
+            dead = true; // the browser wants a click first: not the voice's fault
+            return silent("blocked");
+          }
+          if (started) finish();
+          else fail();
+        };
+        later(fail, 2600);
+        later(() => {
+          if (synth.paused) synth.resume();
+          synth.speak(u);
+        }, k === 0 ? 60 : 0);
       };
-      u.onstart = () => {
-        if (!live() || dead) return;
-        started = true;
-        o.onSound?.(k === 0 ? { kind: "ok", voice: v.name } : { kind: "switched", from: queue[0].name, to: v.name });
-        o.onWord(-1);
-        later(() => { if (!gotWord) timed(Math.max(400, est - 450)); }, 450);
-        later(finish, est * 2.2 + 4000); // watchdog: some engines never fire onend
-      };
-      u.onboundary = (e) => {
-        if (!live() || dead || (e.name && e.name !== "word")) return;
-        gotWord = true;
-        o.onWord(tokAt(line, e.charIndex));
-      };
-      u.onend = () => {
-        if (dead) return;
-        if (started) finish();
-        else fail();
-      };
-      u.onerror = (e) => {
-        if (dead || e.error === "interrupted" || e.error === "canceled") return;
-        if (e.error === "not-allowed") {
-          dead = true; // the browser wants a click first: not the voice's fault
-          return silent("blocked");
-        }
-        if (started) finish();
-        else fail();
-      };
-      later(fail, 2600);
-      later(() => {
-        if (synth.paused) synth.resume();
-        synth.speak(u);
-      }, k === 0 ? 60 : 0);
+      attempt(0);
     };
-    attempt(0);
+    // the narrator: play the recorded line, light up each word at its time in the recording
+    if (o.clip) {
+      const c = o.clip;
+      const a = narrator();
+      this.ownsPlayer = true;
+      const at = line.toks.map((k) => {
+        let t = 0;
+        for (const [ci, ms] of c.w) {
+          if (ci > k.s) break;
+          t = ms;
+        }
+        return t;
+      });
+      let shown = -2;
+      const update = () => {
+        if (!live()) return false;
+        const t = a.currentTime * 1000 + 40;
+        let i = -1;
+        while (i + 1 < at.length && at[i + 1] <= t) i++;
+        if (i !== shown) o.onWord((shown = i));
+        return true;
+      };
+      // two clocks: animation frames (smooth) and a 60 ms timer (frames can be slowed to 1-2 a second when the
+      // window is covered or in some embedded browsers); onWord only fires when the word changes
+      const tick = () => {
+        const frame = () => {
+          if (update()) this.raf = requestAnimationFrame(frame);
+        };
+        frame();
+        this.timers.push(window.setInterval(update, 60));
+      };
+      a.onended = () => {
+        if (my === this.token) finish();
+      };
+      a.onerror = () => {
+        if (my === this.token && !ended) {
+          this.clear();
+          browser(); // the clip did not load: the browser voice says this line
+        }
+      };
+      a.src = warm.get(c.url) || c.url;
+      a.defaultPlaybackRate = o.rate; // a new src resets playbackRate to this
+      a.playbackRate = o.rate;
+      a.preservesPitch = true; // faster, same voice (no chipmunk)
+      a.play()
+        .then(() => {
+          if (!live()) return a.pause();
+          o.onSound?.({ kind: "narrator" });
+          tick();
+          later(finish, (c.ms / Math.max(0.5, o.rate)) * 1.6 + 4000); // watchdog: never hang on a line
+        })
+        .catch((e: DOMException) => {
+          if (!live() || e?.name === "AbortError") return;
+          if (e?.name === "NotAllowedError") return silent("blocked");
+          this.clear();
+          browser();
+        });
+      return;
+    }
+    browser();
   }
 }
 
