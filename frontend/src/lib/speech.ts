@@ -120,24 +120,38 @@ const RANK = [
   /Microsoft (Mark|David|Zira)/i,
   /Samantha|Daniel|Alex|Karen/i,
 ];
+/** Online voices that are not Edge's "Natural" ones (Chrome's Google voices) often stay silent, so they come last. */
+export const isFlakyOnline = (v: SpeechSynthesisVoice) => !v.localService && !/Natural/i.test(v.name);
 export function sortVoices(list: SpeechSynthesisVoice[]): SpeechSynthesisVoice[] {
   const en = list.filter((v) => /^en([-_]|$)/i.test(v.lang));
   const score = (v: SpeechSynthesisVoice) => {
     const i = RANK.findIndex((r) => r.test(v.name));
-    return (i < 0 ? 50 : i) + (/^en[-_]US/i.test(v.lang) ? 0 : 0.5);
+    return (i < 0 ? 50 : i) + (isFlakyOnline(v) ? 100 : 0) + (/^en[-_]US/i.test(v.lang) ? 0 : 0.5);
   };
   return en.sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name));
 }
+
+/** Voices that did not play on this page (no start within a few seconds, or an error). Skipped until a sound test. */
+export const failedVoices = new Set<string>();
+
+/** What happened to the sound of the last line. */
+export type SoundState =
+  | { kind: "ok"; voice: string }
+  | { kind: "switched"; from: string; to: string }
+  | { kind: "silent"; why: "no-voice" | "blocked" | "failed" };
 export const shortVoiceName = (n: string) =>
   n.replace(/^Microsoft\s+/i, "").replace(/\s+Online \(Natural\)/i, " (natural)").replace(/\s+-\s+English.*$/i, "").replace(/^Google\s+/i, "Google ");
 
 // ── the speaker ──────────────────────────────────────────────────────────────────────────────────────────────────
 type SayOpts = {
   voice?: SpeechSynthesisVoice | null;
+  /** Voices to try, in order, when `voice` does not play. */
+  fallbacks?: SpeechSynthesisVoice[];
   rate: number;
   pitch: number;
   onWord: (i: number) => void;
   onEnd: () => void;
+  onSound?: (s: SoundState) => void;
 };
 
 /** Says one line at a time. Word highlight follows the voice's word events, or a timer when the voice has none. */
@@ -195,48 +209,78 @@ export class LineSpeaker {
       });
     };
 
-    if (!canSpeak || !o.voice) {
-      o.onWord(-1);
-      timed(est);
-      later(finish, est + 150);
-      return;
-    }
-    const synth = window.speechSynthesis;
-    const u = new SpeechSynthesisUtterance(line.speak);
-    u.voice = o.voice;
-    u.lang = o.voice.lang;
-    u.rate = o.rate;
-    u.pitch = o.pitch;
-    let started = false;
-    u.onstart = () => {
+    // no sound possible: carry on with the timed highlight so the lesson still moves
+    const silent = (why: "no-voice" | "blocked" | "failed") => {
       if (!live()) return;
-      started = true;
-      o.onWord(-1);
-      later(() => { if (!gotWord) timed(Math.max(400, est - 450)); }, 450);
-    };
-    u.onboundary = (e) => {
-      if (!live() || (e.name && e.name !== "word")) return;
-      gotWord = true;
-      o.onWord(tokAt(line, e.charIndex));
-    };
-    u.onend = () => finish();
-    u.onerror = (e) => {
-      if (e.error === "interrupted" || e.error === "canceled") return;
-      finish();
-    };
-    // speech that never starts (blocked / no audio): carry on silently with the timed highlight
-    later(() => {
-      if (started) return;
-      synth.cancel();
+      o.onSound?.({ kind: "silent", why });
       o.onWord(-1);
       timed(est);
       later(finish, est + 150);
-    }, 2600);
-    later(finish, est * 2.2 + 4000); // watchdog: some engines never fire onend
-    later(() => {
-      if (synth.paused) synth.resume();
-      synth.speak(u);
-    }, 60);
+    };
+    if (!canSpeak) return silent("no-voice");
+    const seen = new Set<string>();
+    const queue = [o.voice, ...(o.fallbacks ?? [])].filter((v): v is SpeechSynthesisVoice => {
+      if (!v || seen.has(v.name)) return false;
+      seen.add(v.name);
+      return !failedVoices.has(v.name);
+    });
+    if (!queue.length) return silent(seen.size ? "failed" : "no-voice");
+    const synth = window.speechSynthesis;
+
+    // try the voices one by one: a voice that does not start within 2.6 s (e.g. Chrome's online Google voices
+    // when Google's speech server does not answer) is marked failed and the line is said again with the next one
+    const attempt = (k: number) => {
+      if (!live()) return;
+      if (k >= queue.length) return silent("failed");
+      const v = queue[k];
+      const u = new SpeechSynthesisUtterance(line.speak);
+      u.voice = v;
+      u.lang = v.lang;
+      u.rate = o.rate;
+      u.pitch = o.pitch;
+      let started = false;
+      let dead = false;
+      const fail = () => {
+        if (dead || started || !live()) return;
+        dead = true;
+        failedVoices.add(v.name);
+        synth.cancel();
+        later(() => attempt(k + 1), 150);
+      };
+      u.onstart = () => {
+        if (!live() || dead) return;
+        started = true;
+        o.onSound?.(k === 0 ? { kind: "ok", voice: v.name } : { kind: "switched", from: queue[0].name, to: v.name });
+        o.onWord(-1);
+        later(() => { if (!gotWord) timed(Math.max(400, est - 450)); }, 450);
+        later(finish, est * 2.2 + 4000); // watchdog: some engines never fire onend
+      };
+      u.onboundary = (e) => {
+        if (!live() || dead || (e.name && e.name !== "word")) return;
+        gotWord = true;
+        o.onWord(tokAt(line, e.charIndex));
+      };
+      u.onend = () => {
+        if (dead) return;
+        if (started) finish();
+        else fail();
+      };
+      u.onerror = (e) => {
+        if (dead || e.error === "interrupted" || e.error === "canceled") return;
+        if (e.error === "not-allowed") {
+          dead = true; // the browser wants a click first: not the voice's fault
+          return silent("blocked");
+        }
+        if (started) finish();
+        else fail();
+      };
+      later(fail, 2600);
+      later(() => {
+        if (synth.paused) synth.resume();
+        synth.speak(u);
+      }, k === 0 ? 60 : 0);
+    };
+    attempt(0);
   }
 }
 

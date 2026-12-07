@@ -5,6 +5,7 @@ import { LineSpeaker, buildLine, canSpeak, loadPrefs, sortVoices, PITCH } from "
 
 export function SpeakButton({ text, label = "Read it to me" }: { text: string; label?: string }) {
   const [on, setOn] = useState(false);
+  const [msg, setMsg] = useState("");
   const sp = useRef<LineSpeaker | null>(null);
   useEffect(() => () => sp.current?.stop(), []);
   useEffect(() => {
@@ -25,12 +26,16 @@ export function SpeakButton({ text, label = "Read it to me" }: { text: string; l
     const voices = sortVoices(window.speechSynthesis.getVoices());
     const voice = voices.find((v) => v.name === prefs.voice) ?? voices[0] ?? null;
     setOn(true);
-    sp.current.say(buildLine(text), { voice, rate: prefs.rate, pitch: PITCH[prefs.style], onWord: () => {}, onEnd: () => setOn(false) });
+    sp.current.say(buildLine(text), {
+      voice, fallbacks: voices, rate: prefs.rate, pitch: PITCH[prefs.style], onWord: () => {}, onEnd: () => setOn(false),
+      onSound: (s) => setMsg(s.kind === "silent" ? "No sound: check the tab is not muted and the volume is up" : ""),
+    });
   };
   return (
-    <button type="button" className={`sq-speak${on ? " is-on" : ""}`} onClick={click} aria-label={on ? "Stop reading" : label} title={on ? "Stop" : label}>
+    <button type="button" className={`sq-speak${on ? " is-on" : ""}${msg ? " is-mute" : ""}`} onClick={click}
+      aria-label={on ? "Stop reading" : label} title={msg || (on ? "Stop" : label)}>
       {on ? <Square className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-      <span>{on ? "Stop" : "Listen"}</span>
+      <span>{on ? (msg ? "No sound" : "Stop") : "Listen"}</span>
     </button>
   );
 }

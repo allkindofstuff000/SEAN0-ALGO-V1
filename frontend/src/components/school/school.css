@@ -958,7 +958,17 @@ a.sq-node:hover { border-color: hsl(var(--primary) / 0.7); transform: translateY
 }
 .lp-settings label { display: flex; flex-direction: column; gap: 4px; }
 .lp-settings .sq-select { margin-left: 0; min-width: 160px; }
-.lp-settings-tip { font-size: 11.5px; color: hsl(var(--muted-foreground)); }
+.lp-settings-tip { font-size: 11.5px; color: hsl(var(--muted-foreground)); flex-basis: 100%; }
+.lp-test { align-self: flex-end; }
+.lp-test-out { flex: 1 1 260px; align-self: center; font-size: 12.5px; line-height: 1.45; color: hsl(var(--foreground)); }
+.lp-sound {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; padding: 9px 12px; border-radius: 12px;
+  font-size: 13px; line-height: 1.45; color: hsl(var(--foreground));
+  background: hsl(var(--wh) 88% 58% / 0.08); border: 1px solid hsl(var(--wh) 88% 58% / 0.35); animation: sq-rise 0.25s ease-out;
+}
+.lp-sound.is-bad { background: hsl(0 80% 55% / 0.08); border-color: hsl(0 80% 60% / 0.45); }
+.lp-start .lp-sound { max-width: 460px; text-align: left; }
+.sq-speak.is-mute { border-color: hsl(0 80% 60% / 0.6); }
 
 .sq-speak {
   display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 3px 10px; border-radius: 999px; cursor: pointer;

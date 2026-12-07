@@ -12,7 +12,7 @@ import { DataTable, Confetti } from "./QuizRunner";
 import { WORLDS, worldOf, type LessonContent } from "@/lib/school";
 import {
   LineSpeaker, buildLine, sentences, canSpeak, loadPrefs, savePrefs, sortVoices, shortVoiceName, estimateMs, beep, PITCH,
-  type SpokenLine, type VoicePrefs, type VoiceStyle,
+  failedVoices, isFlakyOnline, type SpokenLine, type VoicePrefs, type VoiceStyle, type SoundState,
 } from "@/lib/speech";
 
 type ItemKind = "title" | "goal" | "heading" | "say" | "bullet" | "step" | "rule" | "mistake" | "word" | "quote" | "outro";
@@ -23,6 +23,16 @@ type Scene = { kind: SceneKind; label: string; items: Item[]; first: number };
 const CARD: ItemKind[] = ["bullet", "step", "rule", "mistake", "word"];
 const RATES = [0.75, 1, 1.25, 1.5];
 const STYLES: [VoiceStyle, string][] = [["bot", "Bot voice"], ["deep", "Deep bot"], ["natural", "Natural"]];
+const MUTED_TIP = "Check that this browser tab is not muted (right-click the tab) and that your computer's volume is up.";
+
+/** A plain sentence about the sound, for the warning bar and the sound test. */
+export function soundText(s: SoundState): string {
+  if (s.kind === "ok") return `SEAN is talking with the voice ${shortVoiceName(s.voice)}. Can't hear him? ${MUTED_TIP}`;
+  if (s.kind === "switched") return `The voice ${shortVoiceName(s.from)} gave no sound here, so SEAN switched to ${shortVoiceName(s.to)}.`;
+  if (s.why === "no-voice") return "This browser has no voices, so SEAN can't talk here. Open the dashboard in Google Chrome or Microsoft Edge.";
+  if (s.why === "blocked") return "The browser blocked the sound until you click. Press play (or Test sound) once more.";
+  return `None of the voices made a sound, so SEAN is showing the words without sound. ${MUTED_TIP} Then open the voice settings (gear button) and press Test sound.`;
+}
 
 function paragraphs(text: string): { bullets: boolean; parts: string[] }[] {
   const out: { bullets: boolean; parts: string[] }[] = [];
@@ -122,10 +132,16 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
   const [run, setRun] = useState(0);
   const [prefs, setPrefsState] = useState<VoicePrefs>(loadPrefs);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [voicesChecked, setVoicesChecked] = useState(false);
+  const [sound, setSound] = useState<SoundState | null>(null);
+  const [note, setNote] = useState("");
+  const [test, setTest] = useState("");
   const [settings, setSettings] = useState(false);
   const [pop, setPop] = useState(0);
   const speaker = useRef<LineSpeaker | null>(null);
   if (!speaker.current) speaker.current = new LineSpeaker();
+  const tester = useRef<LineSpeaker | null>(null);
+  const noteTimer = useRef<number | undefined>(undefined);
   const gap = useRef<number | undefined>(undefined);
   const panel = useRef<HTMLDivElement>(null);
   const bot = useRef(onBot);
@@ -136,8 +152,21 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
     const load = () => setVoices(sortVoices(window.speechSynthesis.getVoices()));
     load();
     window.speechSynthesis.addEventListener("voiceschanged", load);
-    return () => window.speechSynthesis.removeEventListener("voiceschanged", load);
+    const t = window.setTimeout(() => setVoicesChecked(true), 1500);
+    return () => {
+      window.clearTimeout(t);
+      window.speechSynthesis.removeEventListener("voiceschanged", load);
+    };
   }, []);
+  // what the last line sounded like: keep the warning bar honest, remember a switched voice for a while
+  const onSound = (s: SoundState) => {
+    setSound((old) => (old && JSON.stringify(old) === JSON.stringify(s) ? old : s));
+    if (s.kind === "switched") {
+      setNote(soundText(s));
+      window.clearTimeout(noteTimer.current);
+      noteTimer.current = window.setTimeout(() => setNote(""), 9000);
+    }
+  };
   const voice = useMemo(() => voices.find((v) => v.name === prefs.voice) ?? voices[0] ?? null, [voices, prefs.voice]);
   const setPrefs = (p: Partial<VoicePrefs>) =>
     setPrefsState((old) => {
@@ -148,7 +177,9 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
 
   useEffect(() => () => {
     speaker.current?.stop();
+    tester.current?.stop();
     window.clearTimeout(gap.current);
+    window.clearTimeout(noteTimer.current);
   }, []);
   useEffect(() => {
     if (!active) setPlaying(false);
@@ -170,6 +201,8 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
     if (CARD.includes(item.kind) || item.kind === "quote" || item.kind === "heading") setPop((p) => p + 1);
     speaker.current!.say(item.line, {
       voice,
+      fallbacks: voices,
+      onSound,
       rate: prefs.rate,
       pitch: PITCH[prefs.style],
       onWord: setWord,
@@ -222,6 +255,7 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
     setRun((r) => r + 1);
   };
   const start = (from: number) => {
+    tester.current?.stop();
     LineSpeaker.unlock();
     if (prefs.beeps) beep("boot");
     setStarted(true);
@@ -235,6 +269,7 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
   const toggle = () => {
     if (!started) return start(0);
     if (playing) return setPlaying(false);
+    tester.current?.stop();
     LineSpeaker.unlock();
     if (finished) {
       setFinished(false);
@@ -242,6 +277,27 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
     }
     setRun((r) => r + 1);
     setPlaying(true);
+  };
+  // sound test: forget voices that failed, beep, then say one short line and report what happened
+  const testSound = () => {
+    LineSpeaker.unlock();
+    failedVoices.clear();
+    setPlaying(false);
+    setSound(null);
+    setTest("Testing the sound…");
+    beep("blip", 0.08);
+    window.setTimeout(() => {
+      if (!tester.current) tester.current = new LineSpeaker();
+      tester.current.say(buildLine("Hello! I am SEAN. If you can hear me, the sound works."), {
+        voice, fallbacks: voices, rate: prefs.rate, pitch: PITCH[prefs.style],
+        onWord: () => {},
+        onEnd: () => {},
+        onSound: (s) => {
+          setTest(soundText(s));
+          if (s.kind !== "silent") setSound(s);
+        },
+      });
+    }, 200);
   };
   const prevScene = () => go(cur.ii > 0 ? scene.first : scenes[Math.max(0, cur.si - 1)].first);
   const nextScene = () => go(scenes[Math.min(scenes.length - 1, cur.si + 1)].first);
@@ -331,7 +387,9 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
                 Continue from part {flat[saved].si + 1}: {scenes[flat[saved].si].label}
               </button>
             )}
-            {!canSpeak && <div className="lp-start-sub">This browser has no voice: SEAN will show the words without sound.</div>}
+            {(!canSpeak || (voicesChecked && !voices.length)) && (
+              <div className="lp-sound is-bad">This browser has no voices, so SEAN can't talk here: he will show the words without sound. Open the dashboard in Google Chrome or Microsoft Edge.</div>
+            )}
             <div className="lp-keys">Space = play / pause · ← → = line · Shift + ← → = part</div>
           </div>
         )}
@@ -370,15 +428,34 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
             </label>
             <label>
               <span className="sq-label">Voice</span>
-              <select className="sq-select" value={voice?.name ?? ""} onChange={(e) => setPrefs({ voice: e.target.value })} disabled={!voices.length}>
-                {voices.length ? voices.map((v) => <option key={v.name} value={v.name}>{shortVoiceName(v.name)}</option>)
-                  : <option value="">No voice in this browser</option>}
+              <select className="sq-select" value={voice?.name ?? ""} disabled={!voices.length}
+                onChange={(e) => { failedVoices.delete(e.target.value); setPrefs({ voice: e.target.value }); }}>
+                {voices.length ? voices.map((v) => (
+                  <option key={v.name} value={v.name}>
+                    {shortVoiceName(v.name)}{isFlakyOnline(v) ? " (online)" : ""}{failedVoices.has(v.name) ? " (no sound)" : ""}
+                  </option>
+                )) : <option value="">No voice in this browser</option>}
               </select>
             </label>
-            <span className="lp-settings-tip">Tip: Microsoft Edge has the most natural voices.</span>
+            <button type="button" className="sq-chip lp-test" onClick={testSound}>
+              <Volume2 className="sq-inline-ic" /> Test sound
+            </button>
+            {test && <span className="lp-test-out" role="status">{test}</span>}
+            <span className="lp-settings-tip">
+              Tip: the Windows voices (Mark, David, Zira) work without internet. Voices marked (online) need Google's server
+              and can stay silent. Microsoft Edge has the most natural voices.
+            </span>
           </div>
         )}
       </div>
+      {started && (note || sound?.kind === "silent") && (
+        <div className={`lp-sound${sound?.kind === "silent" ? " is-bad" : ""}`} role="status">
+          {sound?.kind === "silent" ? soundText(sound) : note}
+          {sound?.kind === "silent" && !settings && (
+            <button type="button" className="sq-chip" onClick={() => setSettings(true)}>Open sound settings</button>
+          )}
+        </div>
+      )}
     </section>
   );
 }
