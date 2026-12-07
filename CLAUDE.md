@@ -86,7 +86,7 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   (research/smc_sweep/RESULTS.md section 4); the owner judges each alert. ~5 alerts/week.
 - `smcAlert` in `/api/bot/status`, `/api/bot/smc-alert/{start|stop}`, card on Live Bot.
 
-## SEAN SCHOOL quiz bot + 100-level course game (dashboard page /school, v1-v3 2026-12-07)
+## SEAN SCHOOL quiz bot + 100-level course game (dashboard page /school, v1-v5 2026-12-07)
 - Learning game for the owner: a little SEAN bot (`components/school/SeanBot.tsx`, SVG, moods idle/think/happy/sad/
   party/sleep) with XP, 30 levels + funny titles, combo, Dhaka day streak and spaced review of wrong answers.
   `pages/School.tsx` = tabs **Lesson path** (10 stages x 10 lessons, locked until the previous check is passed),
@@ -135,6 +135,21 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   `SeanBot talking` = moving mouth. Controls: play/pause, line / part skip (Space, ←/→, Shift+←/→), speed 0.75-1.5x,
   voice style (bot / deep / natural = pitch), voice pick (Edge has the natural voices), beeps; resume point saved per
   lesson (`school-listen-<n>`). `SpeakButton.tsx` = "Listen" on every quiz question. Nothing to push for new lessons.
+- **v5 Homework + fact-checks (2026-12-07):** one homework per level (`homework` table, written in SEAN-SCHOOL
+  `course/homework/HNNN.json`, format `course/HOMEWORK.md`, `course_build.py hw-check|hw-png|hw-push`). Homework N opens
+  when level N is passed. Task types: `choice` / `number` (marked by the server, tolerance) and `practice` (fields on the
+  student's own TradingView / Bookmap-in-words / journal; model answer + checklist shown after hand-in, student ticks it).
+  Score = every task worth 1 (practice = ticked share); stars 90% = 3 / 70% = 2 / else 1; XP `25 + 5*difficulty +
+  10*(stars-1)` once (bonuses kind `homework`), from the FIRST finished try only. Answers / explains / models / checklists
+  / chart reveals are never sent before a submission. Public: `GET /api/school/homework` (list + status none/locked/open/
+  submitted/done), `GET /homework/{n}`, `POST /homework/{n}/submit {answers}`, `POST /homework/{n}/selfcheck {sub_id,
+  checks}`. Keyed: `POST /homework` (push), `GET /homework_subs`, `POST /homework/{n}/review {sub_id, text}`,
+  `POST /homework/{n}/subs/{sid}/purge`, `POST /homework/{n}/delete` (test clean-up). `/reset` also wipes `hw_subs`.
+  `/path` lessons carry `hw` + `hw_stars`; players carry `homework_done` / `homework_stars`. Lessons (and homework) carry
+  `sources` (fact-check pages, shown as "Facts ... checked against"). Frontend: Homework tab in `School.tsx`,
+  `pages/SchoolHomework.tsx` (`/school/homework/:n`, drafts in localStorage `school-hw-draft-<n>`, `SourceList`), map
+  badge `.gm-hw`, homework bar on the lesson page, LevelComplete line; styles `hw-*` at the end of `school.css`.
+  Teacher: `quizbot.py hw-subs [--lesson N]` / `hw-review N SUB "text"`.
 
 ## Operations state and robustness pass (2026-11-08)
 - **Live 30-day scorecard drove config changes:** BTC and SOL RSI EMA are **PAUSED** via the
@@ -202,7 +217,7 @@ $//'` before tarring; ship `core/__init__.py` so staged imports work; run import
 
 ## Frontend layout
 Routes: `/` & `/live-bot` → `LiveBot`; `/rsi-ema` → `RsiEma`; `/vwap-st` → `VwapSt`; `/school` → `School` (quiz bot),
-`/school/lesson/:n` → `SchoolLesson`.
+`/school/lesson/:n` → `SchoolLesson`, `/school/homework/:n` → `SchoolHomework`.
 **Styling gotcha:** there is NO Tailwind compiler in `frontend/` (vite.config.ts has only the React plugin). `src/index.css` is a frozen, pre-built Tailwind v4 file from the Replit era, so a class that is not already in it does nothing. New utilities go hand-written into `src/extra-utilities.css` (imported in main.tsx); check with the class diff before relying on a class. The page shell scrolls (`main` is `overflow-y-auto`) and each strategy page's tab area has `min-h-[480px]`.
 
 Both strategy pages share the same shape: a **Backtest** tab (config sliders +
