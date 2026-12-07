@@ -160,6 +160,26 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   (423 when locked) and `/voice/f/{key}.mp3` (immutable cache). A line without a clip falls back to the browser voice (note
   on the start screen). **After pushing new or edited lesson text, run `voice_build.py all N-M`.** Quiz "Listen" buttons still
   use the browser voice. Back up school_voice with the rest (or rebuild it from the PC cache `SEAN-SCHOOL/course/voice`).
+- **v7 Homework first + quiz sounds (2026-12-07).**
+  - **Homework first:** the owner asked that a level's MCQs stay closed until the earlier homework is handed in.
+    - Server: `_hw_missing(n)` = passed levels below n whose homework has no hand-in (a hand-in still waiting for its
+      self-check counts as handed in). `_hw_gate()` = the first of them.
+    - A not-yet-passed level after the gate is closed: its check returns 423 "homework first: hand in homework X", its
+      practice questions are hidden (`_allowed(q, upto, gate)`), and `/answer` refuses them.
+    - Reading and Listen stay open.
+    - API: `/path` lessons carry `hw_needed`, plus a top-level `hw_missing`; `/lesson/{n}` and the `/state` path carry `hw_needed`.
+    - Frontend: a "Homework first" bar on the lesson page, a card on the Level map and a note in Practice.
+  - **Quiz sounds:** answers play Web Audio sounds (`sfx` in `lib/speech.ts`: right / wrong / combo / win). A "Sounds"
+    toggle sits next to Listen (pref `sfx` in localStorage `school-voice`).
+
+## CRT research (2026-12-07, rejected)
+- **What was tested:** `strategies/crt/engine.py` + `research/crt/` (see RESULTS.md). Candle Range Theory on 10 years of
+  OANDA gold, H1 to W, with and against the trend. Plus a Daily-CRT bias with an M5 sweep->OB->FVG entry, and H4 CRT
+  with 1/5/9am-NY + previous-day-level filters.
+- **Result:** no version has a proven edge.
+  - H1: -0.25R a trade, and a coin flip even before costs.
+  - Daily with the trend: PF 1.17, but not proven.
+- **Side finding:** the sweep->OB->FVG model with the H1 trend (behind the SMC alerts) loses over 10 years (-52R at OANDA cost).
 
 ## Operations state and robustness pass (2026-11-08)
 - **Live 30-day scorecard drove config changes:** BTC and SOL RSI EMA are **PAUSED** via the
