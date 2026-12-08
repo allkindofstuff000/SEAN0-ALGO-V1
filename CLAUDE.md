@@ -84,6 +84,10 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   bars, FVG/OB). Sends ONE Telegram message per new setup (pool, displacement, OB, FVG, H1 trend, entry/SL/2R, next
   pools, grade A/B/C). NO orders, NO Mongo signal, NO resolver scoring: the scalp version failed its backtest
   (research/smc_sweep/RESULTS.md section 4); the owner judges each alert. ~5 alerts/week.
+- 2026-12-08: the owner KEEPS the alerts firing and checks each one by hand, even though the model loses over 10 years
+  (CRT research). If price is already past the planned entry when a setup confirms, the message says "at market" with the
+  SL and the 2R target measured from the market price (as the backtest fills). If price is already past the stop, nothing
+  is sent (logged `SKIP`).
 - `smcAlert` in `/api/bot/status`, `/api/bot/smc-alert/{start|stop}`, card on Live Bot.
 
 ## SEAN SCHOOL quiz bot + 100-level course game (dashboard page /school, v1-v5 2026-12-07)

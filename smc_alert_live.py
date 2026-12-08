@@ -107,7 +107,7 @@ def next_pools(m5: pd.DataFrame, side: int, entry: float, upto: int) -> list[str
     return [f"{p:.2f} ({bd(t)})" for p, t in out]
 
 
-def build_message(m5: pd.DataFrame, h1: pd.DataFrame, s: dict, label: str) -> tuple[str, str]:
+def build_message(m5: pd.DataFrame, h1: pd.DataFrame, s: dict, label: str) -> tuple[str | None, str]:
     side = s["side"]
     buy = side == 1
     o, c = m5.o.values, m5.c.values
@@ -123,6 +123,18 @@ def build_message(m5: pd.DataFrame, h1: pd.DataFrame, s: dict, label: str) -> tu
         zone_txt = "no FVG — order block only"
     ob_lo, ob_hi = (s["ext"], s["ob"]) if buy else (s["ob"], s["ext"])
     sl = s["ext"] - (0.1 * s["atr"] + spread) if buy else s["ext"] + (0.1 * s["atr"] + spread)
+    # Price can already be past the planned entry when the setup is confirmed (2026-12-07 19:55 BD alert: buy limit
+    # 3765.07 printed while the ask was 3758.69). A limit on the wrong side of price cannot be placed, so the idea
+    # becomes a market entry with the risk and the 2R target measured from the market price, like the backtest fill.
+    px = float(c[-1])
+    mkt = px + spread / 2 if buy else px - spread / 2
+    passed = mkt <= entry if buy else mkt >= entry
+    if passed and (mkt <= sl if buy else mkt >= sl):
+        return None, (f"SKIP {'BUY' if buy else 'SELL'} {label} pool {s['pool']:.2f}: price {px:.2f} already past "
+                      f"the stop {sl:.2f}")
+    planned = entry
+    if passed:
+        entry = mkt
     risk = abs(entry - sl)
     tp = entry + 2 * risk if buy else entry - 2 * risk
     # H1 trend: last completed H1 close vs EMA50
@@ -142,13 +154,19 @@ def build_message(m5: pd.DataFrame, h1: pd.DataFrame, s: dict, label: str) -> tu
         f"⚡ Displacement: {bd(m5.time[dd])} candle `{o[dd]:.2f} → {c[dd]:.2f}` ({body / s['atr']:.1f}× ATR)\n"
         f"🧱 OB `{ob_lo:.2f} – {ob_hi:.2f}` · {zone_txt}\n"
         f"🧭 H1 trend: {'UP' if up else 'DOWN'} {'✅ with trend' if with_trend else '⚠️ AGAINST trend'}\n\n"
-        f"Idea (pullback): {'buy' if buy else 'sell'} limit `{entry:.2f}` · SL `{sl:.2f}` ({risk:.1f} pts) · TP 2R `{tp:.2f}`\n"
+        + (f"⚠️ Price is already {'under' if buy else 'over'} the planned entry `{planned:.2f}`, so no limit is possible.\n"
+           f"Idea (now): {'buy' if buy else 'sell'} at market ≈ `{entry:.2f}` · SL `{sl:.2f}` ({risk:.1f} pts) · "
+           f"TP 2R `{tp:.2f}` (from the market price)\n"
+           if passed else
+           f"Idea (pullback): {'buy' if buy else 'sell'} limit `{entry:.2f}` · SL `{sl:.2f}` ({risk:.1f} pts) · "
+           f"TP 2R `{tp:.2f}`\n") +
         f"🎯 Next pools {'above' if buy else 'below'}: {', '.join(pools) if pools else 'none in the last 33 h'}\n"
         f"Checklist: " + " · ".join(f"{n} {'✅' if ok else '❌'}" for n, ok in ticks) + "\n"
         f"Price now `{c[-1]:.2f}` · M5 · times Dhaka"
     )
     log = (f"SETUP {'BUY' if buy else 'SELL'} grade {grade} {label} pool {s['pool']:.2f} sweep {s['ext']:.2f} "
-           f"disp {o[dd]:.2f}->{c[dd]:.2f} fvg {fvg} ob {s['ob']:.2f} entry {entry:.2f} sl {sl:.2f} tp {tp:.2f} h1 {'up' if up else 'down'}")
+           f"disp {o[dd]:.2f}->{c[dd]:.2f} fvg {fvg} ob {s['ob']:.2f} entry {entry:.2f}{' (market, planned ' + format(planned, '.2f') + ')' if passed else ''} sl {sl:.2f} tp {tp:.2f} "
+           f"h1 {'up' if up else 'down'}")
     return msg, log
 
 
@@ -178,6 +196,9 @@ async def cycle(tg, state: dict) -> None:
                 continue
             msg, log = build_message(m5, h1, s, label)
             LOG.info(log)
+            if msg is None:                               # setup already broken: nothing to send
+                sent[key] = str(now)
+                continue
             ok = False
             if tg is not None:
                 try:
