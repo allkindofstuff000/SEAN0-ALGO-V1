@@ -185,3 +185,33 @@ The gold hint came from small samples, after looking at many variants, using a p
 - It is **not yet statistically proven**: 30 trades, t ≈ 0.9.
 - Frequency is about 5 trades a month.
 - **Decision: the user builds it (2026-12-10). Start as alerts, then size small.**
+
+## 2026-12-10: the 4-POINT CHECKLIST only ("Two setups, one half hour"), real GC, 6 months
+
+**Rules** (the owner asked for exactly these 4; code in `strategies/orderflow_sweep/engine.py`, run `python -m strategies.orderflow_sweep.backtester`):
+1. **Sweep** of the previous candle's high/low, or of equal highs/lows; the candle closes back inside.
+2. **Absorption:** delta with the sweep and a close against it, or delta of 10% of volume or less.
+3. **Displacement** on the very next candle: body ≥ 1 ATR, close in the outer 30%, and either the other side ≤ 30% or 3+ stacked imbalances.
+4. **Entry** at 50% of the displacement candle, stop beyond the sweep, target 2R.
+
+There is no map, CVD or news filter. Prices are the real quoted prices, with signals near a contract roll skipped. Real bid/ask fills, plus $5 commission per contract.
+
+The slide's own example (3,755.6 / 3,734.7) is not in the 6 months of real GC front-contract trades.
+
+| Version | Signals | Trades | 1R | 1.5R | **2R** | 3R |
+|---|---|---|---|---|---|---|
+| 4-check (previous candle + equal highs/lows) | 350 | 214 | −11.2R | −3.8R | **+11.4R, 38% win, PF 1.09, DD −13.5R** | +3.5R |
+| 4-check, equal highs/lows only | 4 | 3 | +1.0R | −0.5R | 0R | +1.0R |
+| Price action only (checks 2–3 removed) | 856 | 496 | −40.0R | −23.5R | 0R | +14.9R |
+
+**Main version at 2R, broken down**
+- First 3 months: +4.7R from 100 trades. Last 3 months: +6.7R from 114 trades.
+- By month: Jun +5.7, Jul −4.5, Aug +5.3, Sep +0.7, Oct −1.0, Nov −1.3, Dec +6.5.
+- **By session: Asia +20.8R from 65 trades (PF 1.62), London −7.5R from 43, NY −3.8R from 96.**
+  This was found after the fact, so it is a lead, not a rule.
+
+**What it means**
+- The order-flow checks do help: about +0.05R per trade better than price action alone at every target.
+- On their own, the 4 checks are only about break-even: +0.05R per trade at 2R, and negative at 1R and 1.5R.
+- The same checks at **map levels** (equal highs/lows, previous day high/low, Asia/London highs/lows, local swing), plus CVD, made +0.24R per trade (30 trades, +7.1R, the SLIDE section above).
+- So **the level matters**: a sweep of just the previous candle is too common to carry an edge.
