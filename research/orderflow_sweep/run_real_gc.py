@@ -30,8 +30,8 @@ HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
 import model as M  # noqa: E402
 
-RAW = HERE / "data" / "GC_tbbo_2026-11-05_2026-12-09.pkl.gz"
-TEST = (pd.Timestamp("2026-11-06 06:00"), pd.Timestamp("2026-12-09 13:30"))
+RAWS = [HERE / "data" / "GC_tbbo_2026-06-05_2026-11-05.pkl.gz", HERE / "data" / "GC_tbbo_2026-11-05_2026-12-09.pkl.gz"]
+TEST = (pd.Timestamp("2026-06-09 00:00"), pd.Timestamp("2026-12-09 13:30"))   # the 6 months
 TARGETS = (1.0, 1.5, 2.0, 3.0)
 ABS_BEYOND = 0.25
 EXH_ROW, EXH_ROWS, EXH_MAX = 0.50, 2, 0.05
@@ -41,7 +41,8 @@ COMMISSION_PER_OZ = 0.05
 
 
 def load_trades() -> pd.DataFrame:
-    df = pd.read_pickle(RAW)
+    df = pd.concat([pd.read_pickle(f) for f in RAWS if f.exists()], ignore_index=True)
+    df = df.sort_values("ts_event", kind="stable").drop_duplicates(["ts_event", "price", "size", "side"]).reset_index(drop=True)
     df["time"] = df["ts_event"].dt.tz_convert("UTC").dt.tz_localize(None)
     ids = df["instrument_id"].to_numpy()
     roll = np.flatnonzero(ids[1:] != ids[:-1]) + 1
@@ -146,6 +147,17 @@ def main():
                                      **{k: f.get(k) for k in ("abs_share", "exh_share", "opp_share", "stacked",
                                                               "item3", "item4", "cvd_ok")}})
                     out["trades"][key] = rows
+                    if vname == "SLIDE" and not tr.empty:
+                        t = tr.copy(); t["month"] = t.time.dt.strftime("%Y-%m")
+                        t["sess"] = pd.cut(t.hour, [-1, 6, 11, 20, 24], labels=["ASIA 00-07", "LONDON 07-12", "NY 12-21", "LATE 21-24"])
+                        mid = TEST[0] + (TEST[1] - TEST[0]) / 2
+                        out[f"breakdown_{key}"] = {
+                            "first_3m": M.metrics(t[t.time < mid]), "last_3m": M.metrics(t[t.time >= mid]),
+                            "month": {k: M.metrics(g) for k, g in t.groupby("month")},
+                            "pool": {k: M.metrics(g) for k, g in t.groupby("pool")},
+                            "side": {("BUY" if k > 0 else "SELL"): M.metrics(g) for k, g in t.groupby("side")},
+                            "session": {str(k): M.metrics(g) for k, g in t.groupby("sess", observed=True)},
+                            "exits": t["exit"].value_counts().to_dict()}
         # how often each footprint item passes among PA setups
         if out_setups:
             out[f"pass_rates_{'LOCAL' if local else 'MAP'}"] = {
@@ -153,11 +165,13 @@ def main():
                 "item3": int(sum(s["item3"] for s in out_setups)), "item4": int(sum(s["item4"] for s in out_setups)),
                 "cvd": int(sum(s["cvd_ok"] for s in out_setups)), "all": len(full), "slide": len(slide)}
     (HERE / "out").mkdir(exist_ok=True)
-    (HERE / "out" / "real_gc_1month.json").write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
+    (HERE / "out" / "real_gc_6months.json").write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
     for k, v in out["variants"].items():
         print(f"{k:16s} {v}")
     for k in ("pass_rates_MAP", "pass_rates_LOCAL"):
         print(k, out.get(k))
+    for k in [x for x in out if x.startswith("breakdown_")]:
+        print("BREAKDOWN " + k, json.dumps(out[k], indent=None))
     for key in ("SLIDE_MAP_2R", "SLIDE_LOCAL_2R"):
         print(f"\n--- {key}")
         for r in out["trades"].get(key, []):

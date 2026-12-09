@@ -153,3 +153,35 @@ The gold hint came from small samples, after looking at many variants, using a p
 - Positive in this month, but 3–6 trades cannot separate skill from luck.
 - The proxy test's gold hint looked like this too, then failed the older year.
 - **Needs the 6-month real test before any decision.**
+
+## 2026-12-10: 6 MONTHS of real COMEX gold (Databento TBBO, 2026-06-09 → 2026-12-09 13:30)
+
+**Data**
+- 12.4 million real trades, each with its aggressor side and the bid/ask before it.
+- Two rolls back-adjusted: Aug → Dec on 2026-07-31 (+64.9) and Dec → Feb on 2026-11-27 (+28.7).
+- Cost: $20.96 extra, so $25.83 in total from the free credit.
+- The rules are the SLIDE variant, unchanged since the 1-month run.
+- Five of the six months (Jun to 5 Nov) were never seen before this run.
+
+| Version | Trades | 1R | 1.5R | **2R** | 3R |
+|---|---|---|---|---|---|
+| SLIDE, map levels | 13 | +2.7R (64% win) | +1.5R | **+3.0R, 46% win, PF 1.47, DD −2R** | +0.8R |
+| SLIDE, + local levels | 30 | +5.4R (61% win) | +8.2R (PF 1.65) | **+7.1R, 50% win, PF 1.52, DD −5R** | +0.9R |
+| Price action only, map (no order flow) | 36 | −1.1R | +0.3R | +1.3R (PF 1.06) | +3.4R |
+| Price action only, + local | 91 | −4.4R | −0.5R | +5.2R (PF 1.10) | −2.6R |
+| My strict version (opposite side ≤ 30%) | 0–1 | – | – | – | – |
+
+**SLIDE, + local, 2R: the details**
+- First 3 months: +3.8R from 10 trades. Last 3 months: +3.3R from 20 trades.
+- By month: Jun +0.3, Jul +2.5, Aug +1.0, Sep +3.2, **Oct −3.1**, Nov +4.5, Dec (8 days) −1.3.
+- Sells +6.7R from 17. Buys +0.4R from 13.
+- By session: Asia +4.4R from 10, London +2.5R from 3, NY +2.2R from 15.
+- Exits: TP 7, SL 13, time 10.
+
+**What it means**
+- The order-flow checks lift the average trade from about +0.05R (price action only) to about +0.24R.
+- It is positive at 1R, 1.5R and 2R, and positive in both halves of the period.
+- It is weak at 3R.
+- It is **not yet statistically proven**: 30 trades, t ≈ 0.9.
+- Frequency is about 5 trades a month.
+- **Decision: the user builds it (2026-12-10). Start as alerts, then size small.**

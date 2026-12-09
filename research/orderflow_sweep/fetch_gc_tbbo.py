@@ -15,7 +15,7 @@ import pandas as pd
 
 HERE = Path(__file__).parent
 ROOT = HERE.parents[1]
-MAX_USD = 10.0
+MAX_USD = float(sys.argv[3]) if len(sys.argv) > 3 else 10.0
 SYMBOL, STYPE = "GC.v.0", "continuous"
 
 
