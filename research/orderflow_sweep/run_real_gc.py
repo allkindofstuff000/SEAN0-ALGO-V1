@@ -125,7 +125,11 @@ def main():
         for s in out_setups:
             s.update(footprint_flags(df, m5, s, s["level"]))
         full = [s for s in out_setups if s["item3"] and s["item4"] and s["cvd_ok"]]
-        for vname, ss in (("PA", out_setups), ("FULL", full)):
+        # SLIDE = the slide's own words: absorption "delta +126 and a red close" / "delta -1 at a new low"
+        # (model.py absorb flag on real delta) and displacement "zero buyers" OR "stacked buy imbalances"
+        slide = [s for s in out_setups if s["absorb"] and (s["opp_share"] <= ONE_SIDED_OPP or s["stacked"] >= STACK_ROWS)
+                 and s["cvd_ok"]]
+        for vname, ss in (("PA", out_setups), ("FULL", full), ("SLIDE", slide)):
             for r in TARGETS:
                 tr = M.simulate(mk, ss, r)
                 key = f"{vname}_{'LOCAL' if local else 'MAP'}_{r:g}R"
@@ -147,14 +151,14 @@ def main():
             out[f"pass_rates_{'LOCAL' if local else 'MAP'}"] = {
                 "setups": len(out_setups),
                 "item3": int(sum(s["item3"] for s in out_setups)), "item4": int(sum(s["item4"] for s in out_setups)),
-                "cvd": int(sum(s["cvd_ok"] for s in out_setups)), "all": len(full)}
+                "cvd": int(sum(s["cvd_ok"] for s in out_setups)), "all": len(full), "slide": len(slide)}
     (HERE / "out").mkdir(exist_ok=True)
     (HERE / "out" / "real_gc_1month.json").write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
     for k, v in out["variants"].items():
         print(f"{k:16s} {v}")
     for k in ("pass_rates_MAP", "pass_rates_LOCAL"):
         print(k, out.get(k))
-    for key in ("FULL_MAP_2R", "PA_MAP_2R", "FULL_LOCAL_2R"):
+    for key in ("SLIDE_MAP_2R", "SLIDE_LOCAL_2R"):
         print(f"\n--- {key}")
         for r in out["trades"].get(key, []):
             print(r)

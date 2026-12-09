@@ -132,3 +132,24 @@ The gold hint came from small samples, after looking at many variants, using a p
 - One month is far too small a sample to judge the price-action version (4 to 15 trades).
 - The strict 7-point checklist as written cannot be traded on 5-minute real GC.
 - A longer real-data test costs about $26 for 6 months (TBBO), inside the free credit.
+
+### Same real month with the SLIDE's own definitions (variant SLIDE in `run_real_gc.py`)
+
+**Rules (the slide's wording)**
+- Absorption: "delta +126 and a red close" / "delta −1 at a new low". This is the model.py absorb flag, now on real delta.
+- Displacement: "zero buyers" (opposite side 30% or less) **or** "stacked buy imbalances" (3+ diagonal rows at 3×).
+
+**The slide's own example is not in the real GC data for 6 Nov – 9 Dec.**
+- Only one 5-minute bar had a high of exactly 3755.6: 19 Nov 02:00 UTC. The next bar did not sweep it.
+- So the example is from another date or market, or it is a made-up teaching example.
+
+| Version | Trades | Win | 1R | 1.5R | 2R | 3R |
+|---|---|---|---|---|---|---|
+| SLIDE, map levels | 3 | 2 | +0.7R | +1.2R | +1.7R | +2.7R |
+| SLIDE, + local levels | 6 | 4 (at 2R) | −0.3R (4 trades) | +3.2R | +4.7R | +1.7R |
+
+**What qualified**
+- Every trade qualified through **stacked imbalances**. None qualified through "zero buyers": the opposite side was 39–48%.
+- Positive in this month, but 3–6 trades cannot separate skill from luck.
+- The proxy test's gold hint looked like this too, then failed the older year.
+- **Needs the 6-month real test before any decision.**
