@@ -85,11 +85,14 @@ COOLDOWN_BARS = int(os.getenv(f"{KEY}_COOLDOWN_BARS", os.getenv("BTC_COOLDOWN_BA
 _RISK: dict = {"day": None, "count": 0, "last_fired_ts": None}   # persisted in the state file
 STALE_BAR_MAX_MIN = int(os.getenv(f"{KEY}_STALE_BAR_MAX_MIN", os.getenv("BTC_STALE_BAR_MAX_MIN", "10")))
 
-# ── Session filter: OFF (removed 2026-10-08 at the user's request — fire 24/7) ─
-# History: a 12-18 UTC window (Dhaka evening 18-24) was validated on 3 non-
-# overlapping 45-day windows (PF 1.40-1.58, beat 24/7 in all three) and ran live
-# from 2026-09-06 to 2026-10-08. The user chose more signals over that edge.
-# Re-enable any time with env BTC_SESSION_UTC="12,18" (no code change needed).
+# ── Session filter (UTC hours) ───────────────────────────────────────────────
+# BTC: 12-18 UTC (Dhaka evening 18-24). Validated 2026-09-06 (PF 1.40-1.58 on 3
+# non-overlapping windows), removed 2026-10-08 for more signals, RE-ADDED
+# 2026-12-09 after a Jan-Dec 2026 on/off backtest (ON +66R / DD -22R vs OFF +52R /
+# DD -32R; the off-hours lost -9R). It is set by the systemd drop-in
+# deploy/systemd/btc-rsi-ema.service.d/20-session.conf (Environment=
+# BTC_SESSION_UTC=12,18), NOT in .env: this module reads it at import, before
+# load_dotenv(), and ETH/SOL would fall back to BTC_SESSION_UTC. ETH/SOL: 24/7.
 _sess = os.getenv(f"{KEY}_SESSION_UTC", os.getenv("BTC_SESSION_UTC", "0,24")).split(",")
 SESSION_UTC_START, SESSION_UTC_END = int(_sess[0]), int(_sess[1])
 

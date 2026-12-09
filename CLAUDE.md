@@ -195,6 +195,12 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   **Gold session gates are back** (RSI EMA: OVERLAP+NEW_YORK in `core/signal_logic.py`; VWAP+ST
   12–21 UTC in `strategies/vwap_supertrend/config.py`; `session_allowed()` 12–21 UTC in the
   backtest engine). NYORB keeps alerting (only positive strategy live; `NYORB_PAPER` stays unset).
+- **2026-12-09:** the BTC/SOL pause did NOT survive the 2026-11-14 VPS move (both fire again). The user chose to
+  keep BTC running with its **12–18 UTC session filter re-added** (Jan–Dec 2026 on/off backtest: ON +66R / DD −22R
+  vs OFF +52R / DD −32R; gold RSI EMA and VWAP+ST also better with their 12–21 gates). It is set by the systemd
+  drop-in `deploy/systemd/btc-rsi-ema.service.d/20-session.conf` (`BTC_SESSION_UTC=12,18`), never in `.env`
+  (the bot reads it at import, before `load_dotenv`, and ETH/SOL fall back to `BTC_SESSION_UTC`). ETH/SOL stay
+  24/7. The dashboard BTC backtest passes `session_filter=True` so backtest == live.
 - **Heartbeats:** every bot touches `logs/heartbeat/<tag>` after a good cycle (`core/heartbeat.py`);
   `/api/health` reports `bot_heartbeats`, `bot_stalled`, `stopped_units`; `ops/healthcheck.sh` (v2)
   pages on stalled bots, NEW automatic restarts, skips deliberately stopped units, honours

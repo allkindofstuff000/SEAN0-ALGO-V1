@@ -1568,7 +1568,8 @@ async def api_btc_stream(timeframe: str) -> StreamingResponse:
 
 
 def _crypto_backtest(key: str, req: BacktestRequest) -> dict[str, Any]:
-    """RSI EMA strategy over a crypto pair's M5 candles (24/7 — no session filter)."""
+    """RSI EMA strategy over a crypto pair's M5 candles. BTC uses the live bot's
+    12-18 UTC session filter (re-added 2026-12-09) so backtest == live; ETH/SOL 24/7."""
     if not _BTC_AVAILABLE:
         raise HTTPException(status_code=503, detail="BTC strategy module not available.")
     if not _backtest_lock.acquire(blocking=False):
@@ -1604,6 +1605,7 @@ def _crypto_backtest(key: str, req: BacktestRequest) -> dict[str, Any]:
                 starting_balance=req.starting_balance,
                 risk_per_trade=risk_fraction,
                 detection_lag_seconds=lag_seconds,
+                session_filter=(key == "BTC"),
             )
         finally:
             engine.STOP_LOSS_ATR_MULTIPLIER = orig_sl
