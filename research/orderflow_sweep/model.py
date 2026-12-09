@@ -222,7 +222,7 @@ def find_setups(mk: Market, m5: pd.DataFrame, local: bool, start: pd.Timestamp, 
             if not (MIN_RISK_ATR * a <= risk <= MAX_RISK_ATR * a):
                 continue
             setups.append({"j": j, "k": k, "time": t.iloc[k] + pd.Timedelta(minutes=5), "side": side,
-                           "entry": entry, "stop": stop, "risk": risk, "pool": pool[2], "atr": a,
+                           "entry": entry, "stop": stop, "risk": risk, "pool": pool[2], "level": float(pool[0]), "atr": a,
                            "hour": int(hour[k]), "absorb": absorb, "flow": flow,
                            "cvd_ok": bool(agree or diverge)})
     return setups

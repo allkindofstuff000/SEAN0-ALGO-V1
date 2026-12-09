@@ -93,3 +93,42 @@ The gold hint came from small samples, after looking at many variants, using a p
 - `older_check.py`: the older gold year.
 - `fetch_binance.py`: 1-minute klines with taker volume.
 - Data (git-excluded): `data/`, plus the gold cache in `research/smc_sweep/data/` and the top-up file.
+
+## 2026-12-10 update: REAL COMEX gold order flow, 1 month (Databento TBBO, `run_real_gc.py`)
+
+**Data**
+- Source: GC front contract (`GC.v.0`) from Databento, 2026-11-06 to 2026-12-09 13:30 UTC.
+- 2,333,167 trades. Each has its aggressor side, verified: side B prints at the ask 97.7% of the time, side A at the bid 97.7%.
+- Each trade also carries the best bid/ask just before it.
+- Cost: $4.87 of the free credit.
+- The roll GCZ6 → GCG7 on 2026-11-27 was back-adjusted (+28.7).
+
+**How this run differs from the proxy test**
+- Delta and CVD are real.
+- Fills use the real bid/ask, plus $5 commission per contract round trip.
+- The footprint rules were fixed before running:
+  - absorption: at least 25% of the sweep bar's volume is aggressive volume beyond the level;
+  - exhaustion: the outer 2 rows of $0.50 hold at most 5% of the bar's volume;
+  - one-sided displacement: the opposite side is at most 30%;
+  - plus CVD.
+
+**Results**
+
+| Version (2R) | Setups | Trades | Win | Result |
+|---|---|---|---|---|
+| All 7, map levels | **0** | 0 | - | - |
+| All 7, + local levels | **0** | 0 | - | - |
+| Price action only, map levels | 8 | 4 | 50% | +0.7R |
+| Price action only, + local levels | 15 setups that traded | 15 | 47% | +2.2R (but −3.4R at 1R and −4.7R at 3R) |
+
+**Why "all seven" never fires on real gold**
+- The **one-sided displacement** rule fails.
+- 741 displacement-shaped M5 candles in the month: the "missing" side is still **45% of volume at the median** (10th percentile 36%).
+- Only 30 of 741 have 30% or less, and almost all of those are thin bars: just **4 of the 372 busier bars**.
+- On a 5-minute gold candle, one side is never really missing.
+- Item 3 (absorption or exhaustion) passed on 3 of 8 map setups. CVD passed on 8 of 8.
+
+**Verdict**
+- One month is far too small a sample to judge the price-action version (4 to 15 trades).
+- The strict 7-point checklist as written cannot be traded on 5-minute real GC.
+- A longer real-data test costs about $26 for 6 months (TBBO), inside the free credit.
