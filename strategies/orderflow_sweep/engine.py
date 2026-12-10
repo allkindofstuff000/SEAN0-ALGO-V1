@@ -19,6 +19,17 @@ A SELL (a BUY is the mirror):
                   risk must be 0.25-4 ATR, one trade at a time.
 Signal time = close of the displacement candle. Tested on 6 months of real GC: see
 research/orderflow_sweep/RESULTS.md ("4-point checklist").
+
+Versions (levels for check 1, everything else identical):
+  V1  = LEVELS_V1  : the previous candle's high/low + equal highs/lows (exactly the slide).
+  V2  = LEVELS_MAP : map levels only, each one still untaken: equal highs/lows, previous trading day high/low
+        (CME day = 18:00 New York), Asia high/low (00-07 UTC, usable from 07:00 UTC), London high/low (07-12 UTC,
+        usable from 12:00 UTC), and the most extreme M5 swing of the last 2 h (local liquidity).
+  Control = the same sweeps with require_flow=False (no absorption / one-sided checks).
+Fills: build_m1_trades() = strict trade-based fills, the same rule on every data set (orders need a trade 1 tick
+through, stops count 1 tick early, exits pay 1 tick). build_m1_bidask() = fills on the TBBO bid/ask (stricter still,
+because a quote can flicker through a stop without any trade there). With trades-only data, prepare_trades() rebuilds
+the quote from the aggressor side (buyer prints on the ask -> bid = price - 0.10; seller on the bid -> ask = price + 0.10).
 """
 from __future__ import annotations
 
@@ -41,17 +52,28 @@ R_TARGET = 2.0
 ORDER_VALID_MIN = 30
 MAX_HOLD_MIN = 120
 COMMISSION_PER_OZ = 0.05    # $5 per 100-oz contract round trip
+LOCAL_LOOKBACK = 24         # 2 h of M5 candles for the local swing level
+LEVELS_V1 = ("PREV", "EQ")
+LEVELS_MAP = ("EQ", "PD", "ASIA", "LONDON", "LOCAL")
 
 
 def prepare_trades(df: pd.DataFrame) -> pd.DataFrame:
     """Databento TBBO/trades frame -> time (naive UTC), price, sz, buy, sell, bid, ask, instrument_id."""
-    out = pd.DataFrame({"time": df["ts_event"].dt.tz_convert("UTC").dt.tz_localize(None),
+    ts = df["ts_event"]
+    ts = ts.dt.tz_convert("UTC").dt.tz_localize(None) if ts.dt.tz is not None else ts   # naive = already UTC
+    out = pd.DataFrame({"time": ts,
                         "price": df["price"].astype(float), "sz": df["size"].astype(float)})
-    side = df["side"].to_numpy()
-    out["buy"] = np.where(side == "B", out["sz"], 0.0)
-    out["sell"] = np.where(side == "A", out["sz"], 0.0)
-    out["bid"] = df["bid_px_00"].astype(float) if "bid_px_00" in df else np.nan
-    out["ask"] = df["ask_px_00"].astype(float) if "ask_px_00" in df else np.nan
+    is_b = (df["side"] == "B").to_numpy()
+    is_a = (df["side"] == "A").to_numpy()
+    out["buy"] = np.where(is_b, out["sz"], 0.0)
+    out["sell"] = np.where(is_a, out["sz"], 0.0)
+    if "bid_px_00" in df:
+        out["bid"] = df["bid_px_00"].astype(float).to_numpy()
+        out["ask"] = df["ask_px_00"].astype(float).to_numpy()
+    else:   # trades only: rebuild the quote from the aggressor side (1-tick spread), no-side prints ignored
+        px = out["price"].to_numpy()
+        out["bid"] = np.where(is_b, px - TICK, np.where(is_a, px, np.nan))
+        out["ask"] = np.where(is_b, px, np.where(is_a, px + TICK, np.nan))
     out["instrument_id"] = df["instrument_id"].to_numpy() if "instrument_id" in df else 0
     return out.sort_values("time", kind="stable").reset_index(drop=True)
 
@@ -71,6 +93,19 @@ def build_m1_bidask(tr: pd.DataFrame) -> pd.DataFrame:
     g = tr.set_index("time").resample("1min", label="left", closed="left")
     m1 = pd.DataFrame({"bh": g["bid"].max(), "bl": g["bid"].min(), "bc": g["bid"].last(),
                        "ah": g["ask"].max(), "al": g["ask"].min(), "ac": g["ask"].last()}).dropna().reset_index()
+    return m1
+
+
+def build_m1_trades(tr: pd.DataFrame) -> pd.DataFrame:
+    """Strict TRADE-based fills (same columns as build_m1_bidask, used with the same simulate()).
+    Only real aggressor trades count (B or A side). Bid = trade - 1 tick, ask = trade + 1 tick, so: a limit order
+    fills only when price trades 1 tick THROUGH it, a stop counts as hit when a trade prints 1 tick BEFORE it
+    (CME stops trigger on trades, not on quotes), targets need a trade 1 tick through, time exits pay 1 tick."""
+    tx = tr.loc[(tr["buy"] > 0) | (tr["sell"] > 0), ["time", "price"]]
+    g = tx.set_index("time").resample("1min", label="left", closed="left")["price"]
+    mx, mn, last = g.max(), g.min(), g.last()
+    m1 = pd.DataFrame({"bh": mx - TICK, "bl": mn - TICK, "bc": last - TICK,
+                       "ah": mx + TICK, "al": mn + TICK, "ac": last + TICK}).dropna().reset_index()
     return m1
 
 
@@ -108,9 +143,47 @@ def _swings(h: np.ndarray, l: np.ndarray):
     return sh, sl
 
 
-def find_signals(bars: pd.DataFrame, tr: pd.DataFrame, start=None, end=None, levels=("PREV", "EQ"),
-                 require_flow: bool = True) -> list[dict]:
-    """All 4-check signals whose displacement candle closes inside [start, end)."""
+def _map_levels(bars: pd.DataFrame) -> dict:
+    """Per-candle map levels: previous CME day high/low, today's Asia / London high/low (UTC date)."""
+    t = bars["time"]
+    h, l = bars["h"].to_numpy(), bars["l"].to_numpy()
+    inst = bars["inst"].to_numpy()
+    n = len(bars)
+    ny = t.dt.tz_localize("UTC").dt.tz_convert("America/New_York").dt.tz_localize(None)
+    tday = (ny + pd.Timedelta(hours=6)).dt.floor("D").to_numpy()          # CME day starts 18:00 New York
+    idx = np.arange(n)
+    f = pd.DataFrame({"d": tday, "h": h, "l": l, "i": idx})
+    g = f.groupby("d")
+    dmax, dmin = g["h"].max(), g["l"].min()
+    imax = f.loc[g["h"].idxmax().to_numpy(), "i"].to_numpy()
+    imin = f.loc[g["l"].idxmin().to_numpy(), "i"].to_numpy()
+    days = dmax.index.to_numpy()
+    pos = np.searchsorted(days, tday)                                        # index of today in days
+    prev_ok = pos > 0
+    pp = np.where(prev_ok, pos - 1, 0)
+    pdh = np.where(prev_ok, dmax.to_numpy()[pp], np.nan)
+    pdl = np.where(prev_ok, dmin.to_numpy()[pp], np.nan)
+    pdh_i, pdl_i = imax[pp], imin[pp]
+    hi_before = pd.Series(h).groupby(tday).cummax().groupby(tday).shift(1).to_numpy()
+    lo_before = pd.Series(l).groupby(tday).cummin().groupby(tday).shift(1).to_numpy()
+    hour = t.dt.hour.to_numpy()
+    cal = t.dt.floor("D").to_numpy()
+    sess = {}
+    for name, lo_h, hi_h in (("ASIA", 0, 7), ("LONDON", 7, 12)):
+        m = (hour >= lo_h) & (hour < hi_h)
+        q = pd.DataFrame({"c": cal[m], "h": h[m], "l": l[m], "i": idx[m]})
+        gg = q.groupby("c")
+        sess[name] = dict(ready=hi_h, h=gg["h"].max(), l=gg["l"].min(), end=gg["i"].max(),
+                          ih=q.loc[gg["h"].idxmax().to_numpy(), "i"].set_axis(gg["h"].max().index),
+                          il=q.loc[gg["l"].idxmin().to_numpy(), "i"].set_axis(gg["l"].min().index))
+    return dict(pdh=pdh, pdl=pdl, pdh_i=pdh_i, pdl_i=pdl_i, hi_before=hi_before, lo_before=lo_before,
+                hour=hour, cal=cal, sess=sess, inst=inst)
+
+
+def find_candidates(bars: pd.DataFrame, tr: pd.DataFrame, start=None, end=None, levels=LEVELS_V1,
+                    body_min: float = DISP_BODY_ATR) -> list[dict]:
+    """Every sweep (check 1) + displacement-shaped next candle (check 3 shape, body >= body_min ATR) + valid risk
+    (check 4), with the order-flow facts recorded (checks 2 and 3 flow). select() applies the flow rules."""
     t = bars["time"]
     tt = t.to_numpy()
     o, h, l, c = (bars[k].to_numpy() for k in ("o", "h", "l", "c"))
@@ -119,6 +192,7 @@ def find_signals(bars: pd.DataFrame, tr: pd.DataFrame, start=None, end=None, lev
     n = len(bars)
     five = np.timedelta64(5, "m")
     sh, sl = _swings(h, l)
+    mp = _map_levels(bars) if any(x in levels for x in ("PD", "ASIA", "LONDON")) else None
     lo_i = 0 if start is None else int(np.searchsorted(tt, np.datetime64(start)))
     hi_i = n if end is None else int(np.searchsorted(tt, np.datetime64(end)))
     out = []
@@ -131,11 +205,11 @@ def find_signals(bars: pd.DataFrame, tr: pd.DataFrame, start=None, end=None, lev
             continue
         for side in (-1, 1):
             ext = h if side < 0 else l
+            sw = sh if side < 0 else sl
             pools = []
             if "PREV" in levels and tt[j] - tt[j - 1] == five:
                 pools.append((ext[j - 1], "PREV"))
             if "EQ" in levels:
-                sw = sh if side < 0 else sl
                 cand = [s for s in range(j - EQ_LOOKBACK, j - SWING) if sw[s]]
                 for x in range(len(cand)):
                     for y in range(x + 1, len(cand)):
@@ -147,30 +221,52 @@ def find_signals(bars: pd.DataFrame, tr: pd.DataFrame, start=None, end=None, lev
                         if between.size and ((between.max() > lvl) if side < 0 else (between.min() < lvl)):
                             continue
                         pools.append((lvl, "EQ"))
+            if mp is not None and "PD" in levels:
+                lvl = mp["pdh"][j] if side < 0 else mp["pdl"][j]
+                si = mp["pdh_i"][j] if side < 0 else mp["pdl_i"][j]
+                before = mp["hi_before"][j] if side < 0 else mp["lo_before"][j]
+                if np.isfinite(lvl) and inst[si] == inst[k] and \
+                        (not np.isfinite(before) or ((before <= lvl) if side < 0 else (before >= lvl))):
+                    pools.append((lvl, "PDH" if side < 0 else "PDL"))
+            if mp is not None:
+                cj = mp["cal"][j]
+                for name in ("ASIA", "LONDON"):
+                    ss = mp["sess"][name]
+                    if name not in levels or mp["hour"][j] < ss["ready"] or cj not in ss["end"].index:
+                        continue
+                    lvl = ss["h"].loc[cj] if side < 0 else ss["l"].loc[cj]
+                    si = int(ss["ih"].loc[cj] if side < 0 else ss["il"].loc[cj])
+                    if inst[si] != inst[k]:
+                        continue
+                    after = ext[int(ss["end"].loc[cj]) + 1:j]
+                    if after.size and ((after.max() > lvl) if side < 0 else (after.min() < lvl)):
+                        continue
+                    pools.append((lvl, name + ("H" if side < 0 else "L")))
+            if "LOCAL" in levels:
+                lc = [s for s in range(j - LOCAL_LOOKBACK, j - SWING) if sw[s]]
+                if lc:
+                    s0 = max(lc, key=lambda q: ext[q]) if side < 0 else min(lc, key=lambda q: ext[q])
+                    after = ext[s0 + 1:j]
+                    if not (after.size and ((after.max() > ext[s0]) if side < 0 else (after.min() < ext[s0]))):
+                        pools.append((ext[s0], "LOCAL"))
             # 1. sweep: through the level, close back inside
             swept = [p for p in pools if (h[j] > p[0] and c[j] < p[0])] if side < 0 else \
                     [p for p in pools if (l[j] < p[0] and c[j] > p[0])]
             if not swept:
                 continue
-            eq = [p for p in swept if p[1] == "EQ"]
-            level, kind = (max(eq) if side < 0 else min(eq)) if eq else swept[0]
-            # 2. absorption / exhaustion
-            flat = abs(d[j]) <= ABSORB_FLAT * v[j]
-            absorb = (d[j] > 0 and c[j] < o[j]) if side < 0 else (d[j] < 0 and c[j] > o[j])
-            if require_flow and not (flat or absorb):
-                continue
-            # 3. displacement = the next candle
+            if levels == LEVELS_V1:
+                eq = [p for p in swept if p[1] == "EQ"]
+                level, kind = (max(eq) if side < 0 else min(eq)) if eq else swept[0]
+            else:   # the most outside pool that was swept
+                level, kind = max(swept) if side < 0 else min(swept)
+            # 3. displacement shape = the next candle
             rng = h[k] - l[k]
             if rng <= 0 or ((h[k] > h[j]) if side < 0 else (l[k] < l[j])):
                 continue
             way = (c[k] < o[k] and c[k] - l[k] <= DISP_CLOSE_ZONE * rng) if side < 0 else \
                   (c[k] > o[k] and h[k] - c[k] <= DISP_CLOSE_ZONE * rng)
-            if not (way and abs(c[k] - o[k]) >= DISP_BODY_ATR * a):
-                continue
-            agg = buy[k] + sell[k]
-            opp = ((buy[k] if side < 0 else sell[k]) / agg) if agg > 0 else 1.0
-            stacked = stacked_run(_slice(tr, t.iloc[k]), side)
-            if require_flow and not (opp <= ONE_SIDED_OPP or stacked >= STACK_ROWS):
+            body_atr = abs(c[k] - o[k]) / a
+            if not (way and body_atr >= body_min):
                 continue
             # 4. entry on the pullback, stop beyond the sweep
             entry = (h[k] + l[k]) / 2
@@ -178,14 +274,21 @@ def find_signals(bars: pd.DataFrame, tr: pd.DataFrame, start=None, end=None, lev
             risk = (stop - entry) * -side
             if not (MIN_RISK_ATR * a <= risk <= MAX_RISK_ATR * a):
                 continue
+            # order-flow facts (checks 2 and 3)
+            agg = buy[k] + sell[k]
+            opp = ((buy[k] if side < 0 else sell[k]) / agg) if agg > 0 else 1.0
+            stacked = stacked_run(_slice(tr, t.iloc[k]), side)
             sw_tr = _slice(tr, t.iloc[j])
             ext_row = (sw_tr["price"] >= h[j] - 0.5) if side < 0 else (sw_tr["price"] <= l[j] + 0.5)
             out.append({
                 "time": t.iloc[k] + pd.Timedelta(minutes=5), "side": side, "kind": kind, "level": float(level),
                 "sweep_time": t.iloc[j], "disp_time": t.iloc[k], "sweep_ext": float(h[j] if side < 0 else l[j]),
-                "sweep_delta": float(d[j]), "sweep_close_red": bool(c[j] < o[j]),
+                "sweep_delta": float(d[j]), "sweep_vol": float(v[j]), "sweep_close_red": bool(c[j] < o[j]),
+                "absorb_against": bool((d[j] > 0 and c[j] < o[j]) if side < 0 else (d[j] < 0 and c[j] > o[j])),
+                "flat_share": float(abs(d[j]) / v[j]) if v[j] > 0 else 1.0,
                 "at_extreme_buy": float(sw_tr.loc[ext_row, "buy"].sum()),
                 "at_extreme_sell": float(sw_tr.loc[ext_row, "sell"].sum()),
+                "body_atr": round(float(body_atr), 3),
                 "disp_opp_share": round(float(opp), 3), "disp_stacked": int(stacked),
                 "entry": float(entry), "zone": (float(l[k] + 0.4 * rng), float(l[k] + 0.6 * rng)),
                 "stop": float(stop), "risk": float(risk), "tp": float(entry + side * R_TARGET * risk),
@@ -193,11 +296,36 @@ def find_signals(bars: pd.DataFrame, tr: pd.DataFrame, start=None, end=None, lev
     return out
 
 
+def select(cands: list[dict], flow: bool = True, body: float = DISP_BODY_ATR, opp: float = ONE_SIDED_OPP,
+           stack: int = STACK_ROWS, flat: float = ABSORB_FLAT) -> list[dict]:
+    """Apply checks 2 and 3 (flow) with the given settings to find_candidates() output."""
+    out = []
+    for s in cands:
+        if s["body_atr"] < body:
+            continue
+        if flow:
+            if not (s["absorb_against"] or s["flat_share"] <= flat):
+                continue
+            if not (s["disp_opp_share"] <= opp or s["disp_stacked"] >= stack):
+                continue
+        out.append(s)
+    return out
+
+
+def find_signals(bars: pd.DataFrame, tr: pd.DataFrame, start=None, end=None, levels=LEVELS_V1,
+                 require_flow: bool = True) -> list[dict]:
+    """All 4-check signals whose displacement candle closes inside [start, end)."""
+    return select(find_candidates(bars, tr, start, end, levels), flow=require_flow)
+
+
 def describe(s: dict) -> str:
     """The signal in the slide's own words (times UTC)."""
     up = s["side"] > 0
-    lvl = "THE EQUAL LOWS" if (s["kind"] == "EQ" and up) else "THE EQUAL HIGHS" if s["kind"] == "EQ" else \
-        f"THE {(s['sweep_time'] - pd.Timedelta(minutes=5)):%H:%M} {'LOW' if up else 'HIGH'}"
+    hl = "LOW" if up else "HIGH"
+    names = {"EQ": f"THE EQUAL {hl}S", "PDH": "YESTERDAY'S HIGH", "PDL": "YESTERDAY'S LOW",
+             "ASIAH": "THE ASIA HIGH", "ASIAL": "THE ASIA LOW", "LONDONH": "THE LONDON HIGH",
+             "LONDONL": "THE LONDON LOW", "LOCAL": f"THE 2-HOUR SWING {hl}"}
+    lvl = names.get(s["kind"], f"THE {(s['sweep_time'] - pd.Timedelta(minutes=5)):%H:%M} {hl}")
     absorb = (f"DELTA {s['sweep_delta']:+.0f} AT A NEW LOW, {s['at_extreme_buy']:.0f} BUYERS" if up else
               f"DELTA {s['sweep_delta']:+.0f}, AND A {'RED' if s['sweep_close_red'] else 'GREEN'} CLOSE")
     other = "SELLERS" if up else "BUYERS"
@@ -212,8 +340,9 @@ def describe(s: dict) -> str:
         f"TARGET {s['tp']:,.1f} (2R)"])
 
 
-def simulate(signals: list[dict], m1: pd.DataFrame, r_target: float = R_TARGET) -> pd.DataFrame:
-    """Limit fill on the real bid/ask (a sell fills when the bid reaches the entry, exits on the ask)."""
+def simulate(signals: list[dict], m1: pd.DataFrame, r_target: float = R_TARGET, slip_ticks: float = 0.0) -> pd.DataFrame:
+    """Limit fill on the bid/ask (a sell fills when the bid reaches the entry, exits on the ask).
+    slip_ticks = stress test: that many extra ticks lost on every entry and again on every stop exit."""
     tm = m1["time"].to_numpy()
     bh, bl, bc, ah, al, ac = (m1[k].to_numpy() for k in ("bh", "bl", "bc", "ah", "al", "ac"))
     res_rows, busy = [], np.datetime64("1970-01-01")
@@ -255,8 +384,10 @@ def simulate(signals: list[dict], m1: pd.DataFrame, r_target: float = R_TARGET) 
             px = ac[ex] if side < 0 else bc[ex]
             r = (px - entry) * side / risk
         r -= COMMISSION_PER_OZ / risk
+        if slip_ticks:
+            r -= slip_ticks * TICK * (2 if kind == "SL" else 1) / risk
         busy = tm[ex]
-        res_rows.append({**{k: s[k] for k in ("time", "side", "kind", "entry", "stop", "risk", "hour")},
+        res_rows.append({**{k: s[k] for k in ("time", "side", "kind", "entry", "stop", "risk", "hour", "atr")},
                          "tp": tp, "r": r, "exit": kind, "exit_time": pd.Timestamp(tm[ex])})
     return pd.DataFrame(res_rows)
 

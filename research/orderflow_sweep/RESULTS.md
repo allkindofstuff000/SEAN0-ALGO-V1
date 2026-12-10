@@ -215,3 +215,57 @@ The slide's own example (3,755.6 / 3,734.7) is not in the 6 months of real GC fr
 - On their own, the 4 checks are only about break-even: +0.05R per trade at 2R, and negative at 1R and 1.5R.
 - The same checks at **map levels** (equal highs/lows, previous day high/low, Asia/London highs/lows, local swing), plus CVD, made +0.24R per trade (30 trades, +7.1R, the SLIDE section above).
 - So **the level matters**: a sweep of just the previous candle is too common to carry an edge.
+
+## 2026-12-10: 2-YEAR OUT-OF-SAMPLE TEST of the 4-point checklist — REJECTED (`validate_2y.py`)
+
+**Data:** 2 new years of real GC front-contract trades with the aggressor side (Databento `trades`, 2024-06-05 → 2026-06-05,
+53.8 million trades, $67.72 of the free credit). The rules, the 3 versions and the pass marks were **locked before the data was
+downloaded**. V1 = the slide (previous candle or equal highs/lows). V2 = map levels only (equal H/L, previous CME day H/L,
+Asia / London H/L, 2-hour swing) = the main version. Control = the same sweeps without the order-flow checks.
+
+**Fills:** the new years have no quotes, so every period uses one strict trade-based rule (`engine.build_m1_trades`):
+- a limit needs a trade 1 tick through it;
+- a stop counts 1 tick early (CME stops trigger on trades);
+- exits pay 1 tick;
+- plus $5 commission.
+
+On the old 6 months the TBBO bid/ask rule came out lower still (V1 −0.03R, V2 −0.10R per trade), because quotes sometimes
+flicker through a stop with no trade there.
+
+| 2 new years, 2R | Trades | Win | Net | Avg / trade | PF | Max DD |
+|---|---|---|---|---|---|---|
+| **V2 4-check (main)** | 61 | 36% | **−4.9R** | −0.08R | 0.88 | −12.4R |
+| V2 control (no order flow) | 205 | 30% | −44.6R | −0.22R | 0.69 | −43.5R |
+| V1 4-check (the slide) | 658 | 33% | **−90.4R** | −0.14R | 0.79 | −92.6R |
+| V1 control | 1,666 | 33% | −182.3R | −0.11R | 0.83 | −184.2R |
+
+The other targets lose too: V1 at 1R / 1.5R / 3R = −80.9 / −68.3 / −72.9R. V2 at 1R = +3.5R from 40 trades, at 3R = −4.9R.
+
+**Pass marks (V2, 2R) — 1 of 6 passed:**
+- avg −0.08R (needed +0.15): **FAIL**
+- PF 0.88 (needed 1.20): **FAIL**
+- years +4.6R / −9.5R (both positive needed): **FAIL**
+- 4 of 8 quarters positive (needed 5): **FAIL**
+- max drawdown −12.4R (needed better than −15R): pass
+- after the bid/ask gap −0.18R: **FAIL**
+
+**Stress:** every setting moved one notch still loses, for both versions.
+- V1 Monte Carlo: 99.7% chance the total is below zero.
+- V2 Monte Carlo: 69%; worst 5% drawdown −24.9R.
+
+**Asia lead (found on the old 6 months):** not confirmed. V1 Asia −30.5R from 199 trades; V2 Asia +0.5R from 14.
+
+**All 2.5 years at 2R:** V2 +0.8R from 79 trades (PF 1.02), V1 −73.1R from 871.
+
+**The slide's own example** (3,755.6 high, 3,734.7 equal lows) is not in any of the 2.5 years of GC front-contract trades.
+
+**Verdict:**
+- The 4-point checklist has **no edge** on real COMEX gold.
+- The good 6 months (V1 +11.4R) did not repeat.
+- The order-flow checks make V2 lose less than its control (−0.08 vs −0.22R a trade), but not win.
+- Do not build the live Bookmap/Databento bridge for this strategy.
+
+Files:
+- `validate_2y.py` (build per period + report), `fetch_gc_trades.py`
+- `out/validate_2y.log` / `.json`, `out/val_trades_V1.csv` / `V2.csv`
+- engine: `strategies/orderflow_sweep/engine.py` (map levels, `find_candidates` / `select`, trade-based fills)
