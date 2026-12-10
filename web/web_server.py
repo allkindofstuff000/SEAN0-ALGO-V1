@@ -2140,7 +2140,9 @@ def api_open_trades() -> dict[str, Any]:
         px, px_at = prices[sym]
         sell = str(s.get("direction") or "").upper() == "SELL"
         risk, reward = abs(e - sl), abs(tp - e)
-        move = None if px is None else ((e - px) if sell else (px - e))
+        # limit-entry ideas (gold SMC) are not a trade until the resolver records the fill
+        pending = str(s.get("entry_type") or "").lower() == "limit" and not s.get("filled_at_utc")
+        move = None if (px is None or pending) else ((e - px) if sell else (px - e))
         tag = s.get("strategy")
         sent_t = _ts_epoch(s.get("sent_at"))
         orders = []                                     # MT5 positions opened from this signal
@@ -2170,6 +2172,8 @@ def api_open_trades() -> dict[str, Any]:
             "rr": None if risk <= 0 else round(reward / risk, 2),
             "to_tp": None if move is None or reward <= 0 else round(move / reward, 3),
             "on_mt5": on_mt5,
+            "entry_type": s.get("entry_type") or "market", "pending": pending,
+            "filled_at_utc": s.get("filled_at_utc"), "order_valid_until_utc": s.get("order_valid_until_utc"),
         })
     return {
         "signals": signals,

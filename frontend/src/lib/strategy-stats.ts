@@ -26,6 +26,7 @@ export const STRATEGY_ORDER: { tag: string; label: string; symbol: string }[] = 
   { tag: "nyorb-eth", label: "ETH NY Range", symbol: "ETHUSD" },
   { tag: "orb-nas", label: "NASDAQ Range", symbol: "NAS100" },
   { tag: "orb-oil", label: "Oil Range", symbol: "USOIL" },
+  { tag: "smc-gold", label: "Gold SMC", symbol: "XAUUSD" },
 ];
 
 export function signalR(s: LiveSignal): number | null {

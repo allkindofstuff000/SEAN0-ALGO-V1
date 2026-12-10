@@ -1,4 +1,4 @@
-"""Gold SMC setup ALERTS (alert only — no orders, no Mongo signal, no win/loss scoring).
+"""Gold SMC setup ALERTS + tracking (no orders).
 
 Every 30 s: pull the newest closed OANDA XAU_USD M5 bars and look for the liquidity-sweep model
 (strategies/smc_sweep/engine.py): a 4 h or 8 h swing high / low is swept and the candle closes back inside, a
@@ -8,6 +8,11 @@ OB, FVG, H1 trend, a suggested entry / SL / 2R target, the next liquidity pools,
 
 Why alerts only: the scalp version of this model failed its backtest on 21 older months
 (research/smc_sweep/RESULTS.md section 4). The owner judges each alert by hand with the checklist.
+
+Tracking (since 2026-12-10, the owner's choice): every sent idea is also saved as a live signal (strategy tag
+`smc-gold`) so the resolver scores it WIN / LOSS with the SMC backtest's own rules: a pullback LIMIT lives 3 h
+(36 M5 bars) and is cancelled if the 2R target comes first; a fill is held at most 1 day. Never-filled ideas close as
+EXPIRED (not in the win rate). The MT5 auto trader ignores this tag, so no order can ever be placed from it.
 
 Runs as `smc-alert.service`; log /var/log/smc-alert.log; state state_smc_alert.json; heartbeat tag smc-alert.
 """
@@ -26,6 +31,23 @@ import requests
 from dotenv import load_dotenv
 
 from core.heartbeat import beat as _heartbeat
+
+try:
+    from core.mongo_store import configure_pending_queue as _configure_pending_queue
+    from core.mongo_store import flush_pending_signals as _flush_pending
+    from core.mongo_store import save_live_signal_queued as _save_live_signal
+    _MONGO_OK = True
+except Exception:  # pragma: no cover
+    _MONGO_OK = False
+
+    def _save_live_signal(**_):
+        return None
+
+    def _flush_pending():
+        return 0
+
+    def _configure_pending_queue(_tag):
+        return None
 from strategies.orb_cfd.engine import _base_url, _hdr
 from strategies.smc_sweep.engine import find_setups, pivots
 
@@ -44,6 +66,9 @@ POLL_SECS = 30
 STALE_MIN = 10
 POOLS = {48: "4h", 96: "8h"}          # pool lookback in M5 bars -> label
 SW, D, DISP = 3, 10, 1.2
+SIGNAL_TAG = "smc-gold"               # Mongo strategy tag (tracking only; not in the auto trader's STRATS)
+ORDER_VALID_H = 3                     # pullback limit life = the backtest's 36 M5 bars
+HOLD_H = 24                           # max hold after the fill = the backtest's 288 M5 bars
 LOG = logging.getLogger("smc-alert")
 
 
@@ -107,7 +132,7 @@ def next_pools(m5: pd.DataFrame, side: int, entry: float, upto: int) -> list[str
     return [f"{p:.2f} ({bd(t)})" for p, t in out]
 
 
-def build_message(m5: pd.DataFrame, h1: pd.DataFrame, s: dict, label: str) -> tuple[str | None, str]:
+def build_message(m5: pd.DataFrame, h1: pd.DataFrame, s: dict, label: str) -> tuple[str | None, str, dict | None]:
     side = s["side"]
     buy = side == 1
     o, c = m5.o.values, m5.c.values
@@ -131,7 +156,7 @@ def build_message(m5: pd.DataFrame, h1: pd.DataFrame, s: dict, label: str) -> tu
     passed = mkt <= entry if buy else mkt >= entry
     if passed and (mkt <= sl if buy else mkt >= sl):
         return None, (f"SKIP {'BUY' if buy else 'SELL'} {label} pool {s['pool']:.2f}: price {px:.2f} already past "
-                      f"the stop {sl:.2f}")
+                      f"the stop {sl:.2f}"), None
     planned = entry
     if passed:
         entry = mkt
@@ -149,7 +174,7 @@ def build_message(m5: pd.DataFrame, h1: pd.DataFrame, s: dict, label: str) -> tu
     pool_word = "low" if buy else "high"
     msg = (
         f"🔔 *SMC SETUP — GOLD* · {arrow} · grade *{grade}*\n"
-        f"_Alert only — no order. Check the chart before trading._\n\n"
+        f"_Alert only — no order. Tracked: the result is posted when it closes._\n\n"
         f"💧 Sweep: {label} {pool_word} `{s['pool']:.2f}` ({bd(m5.time[s['pool_i']])}) taken → `{s['ext']:.2f}` at {bd(m5.time[k])}, closed back {'above' if buy else 'below'}\n"
         f"⚡ Displacement: {bd(m5.time[dd])} candle `{o[dd]:.2f} → {c[dd]:.2f}` ({body / s['atr']:.1f}× ATR)\n"
         f"🧱 OB `{ob_lo:.2f} – {ob_hi:.2f}` · {zone_txt}\n"
@@ -167,7 +192,42 @@ def build_message(m5: pd.DataFrame, h1: pd.DataFrame, s: dict, label: str) -> tu
     log = (f"SETUP {'BUY' if buy else 'SELL'} grade {grade} {label} pool {s['pool']:.2f} sweep {s['ext']:.2f} "
            f"disp {o[dd]:.2f}->{c[dd]:.2f} fvg {fvg} ob {s['ob']:.2f} entry {entry:.2f}{' (market, planned ' + format(planned, '.2f') + ')' if passed else ''} sl {sl:.2f} tp {tp:.2f} "
            f"h1 {'up' if up else 'down'}")
-    return msg, log
+    idea = {"side": side, "entry": float(entry), "sl": float(sl), "tp": float(tp), "market": bool(passed),
+            "planned": float(planned), "grade": grade, "label": label, "pool": float(s["pool"]), "ext": float(s["ext"]),
+            "fvg": [float(fvg[0]), float(fvg[1])] if fvg else None, "ob": [float(ob_lo), float(ob_hi)],
+            "atr": float(s["atr"]), "with_trend": bool(with_trend), "h1_up": bool(up), "spread": spread,
+            "bar_time": m5.time[m]}
+    return msg, log, idea
+
+
+def save_signal(idea: dict, telegram_sent: bool) -> None:
+    """Store the idea as a live signal so the resolver can score it (tracking only, never an order)."""
+    if not _MONGO_OK:
+        return
+    buy = idea["side"] == 1
+    bar = pd.Timestamp(idea["bar_time"])
+    entry_at = bar + pd.Timedelta(minutes=5)              # the order lives from the close of the confirming bar
+    fields = dict(
+        symbol="XAUUSD", direction="BUY" if buy else "SELL", entry_price=round(idea["entry"], 2),
+        stop_loss=round(idea["sl"], 2), take_profit=round(idea["tp"], 2), atr=round(idea["atr"], 2),
+        score={"A": 3, "B": 2, "C": 1}[idea["grade"]], score_threshold=1, session="", market_regime="sweep",
+        regime_confidence=1.0, trend_alignment=idea["with_trend"], price_trigger=True, rsi_filter=None,
+        atr_expansion=None, reason="liquidity_sweep_fvg", strategy=SIGNAL_TAG, strategyName="Gold SMC Sweep",
+        signal_kind="smc", telegram_sent=telegram_sent, candle_time_utc=str(bar.tz_convert("UTC"))[:19],
+        entry_time_utc=str(entry_at.tz_convert("UTC"))[:19],
+        entry_type="market" if idea["market"] else "limit", hold_h=HOLD_H, grade=idea["grade"],
+        pool_label=idea["label"], pool=round(idea["pool"], 2), sweep_ext=round(idea["ext"], 2),
+        fvg=idea["fvg"], ob=idea["ob"], h1_trend="UP" if idea["h1_up"] else "DOWN",
+        planned_entry=round(idea["planned"], 2), instrument=INSTRUMENT, paper=False,
+        timestamp=int(pd.Timestamp.now(tz="UTC").timestamp()),
+    )
+    if not idea["market"]:
+        fields["order_valid_until_utc"] = str((entry_at + pd.Timedelta(hours=ORDER_VALID_H)).tz_convert("UTC"))[:19]
+    try:
+        sid = _save_live_signal(**fields)
+        LOG.info("saved signal %s (%s %s %s)", sid, fields["direction"], fields["entry_type"], fields["entry_price"])
+    except Exception as e:  # noqa: BLE001
+        LOG.warning("signal save failed: %s", e)
 
 
 async def cycle(tg, state: dict) -> None:
@@ -194,7 +254,7 @@ async def cycle(tg, state: dict) -> None:
         for key, (s, label) in found.items():
             if key in sent:
                 continue
-            msg, log = build_message(m5, h1, s, label)
+            msg, log, idea = build_message(m5, h1, s, label)
             LOG.info(log)
             if msg is None:                               # setup already broken: nothing to send
                 sent[key] = str(now)
@@ -206,6 +266,8 @@ async def cycle(tg, state: dict) -> None:
                 except Exception as e:  # noqa: BLE001
                     LOG.warning("telegram failed: %s", e)
             LOG.info("telegram: %s", "sent" if ok else "not sent")
+            if idea is not None:
+                await asyncio.to_thread(save_signal, idea, ok)
             sent[key] = str(now)
     cutoff = now - pd.Timedelta(days=3)
     for k in [k for k, v in sent.items() if pd.Timestamp(v) < cutoff]:
@@ -223,8 +285,9 @@ async def run() -> None:
             LOG.info("telegram: ready")
         except Exception as e:  # noqa: BLE001
             LOG.warning("telegram init failed: %s", e)
-    LOG.info("started; gold SMC alerts (M5, pools %s, displacement >= %.1f ATR within %d bars) — alert only, no orders",
+    LOG.info("started; gold SMC alerts (M5, pools %s, displacement >= %.1f ATR within %d bars) — alerts + tracking, no orders",
              "/".join(POOLS.values()), DISP, D)
+    _configure_pending_queue(TAG)
     state = _load_state()
     stop = asyncio.Event()
     for sg in (_signal.SIGINT, _signal.SIGTERM):
@@ -233,6 +296,10 @@ async def run() -> None:
         except NotImplementedError:
             _signal.signal(sg, lambda *_: stop.set())
     while not stop.is_set():
+        try:
+            await asyncio.to_thread(_flush_pending)
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("pending queue flush failed: %s", e)
         try:
             await cycle(tg, state)
         except Exception as e:  # noqa: BLE001

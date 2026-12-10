@@ -101,6 +101,7 @@ function SignalRow({ s }: { s: OpenSignal }) {
         <div className="font-semibold truncate">{name}</div>
         <div className="text-[10px] text-muted-foreground font-mono">
           {s.symbol} · fired {fmtLocal(s.sent_at)}{s.flat_at_utc ? ` · closes by ${fmtLocal(s.flat_at_utc)}` : ""}
+          {s.pending ? ` · limit waiting for a fill${s.order_valid_until_utc ? ` until ${fmtLocal(s.order_valid_until_utc)}` : ""}` : ""}
         </div>
       </div>
       <Field label="Entry">{num(s.entry)}</Field>

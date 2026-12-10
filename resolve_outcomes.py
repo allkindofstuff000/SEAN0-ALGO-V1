@@ -53,6 +53,12 @@ try:
 except Exception as _exc:  # pragma: no cover
     _MONGO_OK = False
 
+try:  # limit-entry signals: record the fill while the trade is still open (added 2026-12-10)
+    from core.mongo_store import mark_signal_filled as _mark_filled
+except Exception:  # pragma: no cover
+    def _mark_filled(*_a, **_k):
+        return False
+
 try:  # dedicated open-signal query (added 2026-10-05); fall back to the latest-N list
     from core.mongo_store import load_open_signals
 except Exception:  # pragma: no cover
@@ -255,6 +261,11 @@ def _result_msg(d: dict, col, now: "pd.Timestamp") -> str:
         how = f"SL hit at {ex_txt} ({end_txt} Dhaka)"
     elif note.startswith("TP hit"):
         how = f"TP hit at {ex_txt} ({end_txt} Dhaka)"
+    elif note.startswith("not filled"):
+        how = ("the limit order never filled: the target came first, so the move was gone"
+               if "target reached first" in note else "the limit order was not filled in time")
+    elif note.startswith("time exit"):
+        how = f"closed at {ex_txt} at the 1-day time limit ({end_txt} Dhaka)"
     elif outcome == "EXPIRED":
         how = f"no SL/TP within {MAX_SIGNAL_AGE_H} market hours, closed at {ex_txt}"
     else:
@@ -267,7 +278,7 @@ def _result_msg(d: dict, col, now: "pd.Timestamp") -> str:
     try:
         risk = abs(float(entry) - float(sl))
         move = (float(ex) - float(entry)) if direction == "BUY" else (float(entry) - float(ex))
-        if risk > 0:
+        if risk > 0 and not note.startswith("not filled"):
             res.append(f"Result {move / risk:+.1f}R ({move:+,.2f})")
     except (TypeError, ValueError):
         pass
@@ -468,6 +479,41 @@ def _window_covers(df: pd.DataFrame, ref: "pd.Timestamp") -> bool:
     return earliest <= ref
 
 
+def _limit_state(sig: dict, df: pd.DataFrame) -> "tuple[str, pd.Timestamp | None]":
+    """LIMIT-entry signals (entry_type 'limit', e.g. the gold SMC pullback idea), same rule as the SMC backtest:
+    the order lives from entry_time_utc until order_valid_until_utc. SELL fills when a bar's HIGH reaches the
+    entry (BUY: LOW); if the target is reached first without a fill the move is gone and the order is cancelled.
+    Returns ('filled' | 'cancelled' | 'expired', bar time) or ('pending' | 'unknown', None)."""
+    try:
+        direction = str(sig["direction"]).upper()
+        entry, tp = float(sig["entry_price"]), float(sig["take_profit"])
+    except (KeyError, TypeError, ValueError):
+        return "unknown", None
+    er = _entry_ref(sig)
+    if er is None or not _window_covers(df, er[0]):
+        return "unknown", None
+    ref, inclusive = er
+    valid_until = _utc(sig.get("order_valid_until_utc"))
+    fut = df[df["timestamp"] >= ref] if inclusive else df[df["timestamp"] > ref]
+    for _, bar in fut.iterrows():
+        ts = pd.Timestamp(bar["timestamp"])
+        ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts
+        if valid_until is not None and ts >= valid_until:
+            return "expired", ts
+        hi, lo = float(bar["high"]), float(bar["low"])
+        if direction == "SELL":
+            if hi >= entry:
+                return "filled", ts
+            if lo <= tp:
+                return "cancelled", ts
+        else:
+            if lo <= entry:
+                return "filled", ts
+            if hi >= tp:
+                return "cancelled", ts
+    return "pending", None
+
+
 def _resolve_one(sig: dict, df: pd.DataFrame) -> tuple[str, float, str] | None:
     """Return (outcome, exit_price, note) or None if still open / unresolvable."""
     try:
@@ -487,6 +533,27 @@ def _resolve_one(sig: dict, df: pd.DataFrame) -> tuple[str, float, str] | None:
     # resolving now risks a wrong verdict. Stay OPEN and retry next cycle.
     if not _window_covers(df, ref):
         return None
+
+    # LIMIT entries: nothing happens before the fill; a never-filled order closes as EXPIRED (not in the win rate).
+    fill_ts = None
+    if str(sig.get("entry_type") or "").lower() == "limit":
+        state, ts = _limit_state(sig, df)
+        if state in ("pending", "unknown"):
+            return None
+        entry_txt = _px(sig.get("entry_price"))
+        if state == "expired":
+            return "EXPIRED", float(sig["entry_price"]), f"not filled: limit {entry_txt} not reached before {ts:%Y-%m-%d %H:%M} UTC"
+        if state == "cancelled":
+            return "EXPIRED", float(sig["entry_price"]), f"not filled: target reached first {ts:%Y-%m-%d %H:%M} (move gone, order cancelled)"
+        fill_ts, ref, inclusive = ts, ts, True
+    # Optional maximum hold (hours from the fill / entry), e.g. the SMC backtest's 1-day limit.
+    hold_until = None
+    try:
+        hold_h = float(sig.get("hold_h") or 0)
+    except (TypeError, ValueError):
+        hold_h = 0.0
+    if hold_h > 0:
+        hold_until = ref + pd.Timedelta(hours=hold_h)
 
     # Optional time exit: strategies that must be flat at a fixed time (NY range
     # breakout -> 21:00 UTC) store `flat_at_utc`; the position is closed at the close
@@ -510,12 +577,18 @@ def _resolve_one(sig: dict, df: pd.DataFrame) -> tuple[str, float, str] | None:
     fut = df[df["timestamp"] >= ref] if inclusive else df[df["timestamp"] > ref]
     for _, bar in fut.iterrows():
         bar_ts = pd.Timestamp(bar["timestamp"])
+        if bar_ts.tzinfo is None:
+            bar_ts = bar_ts.tz_localize("UTC")
         if flat_at is not None and bar_ts >= flat_at and entry_px is not None:
             exit_px = float(last_close) if last_close is not None else float(bar["open"])
             gain = (exit_px - float(entry_px)) if direction == "BUY" else (float(entry_px) - exit_px)
             net = gain - float(entry_px) * cost_pct
             cost_note = f", net {net:+.2f} after {cost_pct * 100:.2f}% cost" if cost_pct else ""
             return ("WIN" if net > 0 else "LOSS"), exit_px, f"flat at {flat_at:%H:%M} UTC (time exit) {gain:+.2f}{cost_note}"
+        if hold_until is not None and bar_ts >= hold_until and entry_px is not None and last_close is not None:
+            gain = (last_close - float(entry_px)) if direction == "BUY" else (float(entry_px) - last_close)
+            return (("WIN" if gain > 0 else "LOSS"), float(last_close),
+                    f"time exit {bar_ts:%Y-%m-%d %H:%M} after the {hold_h:g} h hold limit {gain:+.2f}")
         hi = float(bar["high"])
         lo = float(bar["low"])
         when = str(bar["timestamp"])[:16]
@@ -525,6 +598,11 @@ def _resolve_one(sig: dict, df: pd.DataFrame) -> tuple[str, float, str] | None:
         else:  # BUY
             hit_sl = lo <= sl
             hit_tp = hi >= tp
+        if fill_ts is not None and bar_ts == fill_ts:      # the fill candle: only the stop counts (worst case)
+            if hit_sl:
+                return "LOSS", sl, f"SL hit {when} (in the fill candle)"
+            last_close = float(bar["close"])
+            continue
 
         if hit_sl and hit_tp:
             return "LOSS", sl, f"SL+TP same bar {when} (stop-first)"
@@ -542,6 +620,10 @@ def _resolve_batch(open_sigs: list[dict], df: "pd.DataFrame", label: str) -> int
     for s in open_sigs:
         verdict = _resolve_one(s, df)
         if verdict is None:
+            if str(s.get("entry_type") or "").lower() == "limit" and not s.get("filled_at_utc"):
+                state, ts = _limit_state(s, df)
+                if state == "filled" and _mark_filled(str(s["_id"]), ts.isoformat(), s.get("entry_price")):
+                    LOG.info("limit filled %s %s @ %s (%s)", s.get("direction"), s.get("strategy"), s.get("entry_price"), ts)
             continue
         outcome, exit_price, note = verdict
         if update_signal_outcome(str(s["_id"]), outcome, exit_price, note):

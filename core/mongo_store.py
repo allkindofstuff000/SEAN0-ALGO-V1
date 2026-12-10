@@ -320,6 +320,23 @@ def load_open_signals(limit: int = 500) -> list[dict[str, Any]]:
         return []
 
 
+def mark_signal_filled(signal_id: str, filled_at_utc: str, fill_price: float | None = None) -> bool:
+    """Record that a LIMIT-entry signal (entry_type 'limit') was filled; the outcome stays open."""
+    db = _get_db()
+    if db is None:
+        return False
+    try:
+        from bson import ObjectId
+        db["live_signals"].update_one(
+            {"_id": ObjectId(signal_id), "filled_at_utc": {"$exists": False}},
+            {"$set": {"filled_at_utc": filled_at_utc, "fill_price": fill_price}},
+        )
+        return True
+    except Exception as exc:
+        LOGGER.error("[MONGO] mark_signal_filled failed: %s", exc)
+        return False
+
+
 def update_signal_outcome(
     signal_id: str,
     outcome: str,

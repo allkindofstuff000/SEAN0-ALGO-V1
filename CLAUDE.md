@@ -77,7 +77,7 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   `orb-oil` (MT5 USTECm / USOILm, autotrader v2.35 STRATS magic +8 / +9). Pages `/orb-nas`, `/orb-oil` now have
   LIVE badge, start/stop, auto trade card and Signal History.
 
-## Gold SMC setup ALERTS (alert only, since 2026-12-03)
+## Gold SMC setup ALERTS (alert only since 2026-12-03, WIN/LOSS tracked since 2026-12-10)
 - `smc_alert_live.py` as `smc-alert.service` (log `/var/log/smc-alert.log`, state `state_smc_alert.json`, heartbeat
   `smc-alert`). OANDA XAU_USD M5 every 30 s; detector `strategies/smc_sweep/engine.py` = the tested model in
   `research/smc_sweep/model.py` (4h/8h swing pool swept + close back inside, displacement body >= 1.2 ATR within 10
@@ -89,6 +89,19 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   SL and the 2R target measured from the market price (as the backtest fills). If price is already past the stop, nothing
   is sent (logged `SKIP`).
 - `smcAlert` in `/api/bot/status`, `/api/bot/smc-alert/{start|stop}`, card on Live Bot.
+- **2026-12-10 TRACKED (owner's choice "Track it", still NO orders):**
+  - Every sent idea is saved as a live signal, tag `smc-gold` ("Gold SMC Sweep", symbol XAUUSD). The auto trader
+    ignores the tag, so it can never place an order.
+  - Pullback ideas are `entry_type: "limit"` with `order_valid_until_utc` (3 h = the backtest's 36 bars) and `hold_h` 24.
+  - The resolver (`_limit_state`) scores them with the backtest rules:
+    - fill when a bar reaches the entry; cancelled if the target comes first;
+    - on the fill candle only the stop counts;
+    - time exit after 24 h.
+  - A never-filled idea closes as EXPIRED with a note starting `not filled` (not in the win rate). The fill is recorded
+    while open (`filled_at_utc`, `mark_signal_filled`).
+  - `/api/open-trades` marks waiting limits `pending`. Page `/smc-gold` (`SmcGold.tsx`, GOLD SMC in the navbar) shows
+    the record; there is a Gold SMC win-rate ring. The resolver posts every result to Telegram.
+  - The 2026-12-10 05:40 UTC alert was backfilled (`backfilled: true`).
 
 ## SEAN SCHOOL quiz bot + 100-level course game (dashboard page /school, v1-v5 2026-12-07)
 - Learning game for the owner: a little SEAN bot (`components/school/SeanBot.tsx`, SVG, moods idle/think/happy/sad/

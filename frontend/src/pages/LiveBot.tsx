@@ -223,7 +223,7 @@ export default function LiveBot() {
 
           <StrategyCard
             title="GOLD SMC ALERTS"
-            subtitle="XAUUSD · M5 · 4h/8h sweep → displacement → FVG/OB · Telegram alert only, no orders"
+            subtitle="XAUUSD · M5 · 4h/8h sweep → displacement → FVG/OB · Telegram alert + WIN/LOSS tracking, no orders"
             running={!!bot?.smcAlert?.running}
             uptime={uptimeFrom(bot?.smcAlert?.startedAt)}
             pending={botControl.isPending}

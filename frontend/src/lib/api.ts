@@ -197,6 +197,20 @@ export type LiveSignal = {
   range_high?: number | null;
   range_low?: number | null;
   tp_r?: number | null;
+  // Gold SMC tracking (limit-entry ideas)
+  entry_type?: "limit" | "market" | null;
+  order_valid_until_utc?: string | null;
+  filled_at_utc?: string | null;
+  fill_price?: number | null;
+  hold_h?: number | null;
+  grade?: string | null;
+  pool_label?: string | null;
+  pool?: number | null;
+  sweep_ext?: number | null;
+  fvg?: number[] | null;
+  ob?: number[] | null;
+  h1_trend?: string | null;
+  planned_entry?: number | null;
 };
 
 // ── Crypto pairs (BTC / ETH / SOL) — one registry for charts, bots and pages ─
@@ -310,6 +324,7 @@ export type OpenPosition = {
 export type OpenSignal = {
   id: string; strategy: string | null; name: string | null; symbol: string; direction: "BUY" | "SELL";
   entry: number; stop_loss: number; take_profit: number; sent_at: string; flat_at_utc?: string | null;
+  entry_type?: string; pending?: boolean; filled_at_utc?: string | null; order_valid_until_utc?: string | null;
   price: number | null; points: number | null; r_now: number | null; rr: number | null; to_tp: number | null;
   on_mt5: { ticket: string; volume: number | null; open_price: number | null; profit: number | null; source: string }[] | null;
 };

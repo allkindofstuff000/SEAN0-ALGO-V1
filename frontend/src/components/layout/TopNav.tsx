@@ -16,6 +16,7 @@ const GOLD_ITEMS = [
   { href: "/rsi-ema", label: "RSI EMA" },
   { href: "/vwap-st", label: "VWAP+ST" },
   { href: "/macd-gold", label: "GOLD MACD" },
+  { href: "/smc-gold", label: "GOLD SMC" },
 ];
 const CRYPTO_ITEMS = [
   { href: "/btc-rsi-ema", label: "BTC" },

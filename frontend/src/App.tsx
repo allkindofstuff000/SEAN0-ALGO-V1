@@ -13,6 +13,7 @@ const RsiEma = lazy(() => import("./pages/RsiEma"));
 const VwapSt = lazy(() => import("./pages/VwapSt"));
 const BtcRsiEma = lazy(() => import("./pages/BtcRsiEma"));
 const MacdGold = lazy(() => import("./pages/MacdGold"));
+const SmcGold = lazy(() => import("./pages/SmcGold"));
 const Charts = lazy(() => import("./pages/Charts"));
 const NyOrb = lazy(() => import("./pages/NyOrb"));
 const OrbCfd = lazy(() => import("./pages/OrbCfd"));
@@ -45,6 +46,7 @@ function Router() {
       <Route path="/orb-nas">{() => <OrbCfd market="NAS" />}</Route>
       <Route path="/orb-oil">{() => <OrbCfd market="OIL" />}</Route>
       <Route path="/macd-gold" component={MacdGold} />
+      <Route path="/smc-gold" component={SmcGold} />
       <Route path="/plans" component={Plans} />
       <Route path="/school" component={School} />
       <Route path="/school/lesson/:n" component={SchoolLesson} />
