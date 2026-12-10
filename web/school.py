@@ -471,6 +471,10 @@ class Unlock(BaseModel):
     upto: int
 
 
+class Settings(BaseModel):
+    hw_first: bool | None = None
+
+
 class Reset(BaseModel):
     confirm: str
     lesson: int | None = None  # None = the whole game; questions and lessons are always kept
@@ -543,6 +547,18 @@ def unlock(req: Unlock, request: Request) -> dict[str, Any]:
         _db()
         _kv_set("unlock_upto", max(1, min(1000, int(req.upto))))
         return {"ok": True, "unlocked_upto": _unlocked_upto()}
+
+
+@router.post("/settings")
+def settings(req: Settings, request: Request) -> dict[str, Any]:
+    """Teacher switches. hw_first: a level's questions wait for the earlier homework (default on; the owner turned
+    it off 2026-12-10 to do the lesson quizzes first)."""
+    _need_key(request)
+    with _LOCK:
+        _db()
+        if req.hw_first is not None:
+            _kv_set("hw_first", bool(req.hw_first))
+        return {"ok": True, "hw_first": _hw_first_on(), "hw_missing": _hw_missing(10 ** 9)}
 
 
 @router.post("/photo")
@@ -954,10 +970,16 @@ def _hw_status(n: int, done: dict[int, Any], pending: set[int]) -> str:
     return "submitted" if n in pending else "open"
 
 
+def _hw_first_on() -> bool:
+    """Is the "homework first" rule on? (kv hw_first, default on; switched with POST /settings)."""
+    return bool(S.kv.get("hw_first", True))
+
+
 def _hw_missing(before: int) -> list[int]:
     """Homework to hand in before the questions of level `before` open: every earlier, passed level whose homework
-    exists but was never handed in (a hand-in still waiting for its self-check counts as handed in)."""
-    if not S.hw:
+    exists but was never handed in (a hand-in still waiting for its self-check counts as handed in).
+    Empty when the homework-first rule is switched off."""
+    if not S.hw or not _hw_first_on():
         return []
     passed, done, pending = _passed(), _hw_done(), _hw_pending()
     return [m for m in sorted(S.hw) if m < before and str(m) in passed and m not in done and m not in pending]
