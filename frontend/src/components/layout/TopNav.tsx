@@ -4,6 +4,7 @@ import { clsx } from "clsx";
 import { usePlans } from "@/hooks/use-trading-data";
 import { toUtcDate } from "@/lib/tz";
 import { SeanBot } from "@/components/school/SeanBot";
+import { NewsNavButton } from "@/components/news/NewsNavButton";
 
 const ACTIVE_PLAN = new Set(["WAITING", "CONFIRMED", "SIGNAL_SENT", "ORDER_PLACED"]);
 
@@ -92,6 +93,11 @@ export function TopNav() {
             <SeanBot mood={location === "/school" ? "happy" : "idle"} size={22} title="SEAN SCHOOL" />
             SCHOOL
           </Link>
+        </div>
+
+        {/* NEWS: gold-market news countdown */}
+        <div className="shrink-0">
+          <NewsNavButton />
         </div>
 
         <span className="h-6 w-px bg-border shrink-0" aria-hidden="true" />

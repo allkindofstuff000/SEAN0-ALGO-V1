@@ -108,6 +108,29 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   A-B-C). Saved with `strategy: "smc-gold"`. One idea per displacement candle (backtest AND live bot dedupe by side + dd).
   1 year to 2026-12-10, 2R: 194 trades, 32% win, PF 0.94, -8.1R; H1-trend only 75 trades, PF 0.99.
 
+## NEWS page (dashboard /news, 2026-12-10)
+- Backend `web/news.py` (APIRouter, registered before the SPA catch-all like school.py). Public, read-only:
+  `GET /api/news/calendar` (merged events) and `GET /api/news/headlines?topic=gold|macro`.
+- Real data only, fetched by the SERVER and cached (single-flight), so viewers never hit the sources:
+  - schedule = Forex Factory weekly feed `nfs.faireconomy.media/ff_calendar_thisweek.json` (+ `nextweek` when it
+    exists): time, impact High/Medium/Low/Holiday, forecast, previous. Rate limited: read at most every 15 min, last
+    good copy in `/opt/sean0algo/state_news_ff.json`.
+  - actuals = Nasdaq `api.nasdaq.com/api/calendar/economicevents?date=D`. Gotchas: its `gmt` column is NEW YORK time
+    and `date=D` returns the events of D-1 (offset detected per day by matching FF events, time +-2 min, name tokens,
+    forecast/previous). Every 10 min, every 30 s around a release. Days after the FF week = Nasdaq US rows only,
+    impact by keyword (marked "est.").
+  - headlines = Google News RSS searches (title, source, link only), every 2 min.
+- `gold` score per event: 3 = US High, 2 = US Medium, 1 = Fed talk / US holiday / China high-med / EUR high /
+  central-bank decisions, 0 = minor. A start-up thread warms the caches.
+- Frontend `pages/News.tsx` + `lib/news.ts` + `components/news/news.css` (`nw-*`):
+  - next gold mover countdown, just-released card (actual vs forecast);
+  - next big US news + next event cards; Dhaka / New York / London clocks;
+  - calendar by Dhaka day with live "left / ago", filters (Gold movers / High + medium / All, currency chips, hide
+    released), headlines tabs Gold / Fed & dollar.
+- Navbar `components/news/NewsNavButton.tsx`: NEWS with a live countdown badge. States:
+  - red "window" = 30 min before to 15 min after a US High event (our no-new-entries rule);
+  - amber "soon" = a US Medium event in its window, or any mover within 2 h.
+
 ## SEAN SCHOOL quiz bot + 100-level course game (dashboard page /school, v1-v5 2026-12-07)
 - Learning game for the owner: a little SEAN bot (`components/school/SeanBot.tsx`, SVG, moods idle/think/happy/sad/
   party/sleep) with XP, 30 levels + funny titles, combo, Dhaka day streak and spaced review of wrong answers.

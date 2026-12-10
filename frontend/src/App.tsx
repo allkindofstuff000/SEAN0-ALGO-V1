@@ -21,6 +21,7 @@ const Plans = lazy(() => import("./pages/Plans"));
 const School = lazy(() => import("./pages/School"));
 const SchoolLesson = lazy(() => import("./pages/SchoolLesson"));
 const SchoolHomework = lazy(() => import("./pages/SchoolHomework"));
+const News = lazy(() => import("./pages/News"));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -48,6 +49,7 @@ function Router() {
       <Route path="/macd-gold" component={MacdGold} />
       <Route path="/smc-gold" component={SmcGold} />
       <Route path="/plans" component={Plans} />
+      <Route path="/news" component={News} />
       <Route path="/school" component={School} />
       <Route path="/school/lesson/:n" component={SchoolLesson} />
       <Route path="/school/homework/:n" component={SchoolHomework} />

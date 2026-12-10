@@ -3407,6 +3407,13 @@ try:
 except Exception as _school_exc:  # noqa: BLE001
     LOGGER.warning("[SCHOOL] quiz bot not loaded: %s", _school_exc)
 
+# NEWS page (/api/news/*, page /news): economic-calendar countdowns + live gold headlines.
+try:
+    from web.news import router as _news_router
+    app.include_router(_news_router)
+except Exception as _news_exc:  # noqa: BLE001
+    LOGGER.warning("[NEWS] news page not loaded: %s", _news_exc)
+
 # Serve compiled React/Vite assets
 app.mount("/assets", StaticFiles(directory=str(STATIC_DIR / "assets")), name="assets")
 
