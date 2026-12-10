@@ -187,8 +187,9 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
     - A not-yet-passed level after the gate is closed: its check returns 423 "homework first: hand in homework X", its
       practice questions are hidden (`_allowed(q, upto, gate)`), and `/answer` refuses them.
     - Reading and Listen stay open.
-    - **Switch (2026-12-10):** kv `hw_first` (default on), keyed `POST /api/school/settings {hw_first}`. The owner turned it
-      OFF to do the lesson quizzes first: homework stays open but no longer blocks anything. Turn on again with `{"hw_first": true}`.
+    - **Switches (2026-12-10):** kv `hw_first` (default on) and `hw_free` (levels let through without the earlier
+      homework), keyed `POST /api/school/settings {hw_first, hw_free}`. Now: rule ON, `hw_free` = [4] (the owner's
+      one-time pass for level 4; level 5 asks for the homework again).
     - API: `/path` lessons carry `hw_needed`, plus a top-level `hw_missing`; `/lesson/{n}` and the `/state` path carry `hw_needed`.
     - Frontend: a "Homework first" bar on the lesson page, a card on the Level map and a note in Practice.
   - **Quiz sounds:** answers play Web Audio sounds (`sfx` in `lib/speech.ts`: right / wrong / combo / win). A "Sounds"

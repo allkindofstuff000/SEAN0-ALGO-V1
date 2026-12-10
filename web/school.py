@@ -293,7 +293,7 @@ def _allowed(q: dict[str, Any], upto: int, gate: int | None = None) -> bool:
     n = int(q["lesson"])
     if n > upto:
         return False
-    return not (gate is not None and n > gate and str(n) not in _passed())
+    return not (gate is not None and n > gate and str(n) not in _passed() and n not in _hw_free())
 
 
 def _counts(lesson: int = 0) -> dict[str, int]:
@@ -473,6 +473,7 @@ class Unlock(BaseModel):
 
 class Settings(BaseModel):
     hw_first: bool | None = None
+    hw_free: list[int] | None = None   # levels whose questions open without the earlier homework
 
 
 class Reset(BaseModel):
@@ -558,7 +559,10 @@ def settings(req: Settings, request: Request) -> dict[str, Any]:
         _db()
         if req.hw_first is not None:
             _kv_set("hw_first", bool(req.hw_first))
-        return {"ok": True, "hw_first": _hw_first_on(), "hw_missing": _hw_missing(10 ** 9)}
+        if req.hw_free is not None:
+            _kv_set("hw_free", sorted({int(n) for n in req.hw_free if int(n) > 0}))
+        return {"ok": True, "hw_first": _hw_first_on(), "hw_free": sorted(_hw_free()),
+                "hw_missing": _hw_missing(10 ** 9)}
 
 
 @router.post("/photo")
@@ -734,7 +738,8 @@ def path() -> dict[str, Any]:
                                   "goal": L["goal"], "status": status, "stars": pr["stars"], "total": pr["total"],
                                   "answered": pr["answered"], "correct": pr["correct"], "pct": pr["pct"],
                                   "hw": _hw_status(n, hw_done, hw_open), "hw_stars": int((hw_done.get(n) or {}).get("stars") or 0),
-                                  "hw_needed": [m for m in missing if m < n] if status == "open" else []})
+                                  "hw_needed": [m for m in missing if m < n]
+                                  if status == "open" and n not in _hw_free() else []})
         return {"stages": [stages[k] for k in sorted(stages)], "unlocked_upto": upto, "current": current,
                 "hw_missing": missing,
                 "passed": len(_passed()), "total": len(S.lessons), "pass_pct": PASS_PCT, "player": _player()}
@@ -975,11 +980,16 @@ def _hw_first_on() -> bool:
     return bool(S.kv.get("hw_first", True))
 
 
+def _hw_free() -> set[int]:
+    """Levels the teacher let through without the earlier homework (kv hw_free; 2026-12-10: level 4 only)."""
+    return {int(n) for n in (S.kv.get("hw_free") or [])}
+
+
 def _hw_missing(before: int) -> list[int]:
     """Homework to hand in before the questions of level `before` open: every earlier, passed level whose homework
     exists but was never handed in (a hand-in still waiting for its self-check counts as handed in).
     Empty when the homework-first rule is switched off."""
-    if not S.hw or not _hw_first_on():
+    if not S.hw or not _hw_first_on() or before in _hw_free():
         return []
     passed, done, pending = _passed(), _hw_done(), _hw_pending()
     return [m for m in sorted(S.hw) if m < before and str(m) in passed and m not in done and m not in pending]
