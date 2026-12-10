@@ -239,6 +239,15 @@ export type OrbBacktestParams = {
   starting_balance: number;
   risk_per_trade_pct: number;
 };
+export type SmcBacktestParams = {
+  start_date?: string | null;
+  end_date?: string | null;
+  rr: number;
+  pools: "both" | "4h" | "8h";
+  trend_only: boolean;
+  starting_balance: number;
+  risk_per_trade_pct: number;
+};
 export type CryptoSpec = {
   key: CryptoKey;
   display: string; // BTCUSD
@@ -381,6 +390,7 @@ export const Api = {
 
   runOrbBacktest: (market: OrbMarket, p: OrbBacktestParams) =>
     apiPost<RsiBacktestResult>(`/api/orb/${market}/backtest`, p),
+  runSmcBacktest: (p: SmcBacktestParams) => apiPost<RsiBacktestResult>("/api/smc-gold/backtest", p),
 
   // ── Gold MACD day-trade (OANDA H1) ─────────────────────────────────────────
   runMacdGoldBacktest: (p: RsiBacktestParams) =>

@@ -1,18 +1,56 @@
 import { PageLayout } from "@/components/layout/PageLayout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Slider } from "@/components/ui/slider";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useBotControl, useBotStatus, useLiveSignals } from "@/hooks/use-trading-data";
+import { useBacktestHistory, useBotControl, useBotStatus, useLiveSignals, useRunSmcBacktest } from "@/hooks/use-trading-data";
 import { Fragment, useState } from "react";
-import { AlertTriangle, Crosshair, Power, Send } from "lucide-react";
+import { AlertTriangle, BarChart2, Clock, Crosshair, History, Play, Power, Send } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { SignalDetail } from "@/components/SignalDetail";
-import type { LiveSignal } from "@/lib/api";
+import { BacktestResults } from "@/components/BacktestResults";
+import { Api, type LiveSignal, type RsiBacktestResult } from "@/lib/api";
 import { fmtLocal, TZ_LABEL } from "@/lib/tz";
 
 // Gold SMC sweep alerts, tracked since 2026-12-10 (strategy tag "smc-gold"). Alerts + WIN/LOSS record only:
 // the MT5 auto trader ignores this tag, so nothing on this page can place an order.
 const TAG = "smc-gold";
+
+const TABS = [
+  { id: "backtest", label: "Backtest", icon: Play },
+  { id: "signals", label: "Signal History", icon: History },
+];
+
+const isoDaysAgo = (n: number) => {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().split("T")[0];
+};
+
+/** The SMC-only numbers the shared results card does not show (setups, unfilled orders, grades). */
+function SmcExtras({ m }: { m: Record<string, any> }) {
+  if (m?.setups == null) return null;
+  const g = (k: string) => `${m[`grade_${k}_trades`] ?? 0} trades · ${(m[`grade_${k}_net_r`] ?? 0) >= 0 ? "+" : ""}${Number(m[`grade_${k}_net_r`] ?? 0).toFixed(1)}R`;
+  return (
+    <div className="rounded-lg border border-border bg-card px-4 py-3 grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 text-xs">
+      {[
+        ["Setups", m.setups],
+        ["Filled", m.total_trades],
+        ["Target first", m.cancelled_target_first],
+        ["Not filled", m.not_filled],
+        ["Grade A", g("a")],
+        ["Grade B", g("b")],
+        ["Grade C", g("c")],
+      ].map(([k, v]) => (
+        <div key={String(k)}>
+          <div className="text-[9px] uppercase tracking-wider text-muted-foreground">{k}</div>
+          <div className="font-mono font-bold">{v ?? "—"}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function signalR(s: LiveSignal) {
   if (!s.outcome || s.exit_price == null || s.entry_price == null || s.stop_loss == null) return null;
@@ -42,6 +80,20 @@ function FillCell({ s }: { s: LiveSignal }) {
 export default function SmcGold() {
   const { toast } = useToast();
   const [expandedSig, setExpandedSig] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState("backtest");
+  const [rr, setRr] = useState([2]);
+  const [risk, setRisk] = useState([1]);
+  const [pools, setPools] = useState<"both" | "4h" | "8h">("both");
+  const [trendOnly, setTrendOnly] = useState(false);
+  const [startDate, setStartDate] = useState(isoDaysAgo(365));
+  const [endDate, setEndDate] = useState(isoDaysAgo(0));
+  const [balance, setBalance] = useState(5000);
+  const [result, setResult] = useState<RsiBacktestResult | null>(null);
+  const [ranBalance, setRanBalance] = useState(5000);
+  const [loadingReport, setLoadingReport] = useState<string | null>(null);
+  const { data: history } = useBacktestHistory();
+  const runBacktest = useRunSmcBacktest();
+  const reports = (history?.reports || []).filter((r) => r.params?.strategy === TAG && r.metrics?.total_trades != null);
   const { data: botStatus } = useBotStatus();
   const botControl = useBotControl();
   const { data: signalsData } = useLiveSignals();
@@ -64,8 +116,50 @@ export default function SmcGold() {
     });
   };
 
+  const openReport = async (id: string) => {
+    setLoadingReport(id);
+    try {
+      const doc = await Api.backtestReport(id);
+      setResult({ metrics: doc.metrics as any, trades: doc.trades || [], equity_curve: doc.equity_curve || [] });
+      setRanBalance(Number(doc.params?.starting_balance) || 5000);
+    } catch (e: any) {
+      toast({ title: "Could not load report", description: String(e.message || e), variant: "destructive" });
+    } finally {
+      setLoadingReport(null);
+    }
+  };
+
+  const handleRun = () => {
+    const bal = balance;
+    runBacktest.mutate(
+      { start_date: startDate, end_date: endDate, rr: rr[0], pools, trend_only: trendOnly, starting_balance: balance, risk_per_trade_pct: risk[0] },
+      {
+        onSuccess: (res) => {
+          if ((res as any).error) {
+            toast({ title: "Backtest error", description: (res as any).error, variant: "destructive" });
+            return;
+          }
+          setResult(res);
+          setRanBalance(bal);
+          const m = res.metrics;
+          toast({ title: "Gold SMC backtest complete", description: `${m.total_trades} trades · ${(m.win_rate ?? 0).toFixed(1)}% win · PF ${m.profit_factor == null ? "—" : m.profit_factor.toFixed(2)}` });
+        },
+        onError: (e: any) => toast({ title: "Backtest failed", description: String(e.message || e), variant: "destructive" }),
+      },
+    );
+  };
+
   return (
     <PageLayout>
+      <div className="flex items-center border-b border-border/60 bg-card/50 px-4 shrink-0">
+        {TABS.map(({ id, label, icon: Icon }) => (
+          <button key={id} onClick={() => setActiveTab(id)} className={`flex items-center gap-1.5 px-4 py-3 text-xs font-bold uppercase tracking-wider border-b-2 transition-colors ${activeTab === id ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+            <Icon className="w-3.5 h-3.5" />
+            {label}
+          </button>
+        ))}
+      </div>
+
       <div className="px-4 py-2 border-b border-border/30 shrink-0 flex items-center gap-2 flex-wrap">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border text-xs font-bold bg-accent/10 border-accent/20 text-accent">
           <span className="w-1.5 h-1.5 rounded-full bg-accent" />
@@ -105,6 +199,123 @@ export default function SmcGold() {
       </div>
 
       <div className="flex-1 mx-4 mt-2 mb-4 min-h-[480px] overflow-hidden">
+        {activeTab === "backtest" && (
+        <div className="h-full overflow-auto pb-4 space-y-4">
+          <div className="rounded-lg border border-border bg-card p-4">
+            <div className="flex items-center justify-between mb-3">
+              <p className="text-xs font-bold uppercase tracking-wider">Backtest Configuration</p>
+              <p className="text-[10px] font-mono text-muted-foreground">XAU_USD M5 · same setups as the live alerts · bid/ask fills · stop-first</p>
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 items-end">
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-bold text-muted-foreground uppercase">Start Date</label>
+                <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="h-8 text-xs font-mono bg-background" />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-bold text-muted-foreground uppercase">End Date</label>
+                <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="h-8 text-xs font-mono bg-background" />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-bold text-muted-foreground uppercase">Balance (USD)</label>
+                <Input type="number" value={balance} onChange={(e) => setBalance(Number(e.target.value))} className="h-8 text-xs font-mono bg-background" />
+              </div>
+              <div className="space-y-2">
+                <div className="flex justify-between"><label className="text-[10px] font-bold text-muted-foreground uppercase">Target</label><span className="text-xs font-mono text-primary font-bold">{rr[0].toFixed(1)}R</span></div>
+                <Slider value={rr} onValueChange={setRr} min={1} max={4} step={0.5} />
+              </div>
+              <div className="space-y-2">
+                <div className="flex justify-between"><label className="text-[10px] font-bold text-muted-foreground uppercase">Risk</label><span className="text-xs font-mono text-destructive font-bold">{risk[0]}%</span></div>
+                <Slider value={risk} onValueChange={setRisk} min={0.25} max={5} step={0.25} />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-bold text-muted-foreground uppercase">Pools</label>
+                <div className="flex gap-1">
+                  {(["both", "4h", "8h"] as const).map((p) => (
+                    <button key={p} onClick={() => setPools(p)} className={`flex-1 h-8 rounded text-xs font-bold border ${pools === p ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground hover:text-foreground"}`}>{p === "both" ? "4h+8h" : p}</button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2 mt-4 items-center">
+              <Button className="flex-1 w-full font-bold uppercase tracking-wider" onClick={handleRun} disabled={runBacktest.isPending}>
+                {runBacktest.isPending ? "Running backtest…" : <><Play className="w-4 h-4 mr-2" />Run Backtest</>}
+              </Button>
+              <label className="flex items-center gap-2 text-xs font-bold text-muted-foreground cursor-pointer px-2">
+                <input type="checkbox" checked={trendOnly} onChange={(e) => setTrendOnly(e.target.checked)} className="accent-primary" />
+                With H1 trend only
+              </label>
+            </div>
+            <p className="text-[10px] text-muted-foreground mt-2">
+              Every alert is its own trade, like the live record. Limit at the FVG edge (else the OB) for 3 hours, cancelled if the
+              target comes first; SL beyond the sweep + 0.1 ATR + spread; held up to 1 day. Grade A = FVG + with the H1 trend.
+            </p>
+          </div>
+
+          {runBacktest.isPending ? (
+            <div className="rounded-lg border border-border bg-card p-12 text-center">
+              <div className="inline-block w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin mb-3" />
+              <p className="text-xs text-muted-foreground">Replaying the gold SMC sweeps over OANDA XAU_USD history…</p>
+            </div>
+          ) : result ? (
+            <>
+              <SmcExtras m={result.metrics as any} />
+              <BacktestResults result={result} startBalance={ranBalance} />
+            </>
+          ) : (
+            <div className="rounded-lg border border-border border-dashed bg-card/50 p-12 text-center">
+              <BarChart2 className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
+              <p className="font-bold text-sm uppercase tracking-wider">No backtest open</p>
+              <p className="text-xs text-muted-foreground mt-1">Run one, or click a row in the history below.</p>
+            </div>
+          )}
+
+          <div className="rounded-lg border border-border bg-card overflow-hidden">
+            <div className="px-4 py-3 border-b border-border bg-secondary/20 flex items-center gap-2">
+              <Clock className="w-3.5 h-3.5 text-muted-foreground" />
+              <p className="text-xs font-bold uppercase tracking-wider">Gold SMC Backtest History</p>
+              <span className="text-[10px] text-muted-foreground ml-auto">times in {TZ_LABEL}</span>
+            </div>
+            <div className="overflow-auto max-h-[360px]">
+              <Table>
+                <TableHeader className="sticky top-0 bg-card z-10">
+                  <TableRow className="hover:bg-transparent border-border">
+                    {["Run Date", "Window", "Target", "Risk", "Trades", "Win %", "PF", "Net R", "Final $", ""].map((h) => (
+                      <TableHead key={h} className={`font-mono text-[10px] uppercase text-muted-foreground ${["Target", "Risk", "Trades", "Win %", "PF", "Net R", "Final $"].includes(h) ? "text-right" : ""}`}>{h}</TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {reports.length === 0 ? (
+                    <TableRow><TableCell colSpan={10} className="text-center py-8 text-xs text-muted-foreground">No runs yet. Results are stored automatically.</TableCell></TableRow>
+                  ) : (
+                    reports.map((r) => {
+                      const m = r.metrics as any;
+                      const start = Number(r.params?.starting_balance) || 0;
+                      const profit = (m.ending_balance ?? 0) - start;
+                      return (
+                        <TableRow key={r._id} className="border-border/50 hover:bg-secondary/20 cursor-pointer" onClick={() => openReport(r._id)}>
+                          <TableCell className="font-mono text-xs text-muted-foreground">{fmtLocal(r.saved_at)}</TableCell>
+                          <TableCell className="font-mono text-[11px] text-muted-foreground">{r.params?.start_date || "?"} → {r.params?.end_date || "?"}{r.params?.trend_only ? " · trend" : ""}</TableCell>
+                          <TableCell className="font-mono text-xs text-right">{r.params?.rr ?? "?"}R</TableCell>
+                          <TableCell className="font-mono text-xs text-right">{r.params?.risk_per_trade_pct ?? "?"}%</TableCell>
+                          <TableCell className="font-mono text-xs text-right">{m.total_trades ?? 0}</TableCell>
+                          <TableCell className="font-mono text-xs text-right font-bold text-primary">{(m.win_rate ?? 0).toFixed(1)}%</TableCell>
+                          <TableCell className="font-mono text-xs text-right">{Number.isFinite(m.profit_factor) ? (m.profit_factor ?? 0).toFixed(2) : "∞"}</TableCell>
+                          <TableCell className={`font-mono text-xs text-right ${(m.net_r ?? 0) >= 0 ? "text-accent" : "text-destructive"}`}>{(m.net_r ?? 0) >= 0 ? "+" : ""}{Number(m.net_r ?? 0).toFixed(1)}R</TableCell>
+                          <TableCell className={`font-mono text-xs text-right font-bold ${profit >= 0 ? "text-accent" : "text-destructive"}`}>${(m.ending_balance ?? 0).toFixed(0)}</TableCell>
+                          <TableCell className="text-right"><span className="text-[10px] text-primary font-bold uppercase">{loadingReport === r._id ? "Loading…" : "View →"}</span></TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </div>
+        </div>
+        )}
+
+        {activeTab === "signals" && (
         <div className="rounded-lg border border-border bg-card h-full overflow-y-auto">
           <div className="px-4 py-3 border-b border-border bg-secondary/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -181,6 +392,7 @@ export default function SmcGold() {
             </Table>
           </div>
         </div>
+        )}
       </div>
     </PageLayout>
   );

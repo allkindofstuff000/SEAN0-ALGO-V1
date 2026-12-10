@@ -102,6 +102,11 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   - `/api/open-trades` marks waiting limits `pending`. Page `/smc-gold` (`SmcGold.tsx`, GOLD SMC in the navbar) shows
     the record; there is a Gold SMC win-rate ring. The resolver posts every result to Telegram.
   - The 2026-12-10 05:40 UTC alert was backfilled (`backfilled: true`).
+- **Backtest tab (2026-12-10):** `POST /api/smc-gold/backtest {start_date, end_date, rr, pools both|4h|8h, trend_only,
+  starting_balance, risk_per_trade_pct}` → `strategies/smc_sweep/backtest.py` (same setups as the live bot, OANDA M5 bid/ask,
+  every alert its own trade, scored like the resolver; extra metrics setups / not_filled / cancelled_target_first / grade
+  A-B-C). Saved with `strategy: "smc-gold"`. One idea per displacement candle (backtest AND live bot dedupe by side + dd).
+  1 year to 2026-12-10, 2R: 194 trades, 32% win, PF 0.94, -8.1R; H1-trend only 75 trades, PF 0.99.
 
 ## SEAN SCHOOL quiz bot + 100-level course game (dashboard page /school, v1-v5 2026-12-07)
 - Learning game for the owner: a little SEAN bot (`components/school/SeanBot.tsx`, SVG, moods idle/think/happy/sad/

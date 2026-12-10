@@ -2413,6 +2413,63 @@ def api_orb_backtest(market: str, req: OrbBacktestRequest) -> dict[str, Any]:
         _backtest_lock.release()
 
 
+class SmcBacktestRequest(BaseModel):
+    start_date: str | None = None
+    end_date: str | None = None
+    rr: float = 2.0
+    pools: str = "both"                # "both" | "4h" | "8h"
+    trend_only: bool = False           # only ideas with the H1 trend (EMA50)
+    starting_balance: float = 5_000.0
+    risk_per_trade_pct: float = 1.0
+
+
+@app.post("/api/smc-gold/backtest", tags=["smc"])
+def api_smc_gold_backtest(req: SmcBacktestRequest) -> dict[str, Any]:
+    """Gold SMC sweep alerts (smc_alert_live.py rules) on OANDA XAU_USD M5, scored like the live tracker."""
+    from strategies.smc_sweep import backtest as smc_bt  # noqa: PLC0415
+
+    if not _backtest_lock.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="A backtest is already running. Please wait.")
+    try:
+        from backtests import backtest_forex_engine as engine  # noqa: PLC0415
+
+        now_utc = pd.Timestamp.now(tz="UTC")
+        today = now_utc.normalize()
+        start_utc = engine.parse_date_utc(req.start_date) if req.start_date else (today - pd.Timedelta(days=365))
+        end_utc = engine.parse_date_utc(req.end_date, inclusive_end=True) if req.end_date else today
+        end_utc = min(end_utc, now_utc.floor("5min"))
+        if end_utc <= start_utc:
+            return {"error": "End date must be after start date.", "metrics": {}, "trades": [], "equity_curve": []}
+        if end_utc - start_utc > pd.Timedelta(days=740):
+            return {"error": "Pick a window of 2 years or less.", "metrics": {}, "trades": [], "equity_curve": []}
+        rr = max(1.0, min(4.0, float(req.rr)))
+        pools = req.pools if req.pools in ("both", "4h", "8h") else "both"
+        risk_fraction = max(0.0025, min(0.05, req.risk_per_trade_pct / 100.0))
+        trades_df, metrics, equity_curve = smc_bt.backtest(
+            start_utc, end_utc, rr=rr, pools=pools, trend_only=bool(req.trend_only),
+            starting_balance=float(req.starting_balance), risk_per_trade=risk_fraction,
+        )
+        trades_out = [] if trades_df.empty else [{k: _safe_num(v) if not isinstance(v, (str, bool)) else v for k, v in row.items()} for row in trades_df.to_dict(orient="records")]
+        metrics_out = {k: _safe_num(v) for k, v in metrics.items()}
+        mongo_id = save_backtest_report(
+            metrics=metrics_out, trades=trades_out, equity_curve=equity_curve,
+            params={"strategy": "smc-gold", "symbol": "XAUUSD", "instrument": "XAU_USD",
+                    "start_date": req.start_date or str(start_utc.date()), "end_date": req.end_date or str(end_utc.date()),
+                    "rr": rr, "pools": pools, "trend_only": bool(req.trend_only),
+                    "starting_balance": req.starting_balance, "risk_per_trade_pct": req.risk_per_trade_pct},
+        )
+        LOGGER.info("SMC gold backtest  trades=%s win=%.1f%% pf=%s", metrics_out.get("total_trades"),
+                    metrics_out.get("win_rate", 0.0) or 0.0, metrics_out.get("profit_factor"))
+        return {"metrics": metrics_out, "trades": trades_out, "equity_curve": equity_curve, "mongo_id": mongo_id}
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.error("SMC backtest error: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    finally:
+        _backtest_lock.release()
+
+
 @app.post("/api/bot/macd-gold/start", tags=["bot"])
 def api_macd_gold_bot_start() -> dict[str, Any]:
     """Start the Gold MACD day-trade bot (systemctl start macd-gold.service)."""

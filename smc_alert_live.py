@@ -246,8 +246,14 @@ async def cycle(tg, state: dict) -> None:
     for N, label in POOLS.items():
         for s in find_setups(m5.o.values, m5.h.values, m5.l.values, m5.c.values, SW, N, D, DISP, False):
             if s["m"] == n - 1:
-                key = f"{s['side']}|{m5.time[s['k']]}"
-                found[key] = (s, label)                   # the 8h label wins when both pool sizes see it
+                # one alert per displacement candle: two sweep bars (or both pool sizes) can lead to the same
+                # move; keep the earliest sweep (widest stop), the 8h label wins
+                key = f"{s['side']}|{m5.time[s['dd']]}"
+                old = found.get(key)
+                if old is None or s["k"] < old[0]["k"]:
+                    found[key] = (s, "8h" if (old is not None and old[1] == "8h") else label)
+                elif label == "8h":
+                    found[key] = (old[0], "8h")
     sent = state.setdefault("sent", {})
     if found:
         h1 = await asyncio.to_thread(candles, "H1", 150)
