@@ -1,10 +1,36 @@
 import { Link, useLocation } from "wouter";
-import { Activity, Crosshair } from "lucide-react";
+import { Activity, Crosshair, LogOut } from "lucide-react";
+import { useEffect, useState } from "react";
 import { clsx } from "clsx";
 import { usePlans } from "@/hooks/use-trading-data";
 import { toUtcDate } from "@/lib/tz";
 import { SeanBot } from "@/components/school/SeanBot";
 import { NewsNavButton } from "@/components/news/NewsNavButton";
+
+// Log out of the domain's login (web/auth.py). Shown only while logged in, so the
+// ungated :8080 / localhost views never show it.
+function LogoutButton() {
+  const [user, setUser] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (alive && j?.logged_in) setUser(j.user ?? "owner"); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  if (!user) return null;
+  return (
+    <a
+      href="/logout"
+      title={`Log out (${user})`}
+      aria-label="Log out"
+      className="shrink-0 flex items-center justify-center h-8 w-8 rounded-md border border-border text-muted-foreground hover:text-foreground hover:bg-secondary/50 transition-colors"
+    >
+      <LogOut className="h-4 w-4" />
+    </a>
+  );
+}
 
 const ACTIVE_PLAN = new Set(["WAITING", "CONFIRMED", "SIGNAL_SENT", "ORDER_PLACED"]);
 
@@ -151,6 +177,7 @@ export function TopNav() {
             </div>
           </Link>
         </div>
+        <LogoutButton />
       </div>
     </header>
   );

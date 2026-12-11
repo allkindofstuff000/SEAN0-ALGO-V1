@@ -282,6 +282,24 @@ $//'` before tarring; ship `core/__init__.py` so staged imports work; run import
 - App dir `/opt/sean0algo`; dashboard **`http://179.66.144.239:8080/`** (nginx `:8080 → :8000`). Port 80 on
   this box belongs to the co-tenant SEANBOOST site (nginx `default_server`, pm2 on `:5000`, Mongo db
   `seanbost` on the same mongod) — never claim `:80`/`default_server` for SEAN-ALGO.
+- **Domain `https://seanalgo.tech` (+ www, since 2026-12-11)**: DNS at Hostinger (hPanel, nameservers
+  `*.dns-parking.com`, A `@` → 179.66.144.239, CNAME `www` → `@`). nginx site `seanalgo-domain`
+  (`deploy/nginx/seanalgo-domain.conf`) is name-based on :80/:443 (no `default_server`), http → https 301,
+  proxies to `:8000` like the :8080 site. On :8080 only browser page visits (GET/HEAD + Accept text/html, map
+  `$sean_to_domain` in `deploy/nginx/sean-algo`) get a 301 to the domain; scripts (MT5 auto trader `api_base`,
+  quizbot, report tools) keep using `http://179.66.144.239:8080` unchanged. Let's Encrypt cert `seanalgo.tech` via
+  `certbot --nginx`, auto-renew by `certbot.timer` (expires 2027-03-11 before renewal).
+- **LOGIN on the domain (2026-12-11):** nginx `auth_request` → `GET /api/auth/check` (`web/auth.py`) on EVERY
+  domain request (pages → 302 `/login?next=`, API/SSE/assets → 401 `{"detail":"login required"}`). Open without a
+  session: `/login`, `/logout`, `/api/auth/*`, `/favicon.svg`, `/robots.txt` (Disallow all, X-Robots-Tag noindex).
+  Fail closed: `serve_spa` 404s unknown `/api/*` so a missing auth router can never answer 2xx.
+  - Credentials = `/opt/sean0algo/dash_auth.json` (chmod 600: user, PBKDF2-SHA256 600k hash + salt, cookie `secret`),
+    written ONLY by the owner with `python tools/set_dashboard_login.py` on the PC (password typed hidden, never
+    shown to Claude; a new password = new secret = all sessions out). No file = nobody gets in.
+  - Cookie `sean_session` (HMAC, HttpOnly, Secure, Lax), 30 days with "keep me logged in" else 12 h; 5 wrong tries
+    per IP / 15 min. Navbar log-out icon (`LogoutButton` in TopNav, only when `/api/auth/me` says logged in);
+    `lib/api.ts` sends a 401 "login required" back to /login.
+  - The :8080 API stays OPEN for scripts (not gated): anyone with the IP can still read the API there.
 - Config `/opt/sean0algo/.env` (OANDA practice, local Mongo `:27017`, Telegram).
 - VPS Python: `/opt/sean0algo/.venv/bin/python` (3.12, installed with `uv` under `/opt/python` because
   Ubuntu 26.04 ships 3.14 and the pinned numpy/pandas/numba wheels need 3.12).

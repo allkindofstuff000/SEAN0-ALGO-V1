@@ -22,6 +22,11 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       detail = await res.text().catch(() => "");
     }
+    // The domain's login gate (nginx + web/auth.py) answers 401 "login required" once the session ends.
+    if (res.status === 401 && detail === "login required") {
+      const here = window.location.pathname + window.location.search;
+      window.location.assign(`/login?next=${encodeURIComponent(here)}`);
+    }
     throw new Error(`${res.status} ${res.statusText}${detail ? ` — ${detail}` : ""}`);
   }
   return res.json() as Promise<T>;

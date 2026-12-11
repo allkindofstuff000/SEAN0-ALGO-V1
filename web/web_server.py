@@ -3414,6 +3414,15 @@ try:
 except Exception as _news_exc:  # noqa: BLE001
     LOGGER.warning("[NEWS] news page not loaded: %s", _news_exc)
 
+# Dashboard LOGIN for the domain (/login, /logout, /api/auth/*). nginx gates https://seanalgo.tech with
+# auth_request -> /api/auth/check; if this router is missing that path 404s (see serve_spa), so the
+# domain stays closed instead of open.
+try:
+    from web.auth import router as _auth_router
+    app.include_router(_auth_router)
+except Exception as _auth_exc:  # noqa: BLE001
+    LOGGER.error("[AUTH] login not loaded (domain stays locked): %s", _auth_exc)
+
 # Serve compiled React/Vite assets
 app.mount("/assets", StaticFiles(directory=str(STATIC_DIR / "assets")), name="assets")
 
@@ -3424,6 +3433,10 @@ def serve_favicon():
 # SPA catch-all - serve React index.html for every unmatched route
 @app.get("/{full_path:path}", include_in_schema=False)
 async def serve_spa(full_path: str):
+    # Unknown API paths are a 404, never the SPA page: the nginx login gate reads any 2xx from
+    # /api/auth/check as "allowed", so this must not answer 200 if web.auth failed to load.
+    if full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not Found")
     # Same headers as "/": a cached deep-link index.html would point at a hashed
     # bundle that no longer exists after a deploy.
     return FileResponse(

@@ -1,5 +1,13 @@
 # SEAN-ALGO dashboard on :8080 -> 127.0.0.1:8000. Port 80 on the VPS belongs to the co-tenant
 # SEANBOOST site (default_server), so this site must NOT claim :80 / default_server.
+# Browser page visits to the old http://IP:8080 address go to https://seanalgo.tech (2026-12-11).
+# Only GET/HEAD requests that ask for an HTML page are moved; scripts (MT5 auto trader, quizbot, report tools)
+# send Accept */* or JSON and keep working on :8080 unchanged.
+map "$request_method:$http_accept" $sean_to_domain {
+    default 0;
+    "~^(GET|HEAD):.*text/html" 1;
+}
+
 server {
     listen 8080;
     listen [::]:8080;
@@ -25,6 +33,10 @@ server {
     proxy_buffering off;
     proxy_read_timeout 3600s;
     proxy_send_timeout 3600s;
+
+    if ($sean_to_domain) {
+        return 301 https://seanalgo.tech$request_uri;
+    }
 
     location / {
         proxy_pass http://127.0.0.1:8000;
