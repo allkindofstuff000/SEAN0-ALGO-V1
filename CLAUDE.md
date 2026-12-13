@@ -222,6 +222,20 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
     - Frontend: a "Homework first" bar on the lesson page, a card on the Level map and a note in Practice.
   - **Quiz sounds:** answers play Web Audio sounds (`sfx` in `lib/speech.ts`: right / wrong / combo / win). A "Sounds"
     toggle sits next to Listen (pref `sfx` in localStorage `school-voice`).
+- **v8 Levels 101-130 (2026-12-13).** The owner asked for trade-execution levels: "show me a chart, should I buy / sell /
+  trail / move to break-even". Three new worlds open after level 100 (owner's choice; the normal lock):
+  - 11 Entry Harbor (101-110, taking the trade);
+  - 12 Trailstop Canyon (111-120, managing it);
+  - 13 Trading Floor Arena (121-130, decision drills, final boss = one full day).
+
+  Implementation:
+  - `WORLDS` 11-13, `LAST_WORLD` / `LAST_LEVEL` and `worldOf` in `lib/school.ts`; GameMap / homework use them.
+  - Difficulty is capped at 10.
+  - **What happened next:** a chart's `reveal` may carry `bars` (the candles after the chart's last bar). `_clean_chart`
+    checks them (max 200, after the chart, in order). They are sent only with the answer (`/answer`, homework solution),
+    like the rest of `reveal`. `LessonChart` draws them in gold after a dashed NEXT line.
+  - SEAN-SCHOOL side: `reveal.to` in the course JSON (`course_build.py` cuts the bars, max 120), rules in
+    `course/FORMAT.md` "Levels 101-130". Course data extended to 11 Dec 2026.
 
 ## CRT research (2026-12-07, rejected)
 - **What was tested:** `strategies/crt/engine.py` + `research/crt/` (see RESULTS.md). Candle Range Theory on 10 years of

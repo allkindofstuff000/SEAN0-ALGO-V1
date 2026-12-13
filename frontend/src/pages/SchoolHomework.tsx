@@ -19,7 +19,7 @@ import { SpeakButton } from "@/components/school/SpeakButton";
 import { useCountUp } from "@/components/school/LevelComplete";
 import "@/components/school/school.css";
 import {
-  SchoolApi, WORLDS, worldOf, LETTERS, HW_WHERE,
+  SchoolApi, WORLDS, LAST_LEVEL, worldOf, LETTERS, HW_WHERE,
   type HwAnswer, type HwSelfCheckResult, type HwSolution, type HwSub, type HwTask, type Source,
 } from "@/lib/school";
 import { fmtLocal } from "@/lib/tz";
@@ -327,7 +327,7 @@ export default function SchoolHomework() {
           n={n}
           title={H.title}
           r={final}
-          onNext={() => { setFinal(null); setLocation(n < 100 ? `/school/lesson/${n + 1}` : "/school"); }}
+          onNext={() => { setFinal(null); setLocation(n < LAST_LEVEL ? `/school/lesson/${n + 1}` : "/school"); }}
           onList={() => { setFinal(null); localStorage.setItem("school-tab", "homework"); setLocation("/school"); }}
           onClose={() => setFinal(null)}
         />

@@ -1,5 +1,6 @@
 // Real gold candles for SEAN SCHOOL lessons and chart questions, with short uppercase labels,
 // dashed levels and zone boxes. `reveal` (the answer) is drawn in gold after the question is answered.
+// Levels 101+ can also hold back the next candles (`reveal.bars`): they appear in gold after a NEXT line.
 import { useEffect, useRef, useState } from "react";
 import {
   createChart, ColorType, CrosshairMode, LineStyle,
@@ -12,6 +13,8 @@ const BASE = "#d4d4d8";
 const SOFT = "#9ca3af";
 const GOLD = "hsl(39 95% 55%)";
 const GOLD_HEX = "#f5a524";
+const NEXT_UP = "#f5be5a"; // the candles after "now", shown with the answer
+const NEXT_DOWN = "#a06e1e";
 
 type Box = { left: number; top: number; width: number; height: number; text: string; reveal: boolean };
 type Tag = { left: number; top: number; text: string; reveal: boolean };
@@ -24,6 +27,7 @@ export function LessonChart({
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
+  const [nextX, setNextX] = useState<number | null>(null);
 
   useEffect(() => {
     const el = wrap.current;
@@ -51,8 +55,19 @@ export function LessonChart({
         return { priceRange: r.priceRange, margins: { above: Math.min(r.margins?.above ?? 0, 30), below: Math.min(r.margins?.below ?? 0, 30) } };
       },
     });
-    const times = chart.bars.map((b) => b[0]);
-    s.setData(chart.bars.map(([t, o, h, l, cl]) => ({ time: (t + BD_SHIFT) as UTCTimestamp, open: o, high: h, low: l, close: cl })));
+    const lastT = chart.bars[chart.bars.length - 1][0];
+    const next = (reveal?.bars ?? []).filter((b) => b[0] > lastT);
+    const times = [...chart.bars, ...next].map((b) => b[0]);
+    s.setData([
+      ...chart.bars.map(([t, o, h, l, cl]) => ({ time: (t + BD_SHIFT) as UTCTimestamp, open: o, high: h, low: l, close: cl })),
+      ...next.map(([t, o, h, l, cl]) => {
+        const up = cl >= o;
+        return {
+          time: (t + BD_SHIFT) as UTCTimestamp, open: o, high: h, low: l, close: cl,
+          color: up ? NEXT_UP : NEXT_DOWN, wickColor: up ? NEXT_UP : NEXT_DOWN, borderColor: up ? NEXT_UP : NEXT_DOWN,
+        };
+      }),
+    ]);
     chartRef.current = c;
     seriesRef.current = s;
 
@@ -125,6 +140,13 @@ export function LessonChart({
       }
       setBoxes(nb);
       setTags(nt);
+      if (next.length) {
+        const a = x(lastT);
+        const b = x(next[0][0]);
+        setNextX(a != null && b != null ? (a + b) / 2 : null);
+      } else {
+        setNextX(null);
+      }
     };
     const raf = () => requestAnimationFrame(measure);
     c.timeScale().subscribeVisibleLogicalRangeChange(raf);
@@ -154,6 +176,11 @@ export function LessonChart({
               <span className={b.top < 18 ? "is-below" : undefined}>{b.text}</span>
             </div>
           ))}
+          {nextX != null && (
+            <div className="sq-nextline" style={{ left: nextX }}>
+              <span>NEXT</span>
+            </div>
+          )}
           {tags.map((t, i) => (
             <span key={`t${i}`} className={`sq-leveltag${t.reveal ? " is-reveal" : ""}`} style={{ left: t.left, top: t.top }}>
               {t.text}
@@ -163,7 +190,11 @@ export function LessonChart({
       </div>
       <figcaption className="sq-chart-cap">
         {chart.caption || `${chart.symbol} ${chart.tf}`} · Dhaka time
-        {reveal ? <span style={{ color: GOLD }}> · answer drawn in gold</span> : null}
+        {reveal ? (
+          <span style={{ color: GOLD }}>
+            {reveal.bars?.length ? " · gold candles = what happened next, answer drawn in gold" : " · answer drawn in gold"}
+          </span>
+        ) : null}
       </figcaption>
     </figure>
   );

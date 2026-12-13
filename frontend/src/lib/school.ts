@@ -7,7 +7,13 @@ export type SchoolLevel = "easy" | "medium" | "hard" | "expert";
 export type ChartMark = { t: number; text: string; pos: "above" | "below" };
 export type ChartLevel = { price: number; text: string; t1?: number; t2?: number };
 export type ChartZone = { t1: number | null; t2: number | null; top: number; bottom: number; text: string };
-export type ChartDrawings = { marks: ChartMark[]; levels: ChartLevel[]; zones: ChartZone[] };
+export type ChartDrawings = {
+  marks: ChartMark[];
+  levels: ChartLevel[];
+  zones: ChartZone[];
+  /** reveal only: the candles that came next (levels 101+), shown after answering */
+  bars?: [number, number, number, number, number][];
+};
 export type SchoolChart = ChartDrawings & {
   symbol: string;
   tf: string;
@@ -52,7 +58,7 @@ export type SchoolPlayer = {
   today: number;
   lessons_passed?: number;
   stars?: number;
-  /** the course as a 1-100 level game: the level you are on */
+  /** the course as a level game (1-130): the level you are on */
   game?: { level: number; total: number; done: boolean };
   homework_done?: number;
   homework_stars?: number;
@@ -338,7 +344,7 @@ export const SchoolApi = {
     apiGet<{ items: ChatItem[]; more: boolean; player: SchoolPlayer }>("/api/school/chat?" + qs({ before, limit })),
 };
 
-/** The 10 stages of the course are the 10 worlds of the game (hue = the world's colour). */
+/** The stages of the course are the worlds of the game (hue = the world's colour). 11-13 = execution, added 2026-12-13. */
 export const WORLDS: Record<number, { name: string; hue: number; boss: string }> = {
   1: { name: "Candle Town", hue: 39, boss: "Risk Keeper" },
   2: { name: "Price Action Valley", hue: 165, boss: "The Fakeout" },
@@ -350,8 +356,13 @@ export const WORLDS: Record<number, { name: string; hue: number; boss: string }>
   8: { name: "Footprint Forest", hue: 140, boss: "Futures Twin" },
   9: { name: "Heatmap Volcano", hue: 8, boss: "The Trap Master" },
   10: { name: "Mastery Summit", hue: 48, boss: "The Final Exam" },
+  11: { name: "Entry Harbor", hue: 300, boss: "The Gatekeeper" },
+  12: { name: "Trailstop Canyon", hue: 95, boss: "The Profit Keeper" },
+  13: { name: "Trading Floor Arena", hue: 228, boss: "The Full Day" },
 };
-export const worldOf = (lesson: number) => Math.min(10, Math.max(1, Math.ceil(lesson / 10)));
+export const LAST_WORLD = Math.max(...Object.keys(WORLDS).map(Number));
+export const LAST_LEVEL = LAST_WORLD * 10;
+export const worldOf = (lesson: number) => Math.min(LAST_WORLD, Math.max(1, Math.ceil(lesson / 10)));
 
 export const photoUrl = (name: string) => apiUrl(`/api/school/photo/${encodeURIComponent(name)}`);
 
@@ -373,7 +384,7 @@ export const LINES = {
     "One question a day keeps the stop hunters away.",
   ],
   path: [
-    "100 levels, 10 worlds. Beat a level to unlock the next one.",
+    "130 levels, 13 worlds. Beat a level to unlock the next one.",
     "From Candle Town to the Heatmap Volcano. Today's stop: your next level.",
     "Every pro was once a Candle Rookie. Let's level up.",
     "Tap the glowing level. I'll be right there with you.",

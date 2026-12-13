@@ -128,7 +128,7 @@ function TabBtn({ on, onClick, icon, label, badge }: { on: boolean; onClick: () 
   );
 }
 
-// ── the 100-level game map ─────────────────────────────────────────────────────
+// ── the 130-level game map ─────────────────────────────────────────────────────
 function PathView({ onBot }: { onBot: (m: BotMood, l: string) => void }) {
   const [, setLocation] = useLocation();
   const { data: path, isLoading } = useQuery({ queryKey: ["school-path"], queryFn: () => SchoolApi.path() });

@@ -1,11 +1,11 @@
-// The course as a game: 10 worlds x 10 levels on a winding road. Passed levels glow gold, the level you are on
+// The course as a game: 13 worlds x 10 levels on a winding road. Passed levels glow gold, the level you are on
 // pulses with the SEAN bot standing on it, locked ones wait in the dark. A new unlock animates: the gold road
 // draws forward, the new node pops and the bot hops over to it.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { Lock, Check, Star, Crown, ChevronLeft, ChevronRight, Flag, DoorOpen, DoorClosed, Sparkles, NotebookPen } from "lucide-react";
 import { SeanBot, type BotMood } from "./SeanBot";
-import { WORLDS, worldOf, pick, LINES, type SchoolPath, type PathLesson, type PathStage } from "@/lib/school";
+import { WORLDS, LAST_WORLD, LAST_LEVEL, worldOf, pick, LINES, type SchoolPath, type PathLesson, type PathStage } from "@/lib/school";
 
 const STEP = 96; // vertical distance between levels
 const TOP = 136; // first level below the world gate (room for the bot above it)
@@ -82,7 +82,7 @@ export function GameMap({ path, onBot }: { path: SchoolPath; onBot: (m: BotMood,
   }, [toast]);
 
   const stage = stages.find((s) => s.stage === world) ?? stages[0];
-  const worldNums = Array.from(new Set([...stages.map((s) => s.stage), ...Array.from({ length: 10 }, (_, i) => i + 1)])).sort((a, b) => a - b);
+  const worldNums = Array.from(new Set([...stages.map((s) => s.stage), ...Array.from({ length: LAST_WORLD }, (_, i) => i + 1)])).sort((a, b) => a - b);
 
   return (
     <div className="gm" style={{ ["--wh" as string]: String(WORLDS[world]?.hue ?? 39) }}>
@@ -251,8 +251,8 @@ function WorldMap({ stage, level, anim, shake, onOpen, onLocked, onHomework, onW
             <span><Check className="sq-inline-ic" /> {stage.passed}/{lessons.length} levels</span>
             <span><Star className="sq-inline-ic" /> {stars}/{lessons.length * 3} stars</span>
             <span><Crown className="sq-inline-ic" /> Boss: {w.boss}</span>
-            <span className="sq-diff" title={`Difficulty ${stage.stage} of 10`}>
-              {Array.from({ length: 10 }, (_, i) => <i key={i} className={i < stage.stage ? "on" : ""} />)}
+            <span className="sq-diff" title={`Difficulty ${Math.min(10, stage.stage)} of 10`}>
+              {Array.from({ length: 10 }, (_, i) => <i key={i} className={i < Math.min(10, stage.stage) ? "on" : ""} />)}
             </span>
           </div>
         </div>
@@ -346,8 +346,8 @@ function WorldMap({ stage, level, anim, shake, onOpen, onLocked, onHomework, onW
                 {bossDone ? <DoorOpen className="h-4 w-4" /> : <DoorClosed className="h-4 w-4" />}
                 {bossDone ? `Enter World ${stage.stage + 1}: ${WORLDS[stage.stage + 1]?.name ?? ""}` : `World ${stage.stage + 1} opens after the boss`}
               </button>
-            ) : stage.stage === 10 ? (
-              <span className="gm-door-btn is-open"><Crown className="h-4 w-4" /> The summit: beat level 100</span>
+            ) : stage.stage === LAST_WORLD ? (
+              <span className="gm-door-btn is-open"><Crown className="h-4 w-4" /> The summit: beat level {LAST_LEVEL}</span>
             ) : null}
           </div>
         )}

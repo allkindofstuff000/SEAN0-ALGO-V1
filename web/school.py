@@ -358,6 +358,19 @@ def _clean_chart(c: Any) -> dict[str, Any] | None:
     out.update(_clean_drawings(c))
     if c.get("reveal"):
         out["reveal"] = _clean_drawings(c["reveal"])
+        # "what happened next": candles after the chart's last bar, sent only with the answer (levels 101+)
+        nxt = (c["reveal"] or {}).get("bars") or [] if isinstance(c["reveal"], dict) else []
+        if nxt:
+            if len(nxt) > 200:
+                raise ValueError("reveal has at most 200 next bars")
+            clean_next = []
+            for b in nxt:
+                if not isinstance(b, (list, tuple)) or len(b) < 5:
+                    raise ValueError("reveal bars are [t, o, h, l, c]")
+                clean_next.append([int(b[0])] + [_num(x) for x in b[1:5]])
+            if clean_next[0][0] <= clean_bars[-1][0] or any(a[0] >= b[0] for a, b in zip(clean_next, clean_next[1:])):
+                raise ValueError("reveal bars must come after the chart bars, in time order")
+            out["reveal"]["bars"] = clean_next
     return out
 
 
