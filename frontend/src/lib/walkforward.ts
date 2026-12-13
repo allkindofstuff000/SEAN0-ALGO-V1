@@ -9,6 +9,14 @@ export function splitWindow(start: string, end: string, trainFrac = 0.6): string
   return new Date(splitMs).toISOString().split("T")[0];
 }
 
+// End dates are inclusive on the server, so the training run must end the day BEFORE the split
+// (it used to end ON the split day, which the test run also starts on: that day was counted twice).
+export function dayBefore(day: string): string {
+  const t = new Date(day + "T00:00:00Z").getTime();
+  if (!Number.isFinite(t)) return day;
+  return new Date(t - 86_400_000).toISOString().split("T")[0];
+}
+
 export type WfTone = "good" | "bad" | "warn" | "neutral";
 export type WfVerdict = { label: string; tone: WfTone; detail: string };
 

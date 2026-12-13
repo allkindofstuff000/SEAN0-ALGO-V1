@@ -49,6 +49,8 @@ def run_backtest(
     detection_lag_seconds: float = 0.0,
     session_filter: bool = False,
     symbol: str = "BTC",
+    max_signals_per_day: int | None = None,
+    cooldown_bars: int = 0,
 ) -> tuple[pd.DataFrame, dict[str, Any], list[dict[str, Any]]]:
     """Run the RSI EMA strategy over a crypto pair's M5 candles (BTC / ETH / SOL via the
     Binance mirror). Returns (trades_df, metrics, equity_curve)."""
@@ -58,7 +60,7 @@ def run_backtest(
     fetcher = BtcFetcher(symbol)
     candles_5m = fetcher.fetch_range(warmup_start, pd.Timestamp(end_utc), "5m")
     if candles_5m is None or candles_5m.empty or len(candles_5m) < 250:
-        raise RuntimeError(f"insufficient BTC candles ({0 if candles_5m is None else len(candles_5m)})")
+        raise RuntimeError(f"insufficient {symbol} candles ({0 if candles_5m is None else len(candles_5m)})")
     candles_15m = engine.resample_to_15m(candles_5m)
 
     ind = IndicatorEngine()
@@ -69,6 +71,7 @@ def run_backtest(
 
     trades: list[dict[str, Any]] = []
     balance = float(starting_balance)
+    guard = engine.LiveRiskGuard(max_signals_per_day, cooldown_bars)   # the live bot's daily cap + cooldown
 
     _orig_session = engine.session_allowed
     engine.session_allowed = lambda *_a, **_k: True  # crypto is 24/7
@@ -95,6 +98,9 @@ def run_backtest(
                 if session_filter and not (SESSION_UTC[0] <= signal_timestamp.hour < SESSION_UTC[1]):
                     entry_index += 1
                     continue
+                if not guard.allows(signal_timestamp):
+                    entry_index += 1
+                    continue
 
                 risk_amount = balance * risk_per_trade
                 trade, exit_index = engine.simulate_forex_trade(
@@ -117,13 +123,15 @@ def run_backtest(
                 balance += float(trade["pnl"])
                 trade["equity_after"] = float(balance)
                 trades.append(trade)
+                guard.record(signal_timestamp)
                 entry_index = max(exit_index + 1, entry_index + 1)
     finally:
         engine.session_allowed = _orig_session
 
     trades_df = pd.DataFrame(trades)
-    metrics = engine.compute_metrics(trades_df)
+    metrics = engine.compute_metrics(trades_df, starting_balance)
     metrics["detection_lag_seconds"] = float(detection_lag_seconds or 0.0)
+    metrics["skipped_by_risk_guards"] = guard.skipped
 
     equity_curve: list[dict[str, Any]] = []
     if not trades_df.empty and "equity_after" in trades_df.columns:

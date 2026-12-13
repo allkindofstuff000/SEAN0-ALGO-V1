@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Chart from "chart.js/auto";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -43,7 +43,9 @@ function MetricCard({ label, value, sub, tone }: { label: string; value: string;
   );
 }
 
-export function BacktestResults({ result, startBalance }: { result: RsiBacktestResult; startBalance: number }) {
+// memo: the strategy pages re-render every few seconds (live price poll); the results only change with a new run.
+export const BacktestResults = memo(function BacktestResults({ result, startBalance }: { result: RsiBacktestResult; startBalance: number }) {
+  const [showAll, setShowAll] = useState(false);
   const eqRef = useRef<HTMLCanvasElement | null>(null);
   const ddRef = useRef<HTMLCanvasElement | null>(null);
   const plRef = useRef<HTMLCanvasElement | null>(null);
@@ -128,7 +130,7 @@ export function BacktestResults({ result, startBalance }: { result: RsiBacktestR
         <MetricCard label="Net Profit" value={(netProfit >= 0 ? "+" : "") + money(netProfit)} sub={`${netPct >= 0 ? "+" : ""}${fmt(netPct)}%`} tone={netProfit >= 0 ? "good" : "bad"} />
         <MetricCard label="Win Rate" value={`${fmt(m.win_rate, 1)}%`} sub={`${m.wins}W/${m.losses}L`} tone="neutral" />
         <MetricCard label="Profit Factor" value={Number.isFinite(pf) ? fmt(pf) : "∞"} tone={pf >= 1 ? "good" : "bad"} />
-        <MetricCard label="Max Drawdown" value={`${fmt(maxDDpct)}%`} sub={`${fmt(m.max_drawdown_r)}R`} tone="bad" />
+        <MetricCard label="Max Drawdown" value={`${fmt(maxDDpct)}%`} sub={`${fmt(-Math.abs(m.max_drawdown_r ?? 0))}R`} tone="bad" />
         <MetricCard label="Avg R / Trade" value={`${m.average_r >= 0 ? "+" : ""}${fmt(m.average_r)}`} sub={`${m.total_trades} trades`} tone={m.average_r >= 0 ? "good" : "bad"} />
       </div>
 
@@ -198,7 +200,7 @@ export function BacktestResults({ result, startBalance }: { result: RsiBacktestR
               {trades.length === 0 ? (
                 <TableRow><TableCell colSpan={14} className="text-center py-8 text-xs text-muted-foreground">No trades in this window.</TableCell></TableRow>
               ) : (
-                trades.map((t, i) => (
+                (showAll ? trades : trades.slice(0, TABLE_ROWS)).map((t, i) => (
                   <TableRow key={i} className="border-border/50 hover:bg-secondary/20">
                     <TableCell className="font-mono text-xs font-bold">{i + 1}</TableCell>
                     <TableCell className="font-mono text-xs text-muted-foreground">{fmtTime(t.entry_timestamp)}</TableCell>
@@ -219,8 +221,19 @@ export function BacktestResults({ result, startBalance }: { result: RsiBacktestR
               )}
             </TableBody>
           </Table>
+          {!showAll && trades.length > TABLE_ROWS && (
+            <button
+              type="button"
+              onClick={() => setShowAll(true)}
+              className="w-full py-2 text-[11px] font-mono text-muted-foreground hover:text-foreground border-t border-border"
+            >
+              Show all {trades.length} trades (first {TABLE_ROWS} shown)
+            </button>
+          )}
         </div>
       </div>
     </div>
   );
-}
+});
+
+const TABLE_ROWS = 300;

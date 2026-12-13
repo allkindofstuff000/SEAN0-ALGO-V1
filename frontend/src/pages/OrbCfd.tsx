@@ -281,7 +281,7 @@ export default function OrbCfd({ market }: { market: OrbMarket }) {
                           <TableCell className="font-mono text-xs text-right">{m.total_trades ?? 0}</TableCell>
                           <TableCell className="font-mono text-xs text-right font-bold text-primary">{(m.win_rate ?? 0).toFixed(1)}%</TableCell>
                           <TableCell className="font-mono text-xs text-right">{Number.isFinite(m.profit_factor) ? (m.profit_factor ?? 0).toFixed(2) : "∞"}</TableCell>
-                          <TableCell className="font-mono text-xs text-right text-destructive">{m.max_drawdown_pct != null ? `${Number(m.max_drawdown_pct).toFixed(1)}%` : `${(m.max_drawdown_r ?? 0).toFixed(1)}R`}</TableCell>
+                          <TableCell className="font-mono text-xs text-right text-destructive">{m.max_drawdown_pct != null ? `${Number(m.max_drawdown_pct).toFixed(1)}%` : `${(-Math.abs(m.max_drawdown_r ?? 0)).toFixed(1)}R`}</TableCell>
                           <TableCell className={`font-mono text-xs text-right font-bold ${profit >= 0 ? "text-accent" : "text-destructive"}`}>${(m.ending_balance ?? 0).toFixed(0)}</TableCell>
                           <TableCell className="text-right"><span className="text-[10px] text-primary font-bold uppercase">{loadingReport === r._id ? "Loading…" : "View →"}</span></TableCell>
                         </TableRow>

@@ -240,7 +240,8 @@ async def cycle(tg, state: dict) -> None:
     last_key = str(m5.time.iloc[-1])
     if state.get("last_bar") == last_key:
         return
-    state["last_bar"] = last_key
+    # last_bar is marked only after the bar was fully handled (end of this function): if the H1 fetch below
+    # fails, the next cycle tries the same bar again instead of losing the setup. `sent` stops double sends.
     n = len(m5)
     found: dict = {}
     for N, label in POOLS.items():
@@ -278,6 +279,7 @@ async def cycle(tg, state: dict) -> None:
     cutoff = now - pd.Timedelta(days=3)
     for k in [k for k, v in sent.items() if pd.Timestamp(v) < cutoff]:
         sent.pop(k, None)
+    state["last_bar"] = last_key
     _save_state(state)
 
 

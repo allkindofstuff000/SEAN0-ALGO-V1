@@ -35,6 +35,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.datastructures import MutableHeaders
 
+# The repo root must be on sys.path BEFORE the core imports: run as a script, the first copy of this module
+# logged a false "[MONGO] import failed: No module named 'core'" at every start.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 # MongoDB persistence (non-fatal if unavailable)
 try:
     from core.mongo_store import (
@@ -386,6 +390,35 @@ app.add_middleware(ImmutableAssetsMiddleware)
 
 
 # ── Schemas ───────────────────────────────────────────────────────────────────
+def _atr_mults(req: "BacktestRequest") -> tuple[float, float]:
+    sl = float(req.sl_atr) if req.sl_atr and req.sl_atr > 0 else req.sl_candles * 0.3
+    tp = float(req.tp_atr) if req.tp_atr and req.tp_atr > 0 else req.tp_candles * 0.3
+    return max(0.1, min(10.0, sl)), max(0.1, min(20.0, tp))
+
+
+def _env_int(name: str, default: int, *fallbacks: str) -> int:
+    for n in (name, *fallbacks):
+        v = os.getenv(n)
+        if v not in (None, ""):
+            try:
+                return int(v)
+            except ValueError:
+                pass
+    return default
+
+
+def _gold_rsi_risk_limits() -> tuple[int, int]:
+    """The gold RSI EMA bot's daily cap + cooldown (main.py RiskManager), so backtest == live."""
+    return _env_int("MAX_SIGNALS_PER_DAY", 3), _env_int("COOLDOWN_CANDLES", 6)
+
+
+def _crypto_risk_limits(key: str) -> tuple[int, int]:
+    """The crypto RSI EMA bot's daily cap + cooldown (btc_rsi_ema_live.py), so backtest == live."""
+    k = key.upper()
+    return (_env_int(f"{k}_MAX_SIGNALS_PER_DAY", 8, "BTC_MAX_SIGNALS_PER_DAY"),
+            _env_int(f"{k}_COOLDOWN_BARS", 3, "BTC_COOLDOWN_BARS"))
+
+
 class BacktestRequest(BaseModel):
     start_date: str | None = None
     end_date: str | None = None
@@ -394,6 +427,10 @@ class BacktestRequest(BaseModel):
     # tp=10 → 3.0×ATR (live engine default TP)
     sl_candles: int = 5
     tp_candles: int = 10
+    # Exact ATR multipliers from the dashboard sliders. When set they win over sl/tp_candles × 0.3,
+    # which could only hit multiples of 0.3 (SL 1.0 ran as 0.9, TP 2.0 as 2.1).
+    sl_atr: float | None = None
+    tp_atr: float | None = None
     starting_balance: float = 5000.0
     # 1-10 (%) → fraction sent to engine: 0.01–0.10
     risk_per_trade_pct: float = 5.0
@@ -694,8 +731,8 @@ def run_backtest_endpoint(req: BacktestRequest) -> dict[str, Any]:
         from backtests import backtest_forex_engine as engine  # noqa: PLC0415
 
         # ── Map slider → ATR multiplier ──────────────────────────────────────
-        sl_mult = req.sl_candles * 0.3   # 5→1.5,  10→3.0,  20→6.0
-        tp_mult = req.tp_candles * 0.3   # 5→1.5,  10→3.0,  20→6.0
+        sl_mult, tp_mult = _atr_mults(req)   # exact slider values (old clients: candles × 0.3)
+        max_day, cooldown = _gold_rsi_risk_limits()
 
         LOGGER.info(
             "Backtest start  sl=%s→%.2f×ATR  tp=%s→%.2f×ATR  range=[%s → %s]",
@@ -739,6 +776,8 @@ def run_backtest_endpoint(req: BacktestRequest) -> dict[str, Any]:
                 starting_balance=req.starting_balance,
                 risk_per_trade=risk_fraction,
                 detection_lag_seconds=lag_seconds,
+                max_signals_per_day=max_day,
+                cooldown_bars=cooldown,
             )
         finally:
             # Always restore originals even if backtest throws
@@ -782,8 +821,11 @@ def run_backtest_endpoint(req: BacktestRequest) -> dict[str, Any]:
             trades=trades_out,
             equity_curve=equity_curve,
             params={
+                "strategy":          "rsi-ema",
                 "start_date":        req.start_date,
                 "end_date":          req.end_date,
+                "max_signals_per_day": max_day,
+                "cooldown_bars":     cooldown,
                 "sl_candles":        req.sl_candles,
                 "tp_candles":        req.tp_candles,
                 "starting_balance":  req.starting_balance,
@@ -811,8 +853,9 @@ def run_backtest_endpoint(req: BacktestRequest) -> dict[str, Any]:
 # ── Backtest History (MongoDB) ────────────────────────────────────────────────
 @app.get("/backtest/history")
 def get_backtest_history(limit: int = 50) -> dict[str, Any]:
-    """Return the last *limit* backtest summaries from MongoDB (no trade list)."""
-    docs = load_backtest_history(limit=min(limit, 50))
+    """Return the last *limit* backtest summaries from MongoDB (no trade list). Up to 150 = all that
+    Mongo keeps (MAX_REPORTS), so every strategy page still finds its own older runs."""
+    docs = load_backtest_history(limit=max(1, min(limit, 150)))
     return {"reports": docs, "count": len(docs), "mongo_available": _MONGO_AVAILABLE}
 
 
@@ -1484,11 +1527,20 @@ def api_crypto_price(symbol: str) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=f"{key} price fetch failed: {exc}") from exc
 
 
+def _crypto_tf_or_404(timeframe: str) -> None:
+    try:
+        _BtcFetcher._interval(timeframe)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=404,
+                            detail=f"unsupported timeframe {timeframe!r} (M1 M5 M15 M30 H1 H4)") from exc
+
+
 @app.get("/api/crypto/{symbol}/candles/{timeframe}", tags=["crypto"])
 def api_crypto_candles(symbol: str, timeframe: str, count: int = 300) -> dict[str, Any]:
     key = _crypto_key_or_404(symbol)
     if not _BTC_AVAILABLE:
         raise HTTPException(status_code=503, detail="Crypto data source unavailable.")
+    _crypto_tf_or_404(timeframe)
     try:
         return _crypto_candles_cached(key, timeframe, count)
     except Exception as exc:  # noqa: BLE001
@@ -1542,6 +1594,7 @@ def api_btc_price() -> dict[str, Any]:
 def api_btc_candles(timeframe: str, count: int = 300) -> dict[str, Any]:
     if not _BTC_AVAILABLE or _btc_fetcher is None:
         raise HTTPException(status_code=503, detail="BTC data source unavailable.")
+    _crypto_tf_or_404(timeframe)
     try:
         return _btc_candles_payload(timeframe, count)
     except Exception as exc:  # noqa: BLE001
@@ -1550,6 +1603,9 @@ def api_btc_candles(timeframe: str, count: int = 300) -> dict[str, Any]:
 
 @app.get("/api/btc/stream/{timeframe}", tags=["btc"])
 async def api_btc_stream(timeframe: str) -> StreamingResponse:
+    if _BTC_AVAILABLE:
+        _crypto_tf_or_404(timeframe)
+
     async def event_gen():
         while True:
             try:
@@ -1577,8 +1633,8 @@ def _crypto_backtest(key: str, req: BacktestRequest) -> dict[str, Any]:
     try:
         from backtests import backtest_forex_engine as engine  # noqa: PLC0415
 
-        sl_mult = req.sl_candles * 0.3
-        tp_mult = req.tp_candles * 0.3
+        sl_mult, tp_mult = _atr_mults(req)
+        max_day, cooldown = _crypto_risk_limits(key)
 
         now_utc = pd.Timestamp.now(tz="UTC")
         today = now_utc.normalize()
@@ -1606,7 +1662,15 @@ def _crypto_backtest(key: str, req: BacktestRequest) -> dict[str, Any]:
                 risk_per_trade=risk_fraction,
                 detection_lag_seconds=lag_seconds,
                 session_filter=(key == "BTC"),
+                max_signals_per_day=max_day,
+                cooldown_bars=cooldown,
             )
+        except RuntimeError as exc:
+            if "candles" not in str(exc):
+                raise
+            # no price history for that range (e.g. before the coin listed): a clear message, not a 500
+            return {"error": f"No {key} price data for that date range.", "metrics": {}, "trades": [],
+                    "equity_curve": []}
         finally:
             engine.STOP_LOSS_ATR_MULTIPLIER = orig_sl
             engine.TAKE_PROFIT_ATR_MULTIPLIER = orig_tp
@@ -1638,6 +1702,8 @@ def _crypto_backtest(key: str, req: BacktestRequest) -> dict[str, Any]:
                 "symbol": key,
                 "start_date": req.start_date,
                 "end_date": req.end_date,
+                "max_signals_per_day": max_day,
+                "cooldown_bars": cooldown,
                 "sl_candles": req.sl_candles,
                 "tp_candles": req.tp_candles,
                 "starting_balance": req.starting_balance,
@@ -1685,6 +1751,7 @@ def api_macd_gold_backtest(req: BacktestRequest) -> dict[str, Any]:
         today = now_utc.normalize()
         start_utc = engine.parse_date_utc(req.start_date) if req.start_date else (today - pd.Timedelta(days=60))
         end_utc = engine.parse_date_utc(req.end_date, inclusive_end=True) if req.end_date else today
+        end_utc = min(end_utc, now_utc.floor("5min"))   # a future 'to' made OANDA drop the last 14-day window
         if end_utc <= start_utc:
             return {"error": "End date must be after start date.", "metrics": {}, "trades": [], "equity_curve": []}
 
@@ -2931,12 +2998,8 @@ async def api_bot_log_stream():
 
 @app.get("/dashboard/live-bot", include_in_schema=False)
 def serve_live_bot_dashboard():
-    """Live Bot control + unified log page."""
-    return FileResponse(
-        str(STATIC_DIR / "live_bot.html"),
-        media_type="text/html",
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
-    )
+    """Old pre-React page (its HTML file is gone): send the visitor to the dashboard page."""
+    return RedirectResponse(url="/live-bot", status_code=307)
 
 
 @app.get("/dashboard/rsi-ema", include_in_schema=False)
@@ -3174,11 +3237,8 @@ def ict_minimal_last() -> dict[str, Any]:
 
 @app.get("/dashboard/backtest-eth-ict", include_in_schema=False)
 def serve_ict_backtest():
-    return FileResponse(
-        str(STATIC_DIR / "ict_backtest.html"),
-        media_type="text/html",
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
-    )
+    """Old pre-React page (its HTML file is gone): send the visitor to the dashboard page."""
+    return RedirectResponse(url="/", status_code=307)
 
 # ── XAU ICT Minimal Backtest ──────────────────────────────────────────────────
 
@@ -3230,11 +3290,8 @@ def xau_ict_minimal_last() -> dict[str, Any]:
 
 @app.get("/dashboard/backtest-xau-ict", include_in_schema=False)
 def serve_xau_ict_backtest():
-    return FileResponse(
-        str(STATIC_DIR / "ict_backtest_xau.html"),
-        media_type="text/html",
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
-    )
+    """Old pre-React page (its HTML file is gone): send the visitor to the dashboard page."""
+    return RedirectResponse(url="/", status_code=307)
 
 # ── ETH / Binance API routes ──────────────────────────────────────────────────
 
@@ -3317,12 +3374,8 @@ async def eth_stream(timeframe: str):
 
 @app.get("/dashboard/crypto", include_in_schema=False)
 def serve_crypto_dashboard():
-    """Crypto (ETH/USDT) dashboard page."""
-    return FileResponse(
-        str(STATIC_DIR / "crypto.html"),
-        media_type="text/html",
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
-    )
+    """Old pre-React page (its HTML file is gone): send the visitor to the dashboard page."""
+    return RedirectResponse(url="/charts", status_code=307)
 
 
 @app.get("/", include_in_schema=False)

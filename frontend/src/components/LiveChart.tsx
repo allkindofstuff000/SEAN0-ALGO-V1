@@ -146,10 +146,37 @@ export function LiveChart({ tf, showEMA = true, className, candlesFn, streamFn }
     setStatus("loading");
 
     const intervalSec = TF_SECONDS[tf] || 300;
+    // EMA values at the bar BEFORE the newest one: a tick on the forming bar then needs one multiply per
+    // line, not a re-sort + two EMAs over 800+ bars + a full setData (that ran on every gold tick, up to
+    // ~4 a second, on each of the 4 charts in the /charts grid).
+    const tail = { prev9: NaN, prev21: NaN, lastT: -1, gap: false };
     const applyEma = () => {
       if (!showEMA) return;
-      ema9Ref.current?.setData(emaLine(candlesRef.current, 9, intervalSec));
-      ema21Ref.current?.setData(emaLine(candlesRef.current, 21, intervalSec));
+      const clean = (candlesRef.current || []).filter(isValidCandle).sort((a, b) => a.time - b.time);
+      ema9Ref.current?.setData(emaLine(clean, 9, intervalSec));
+      ema21Ref.current?.setData(emaLine(clean, 21, intervalSec));
+      const n = clean.length;
+      if (n >= 2) {
+        const closes = clean.map((c) => c.close);
+        tail.prev9 = ema(closes.slice(0, n - 1), 9)[n - 2];
+        tail.prev21 = ema(closes.slice(0, n - 1), 21)[n - 2];
+        tail.lastT = clean[n - 1].time;
+        tail.gap = clean[n - 1].time - clean[n - 2].time > intervalSec * 1.5;
+      } else {
+        tail.lastT = -1;
+      }
+    };
+    const tickEma = (c: Candle) => {
+      if (!showEMA) return;
+      if (c.time !== tail.lastT || !Number.isFinite(tail.prev9)) {
+        applyEma(); // a new bar (once per bar) or no state yet: full recompute
+        return;
+      }
+      if (tail.gap) return; // first bar after a closure gap: the line stays broken there
+      const k9 = 2 / 10, k21 = 2 / 22;
+      const t = c.time as UTCTimestamp;
+      ema9Ref.current?.update({ time: t, value: c.close * k9 + tail.prev9 * (1 - k9) });
+      ema21Ref.current?.update({ time: t, value: c.close * k21 + tail.prev21 * (1 - k21) });
     };
 
     // ~2.8 days of M5 — plenty for a live chart, and a fraction of the payload
@@ -187,11 +214,14 @@ export function LiveChart({ tf, showEMA = true, className, candlesFn, streamFn }
               if (e.type === "tick" && e.candles) c = e.candles[tf] ?? Object.values(e.candles)[0];
               else if (e.type === "candle") c = (e as any).candle;
               if (!isValidCandle(c)) return;
-              candleSeriesRef.current.update(toBar(c));
               const arr = candlesRef.current;
+              // The crypto stream re-sends the previous candle too: an older bar cannot be updated
+              // (the chart throws), and it is already drawn.
+              if (arr.length && c.time < arr[arr.length - 1].time) return;
+              candleSeriesRef.current.update(toBar(c));
               if (arr.length && arr[arr.length - 1].time === c.time) arr[arr.length - 1] = c;
-              else if (!arr.length || c.time > arr[arr.length - 1].time) arr.push(c);
-              applyEma();
+              else arr.push(c);
+              tickEma(c);
             } catch {
               /* ignore bad frame */
             }

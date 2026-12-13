@@ -216,8 +216,8 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
       practice questions are hidden (`_allowed(q, upto, gate)`), and `/answer` refuses them.
     - Reading and Listen stay open.
     - **Switches (2026-12-10):** kv `hw_first` (default on) and `hw_free` (levels let through without the earlier
-      homework), keyed `POST /api/school/settings {hw_first, hw_free}`. Now: rule ON, `hw_free` = [4] (the owner's
-      one-time pass for level 4; level 5 asks for the homework again).
+      homework), keyed `POST /api/school/settings {hw_first, hw_free}`. Now (2026-12-11): rule OFF at the owner's request; `hw_free` = [4] (the owner's
+      one-time pass for level 4, kept for when the rule goes back on).
     - API: `/path` lessons carry `hw_needed`, plus a top-level `hw_missing`; `/lesson/{n}` and the `/state` path carry `hw_needed`.
     - Frontend: a "Homework first" bar on the lesson page, a card on the Level map and a note in Practice.
   - **Quiz sounds:** answers play Web Audio sounds (`sfx` in `lib/speech.ts`: right / wrong / combo / win). A "Sounds"
@@ -272,8 +272,45 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
 $//'` before tarring; ship `core/__init__.py` so staged imports work; run import
   checks after install with rollback. Deploy script pattern: scratchpad `remote_deploy7.sh`.
 - **Still open (user-gated):** public `/api/bot/*/start|stop` + backtest POSTs need an nginx IP
-  allowlist; sshd password auth / ufw; off-box backups; `MAX_SIGNALS=500` prunes history to ~30 days
-  (raise to ≥10k).
+  allowlist; sshd password auth / ufw; off-box backups.
+
+## Health pass (2026-12-13, 4 audit agents; all fixed + deployed)
+- **News:** the cache (`web/news.py` `_Cache`) is stale-while-revalidate: an expired entry is served at once and
+  refreshed by one background thread; `_warm` loops every 60 s. `/api/news/calendar` went from about 10 s every
+  10 min (Nasdaq answers in about 9 s) to 0.02 s. Only a cold start waits.
+- **Domain:** nginx `http2 on;` (HTTP/1.1 allowed 6 connections, and the /charts grid holds 4 SSE streams).
+- **Gold stream** (`core/candle_engine.py`): ticks that stay more than 90 s late for 60 s force a reconnect plus
+  backfill (the FOMC lag of 9-10 Dec hit 24 min). A tick older than the forming candle is dropped.
+- **Backtests:**
+  - The gold RSI EMA and crypto runs apply the live bot's daily cap and cooldown (`LiveRiskGuard`).
+  - Gold uses `MAX_SIGNALS_PER_DAY` / `COOLDOWN_CANDLES` (3 / 6). Crypto uses `<KEY>_MAX_SIGNALS_PER_DAY` /
+    `<KEY>_COOLDOWN_BARS`.
+  - The metric `skipped_by_risk_guards` counts the blocked signals, and the report params carry the limits.
+  - The sliders send exact `sl_atr` / `tp_atr`.
+  - A 0-trade run reports its own starting balance.
+  - OANDA fetches never ask past now (a future `to` silently dropped a 14-day window, which hit MACD).
+  - `/backtest/history` allows up to 150. RSI EMA reports carry `strategy: "rsi-ema"`.
+  - A crypto range with no data returns a clear error, not a 500.
+- **Signals:** `MAX_SIGNALS` 500 → 20000 (500 would have started deleting the track record about 27 Dec).
+- **Bots:**
+  - `smc_alert_live` marks the bar done only after the H1 fetch and send.
+  - The ORB candle fetch retries twice on 5xx or connection errors.
+  - A bad crypto timeframe returns 404, not 502.
+  - The old `/dashboard/*` pages redirect to the React pages (they 500ed).
+- **Dashboard:**
+  - Page code preloads after the first paint.
+  - The navbar plans poll runs every 60 s, and `/signals` every 30 s.
+  - The live chart updates its EMAs per tick (no full recompute), and older stream candles are skipped.
+  - `BacktestResults` is memoized and shows 300 rows plus a "show all" button.
+  - Drawdown is always shown as negative.
+  - Walk-forward training ends the day before the split.
+  - The unused TooltipProvider was removed.
+- **Not done (low value or needs a decision):**
+  - The News page still re-renders every second.
+  - Crypto `/charts` header prices poll every 3 s.
+  - The gold loss-streak guard is not in the backtest.
+  - The MT5 auto trader's urllib does not ask for gzip (about 550 MB a day; needs a PC restart of the program).
+  - `/signals` has no `strategy=` filter.
 
 ## Production VPS
 - Host `179.66.144.239` (Ubuntu 26.04, hostname `srv2158723`, root). **Moved here 2026-11-14**: the old

@@ -21,7 +21,7 @@ import { WalkForwardResults } from "@/components/WalkForwardResults";
 import { SignalDetail } from "@/components/SignalDetail";
 import { SessionPill } from "@/components/SessionPill";
 import { fmtLocal, TZ_LABEL } from "@/lib/tz";
-import { splitWindow } from "@/lib/walkforward";
+import { dayBefore, splitWindow } from "@/lib/walkforward";
 import { Api, type VwapStBacktestResult } from "@/lib/api";
 
 const TABS = [
@@ -165,7 +165,7 @@ export default function VwapSt() {
     setWfRunning(true);
     setWf(null);
     try {
-      const train = await Api.runVwapStBacktest(vwapParams(startDate, split));
+      const train = await Api.runVwapStBacktest(vwapParams(startDate, dayBefore(split)));
       if (train.error) throw new Error(train.error);
       const test = await Api.runVwapStBacktest(vwapParams(split, endDate));
       if (test.error) throw new Error(test.error);
@@ -490,7 +490,7 @@ export default function VwapSt() {
                                 : "∞"}
                             </TableCell>
                             <TableCell className="font-mono text-xs text-right text-destructive">
-                              {(m.max_drawdown_r ?? 0).toFixed(2)}
+                              {(-Math.abs(m.max_drawdown_r ?? 0)).toFixed(2)}
                             </TableCell>
                             <TableCell
                               className={`font-mono text-xs text-right font-bold ${

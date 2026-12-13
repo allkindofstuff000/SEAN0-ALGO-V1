@@ -66,6 +66,11 @@ STALE_PRICE_RECONNECT_SEC = 900          # settlement break / weekend (avoid chu
 STALE_PRICE_RECONNECT_ACTIVE_SEC = 180   # active trading hours (mid-session stall)
 
 
+# A tick this many seconds old, for this long in a row, means the stream fell behind -> reconnect.
+LATE_TICK_S = 90
+LATE_TICK_FOR_S = 60
+
+
 def _stale_reconnect_threshold() -> int:
     """Price-silence tolerated before a forced reconnect — short during active
     market hours, long across the settlement break / weekend. The calendar is
@@ -344,6 +349,12 @@ class CandleBuilder:
         """
         completed: list[dict] = []
         with self._lock:
+            # A tick older than the forming candle (late / out of order) used to start a candle BACK in
+            # time, which was then upserted over good backfilled bars. Drop it.
+            for tf, period in TIMEFRAMES.items():
+                cur = self._current[tf]
+                if cur is not None and int(math.floor(tick_unix / period)) * period < cur["time"]:
+                    return completed
             for tf, period in TIMEFRAMES.items():
                 period_start = int(math.floor(tick_unix / period)) * period
                 cur = self._current[tf]
@@ -826,12 +837,15 @@ class OandaStreamEngine:
         ssl_ctx = ssl.create_default_context()
         req = urllib.request.Request(url, headers=headers, method="GET")
 
+        from core.market_calendar import is_gold_open as _open_now
+
         LOGGER.info("[STREAM] connecting → %s …", self.stream_base)
         with urllib.request.urlopen(req, timeout=30, context=ssl_ctx) as resp:
             self._set_status("connected")
             LOGGER.info("[STREAM] connected — reading ticks")
             self._auth_fail = 0  # a good connect clears the 401 backoff
             last_price_at = time.time()
+            late_since: float | None = None
 
             for raw_line in resp:
                 if not self._running:
@@ -849,7 +863,6 @@ class OandaStreamEngine:
                     # churn a reconnect every 15 min all weekend (was ~95/day). The
                     # first heartbeat after the reopen trips the check once and
                     # forces a fresh session + gap backfill.
-                    from core.market_calendar import is_gold_open as _open_now
                     if not _open_now():
                         continue
                     _stale_limit = _stale_reconnect_threshold()
@@ -877,6 +890,20 @@ class OandaStreamEngine:
                     tick_unix = pd.Timestamp(tick_time_str).timestamp()
                 except Exception:
                     tick_unix = time.time()
+
+                # Late ticks: in the 9 Dec FOMC and 10 Dec news the stream fell up to 24 min behind while it
+                # still sent PRICE lines, so the heartbeat check above never fired and the dashboard showed an
+                # old price for an hour. Ticks that stay > LATE_TICK_S late for LATE_TICK_FOR_S force a fresh
+                # session + gap backfill (a reconnect cleared it on 9 Dec).
+                lag = time.time() - tick_unix
+                if lag > LATE_TICK_S and _open_now():
+                    if late_since is None:
+                        late_since = time.time()
+                        LOGGER.warning("[STREAM] ticks arriving %.0fs late", lag)
+                    elif time.time() - late_since > LATE_TICK_FOR_S:
+                        raise TimeoutError(f"ticks {lag:.0f}s late for {LATE_TICK_FOR_S}s — forcing reconnect")
+                else:
+                    late_since = None
 
                 # Feed tick → candle builder
                 completed = self.builder.process_tick(mid, tick_unix)

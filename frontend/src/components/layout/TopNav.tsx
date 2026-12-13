@@ -56,7 +56,7 @@ const CRYPTO_ITEMS = [
 
 export function TopNav() {
   const [location] = useLocation();
-  const { data: planData } = usePlans();
+  const { data: planData } = usePlans(60_000);
   const activeCount = (planData?.plans ?? []).filter(
     (p) => ACTIVE_PLAN.has(p.status) && !((p.status === "WAITING" || p.status === "CONFIRMED") && p.expires_utc && (toUtcDate(p.expires_utc)?.getTime() ?? Infinity) < Date.now()),
   ).length;

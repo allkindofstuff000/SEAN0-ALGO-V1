@@ -80,8 +80,10 @@ export type BotStatus = {
 export type RsiBacktestParams = {
   start_date?: string | null;
   end_date?: string | null;
-  sl_candles: number; // ×0.3 → ATR mult (5 → 1.5×ATR)
-  tp_candles: number; // ×0.3 → ATR mult (10 → 3.0×ATR)
+  sl_candles: number; // ×0.3 → ATR mult (5 → 1.5×ATR); old servers only
+  tp_candles: number; // ×0.3 → ATR mult (10 → 3.0×ATR); old servers only
+  sl_atr?: number; // exact SL ATR multiple (wins over sl_candles)
+  tp_atr?: number; // exact TP ATR multiple (wins over tp_candles)
   starting_balance: number;
   risk_per_trade_pct: number; // 1–10
   detection_lag_seconds?: number; // honest M1-drift fill N sec after the signal bar (models the 60s poll)

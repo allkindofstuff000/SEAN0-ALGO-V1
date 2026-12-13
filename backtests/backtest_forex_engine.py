@@ -194,6 +194,9 @@ def fetch_candles_mba(
 
     base_url = resolve_oanda_base_url()
     chunk_days = _CHUNK_DAYS_BY_GRANULARITY.get(granularity, MAX_CHUNK_DAYS)
+    # OANDA answers 400 to a 'to' in the future, and the loop below then skipped the WHOLE chunk
+    # (up to 14 days of real data) without an error. Never ask past the last closed 5-min mark.
+    end_utc = min(pd.Timestamp(end_utc), pd.Timestamp.now(tz="UTC").floor("5min"))
 
     frames: list[pd.DataFrame] = []
     for window_start, window_end in build_request_windows(start_utc, end_utc, chunk_days):
@@ -1040,7 +1043,36 @@ def simulate_forex_trade(
     )
 
 
-def compute_metrics(trades_df: pd.DataFrame) -> dict[str, float]:
+class LiveRiskGuard:
+    """The live bots' daily cap + cooldown, so a dashboard backtest takes the trades the bot would send.
+    Day = UTC date of the signal bar (as RiskManager / btc_rsi_ema_live). Cooldown in M5 bars."""
+
+    def __init__(self, max_per_day: int | None = None, cooldown_bars: int = 0) -> None:
+        self.max_per_day = int(max_per_day) if max_per_day else None
+        self.cooldown = pd.Timedelta(minutes=5 * max(0, int(cooldown_bars or 0)))
+        self.day = None
+        self.count = 0
+        self.last: pd.Timestamp | None = None
+        self.skipped = 0
+
+    def allows(self, ts: pd.Timestamp) -> bool:
+        day = pd.Timestamp(ts).date()
+        if day != self.day:
+            self.day, self.count = day, 0
+        if self.max_per_day is not None and self.count >= self.max_per_day:
+            self.skipped += 1
+            return False
+        if self.last is not None and self.cooldown and pd.Timestamp(ts) - self.last < self.cooldown:
+            self.skipped += 1
+            return False
+        return True
+
+    def record(self, ts: pd.Timestamp) -> None:
+        self.count += 1
+        self.last = pd.Timestamp(ts)
+
+
+def compute_metrics(trades_df: pd.DataFrame, starting_balance: float = DEFAULT_STARTING_BALANCE) -> dict[str, float]:
     if trades_df.empty:
         return {
             "total_trades": 0,
@@ -1050,12 +1082,12 @@ def compute_metrics(trades_df: pd.DataFrame) -> dict[str, float]:
             "profit_factor": 0.0,
             "average_r": 0.0,
             "max_drawdown_r": 0.0,
-            "ending_balance": DEFAULT_STARTING_BALANCE,
+            "ending_balance": float(starting_balance),
         }
 
     pnl_values = pd.to_numeric(trades_df["pnl"], errors="coerce").fillna(0.0)
     r_values = pd.to_numeric(trades_df["R_multiple"], errors="coerce").fillna(0.0)
-    equity_values = pd.to_numeric(trades_df["equity_after"], errors="coerce").ffill().fillna(DEFAULT_STARTING_BALANCE)
+    equity_values = pd.to_numeric(trades_df["equity_after"], errors="coerce").ffill().fillna(float(starting_balance))
 
     cumulative_r = r_values.cumsum()
     drawdown_r = cumulative_r - cumulative_r.cummax()
@@ -1233,7 +1265,11 @@ def run_backtest(
     starting_balance: float = DEFAULT_STARTING_BALANCE,
     risk_per_trade: float = DEFAULT_RISK_PER_TRADE,
     detection_lag_seconds: float = DETECTION_LAG_SECONDS,
+    max_signals_per_day: int | None = None,
+    cooldown_bars: int = 0,
 ) -> tuple[pd.DataFrame, dict[str, float]]:
+    """max_signals_per_day / cooldown_bars = the live bot's risk guards (UTC day, M5 bars between
+    signals). None / 0 = off (the old behaviour, used by research scripts)."""
     warmup_start = start_utc - pd.Timedelta(days=DEFAULT_WARMUP_DAYS)
     candles_5m = fetch_historical_5m_candles(warmup_start, end_utc)
     candles_15m = resample_to_15m(candles_5m)
@@ -1255,6 +1291,7 @@ def run_backtest(
 
     trades: list[dict[str, Any]] = []
     balance = starting_balance
+    guard = LiveRiskGuard(max_signals_per_day, cooldown_bars)
 
     with DECISION_TRACE_PATH.open("w", encoding="utf-8") as trace_handle:
         entry_index = 1
@@ -1272,7 +1309,7 @@ def run_backtest(
                 trace_handle=trace_handle,
             )
             signal = evaluation["signal"]
-            if signal is None:
+            if signal is None or not guard.allows(signal_timestamp):
                 entry_index += 1
                 continue
 
@@ -1298,6 +1335,7 @@ def run_backtest(
             balance += float(trade["pnl"])
             trade["equity_after"] = float(balance)
             trades.append(trade)
+            guard.record(signal_timestamp)
             entry_index = max(exit_index + 1, entry_index + 1)
 
     trades_df = pd.DataFrame(
@@ -1328,8 +1366,9 @@ def run_backtest(
             "bars_held",
         ],
     )
-    metrics = compute_metrics(trades_df)
+    metrics = compute_metrics(trades_df, starting_balance)
     metrics["detection_lag_seconds"] = float(detection_lag_seconds or 0.0)
+    metrics["skipped_by_risk_guards"] = guard.skipped
 
     # Data-integrity: how complete was the M5 feed over the traded window?
     try:

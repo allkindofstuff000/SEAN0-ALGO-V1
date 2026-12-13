@@ -15,7 +15,7 @@ import { SignalDetail } from "@/components/SignalDetail";
 import { computeIndicators } from "@/lib/indicators";
 import { Api, type RsiBacktestResult } from "@/lib/api";
 import { fmtLocal, TZ_LABEL } from "@/lib/tz";
-import { splitWindow } from "@/lib/walkforward";
+import { dayBefore, splitWindow } from "@/lib/walkforward";
 
 const TABS = [
   { id: "backtest", label: "Backtest", icon: Play },
@@ -153,7 +153,7 @@ export default function MacdGold() {
     setWfRunning(true);
     setWf(null);
     try {
-      const train = await Api.runMacdGoldBacktest(macdParams(startDate, split));
+      const train = await Api.runMacdGoldBacktest(macdParams(startDate, dayBefore(split)));
       if (train.error) throw new Error(train.error);
       const test = await Api.runMacdGoldBacktest(macdParams(split, endDate));
       if (test.error) throw new Error(test.error);
@@ -314,7 +314,7 @@ export default function MacdGold() {
                             <TableCell className="font-mono text-xs text-right">{m.total_trades ?? r.trade_count ?? 0}</TableCell>
                             <TableCell className="font-mono text-xs text-right font-bold text-primary">{(m.win_rate ?? 0).toFixed(1)}%</TableCell>
                             <TableCell className="font-mono text-xs text-right">{Number.isFinite(m.profit_factor) ? (m.profit_factor ?? 0).toFixed(2) : "∞"}</TableCell>
-                            <TableCell className="font-mono text-xs text-right text-destructive">{(m.max_drawdown_r ?? 0).toFixed(2)}</TableCell>
+                            <TableCell className="font-mono text-xs text-right text-destructive">{(-Math.abs(m.max_drawdown_r ?? 0)).toFixed(2)}</TableCell>
                             <TableCell className={`font-mono text-xs text-right font-bold ${profit >= 0 ? "text-accent" : "text-destructive"}`}>${(m.ending_balance ?? 0).toFixed(0)}</TableCell>
                             <TableCell className="text-right"><span className="text-[10px] text-primary font-bold uppercase">{loadingReport === r._id ? "Loading…" : "View →"}</span></TableCell>
                           </TableRow>

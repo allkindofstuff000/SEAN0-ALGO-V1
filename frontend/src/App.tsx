@@ -1,27 +1,53 @@
 import { Switch, Route, Router as WouterRouter } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 
 import { lazy, Suspense } from "react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 
 // Pages: each one loads on first visit (smaller first download on a phone).
-const LiveBot = lazy(() => import("./pages/LiveBot"));
-const RsiEma = lazy(() => import("./pages/RsiEma"));
-const VwapSt = lazy(() => import("./pages/VwapSt"));
-const BtcRsiEma = lazy(() => import("./pages/BtcRsiEma"));
-const MacdGold = lazy(() => import("./pages/MacdGold"));
-const SmcGold = lazy(() => import("./pages/SmcGold"));
-const Charts = lazy(() => import("./pages/Charts"));
-const NyOrb = lazy(() => import("./pages/NyOrb"));
-const OrbCfd = lazy(() => import("./pages/OrbCfd"));
-const Plans = lazy(() => import("./pages/Plans"));
-const School = lazy(() => import("./pages/School"));
-const SchoolLesson = lazy(() => import("./pages/SchoolLesson"));
-const SchoolHomework = lazy(() => import("./pages/SchoolHomework"));
-const News = lazy(() => import("./pages/News"));
+const pages = {
+  LiveBot: () => import("./pages/LiveBot"),
+  RsiEma: () => import("./pages/RsiEma"),
+  VwapSt: () => import("./pages/VwapSt"),
+  BtcRsiEma: () => import("./pages/BtcRsiEma"),
+  MacdGold: () => import("./pages/MacdGold"),
+  SmcGold: () => import("./pages/SmcGold"),
+  Charts: () => import("./pages/Charts"),
+  NyOrb: () => import("./pages/NyOrb"),
+  OrbCfd: () => import("./pages/OrbCfd"),
+  Plans: () => import("./pages/Plans"),
+  School: () => import("./pages/School"),
+  SchoolLesson: () => import("./pages/SchoolLesson"),
+  SchoolHomework: () => import("./pages/SchoolHomework"),
+  News: () => import("./pages/News"),
+};
+const LiveBot = lazy(pages.LiveBot);
+const RsiEma = lazy(pages.RsiEma);
+const VwapSt = lazy(pages.VwapSt);
+const BtcRsiEma = lazy(pages.BtcRsiEma);
+const MacdGold = lazy(pages.MacdGold);
+const SmcGold = lazy(pages.SmcGold);
+const Charts = lazy(pages.Charts);
+const NyOrb = lazy(pages.NyOrb);
+const OrbCfd = lazy(pages.OrbCfd);
+const Plans = lazy(pages.Plans);
+const School = lazy(pages.School);
+const SchoolLesson = lazy(pages.SchoolLesson);
+const SchoolHomework = lazy(pages.SchoolHomework);
+const News = lazy(pages.News);
+
+// Once the first page is up, fetch the other pages' code in the background, so a navbar click shows the
+// page at once instead of a blank screen while its chunk downloads. Skipped when the phone asks to save data.
+if (typeof window !== "undefined") {
+  const preload = () => {
+    if ((navigator as any).connection?.saveData) return;
+    setTimeout(() => Object.values(pages).forEach((load) => load().catch(() => {})), 3000);
+  };
+  if (document.readyState === "complete") preload();
+  else window.addEventListener("load", preload, { once: true });
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -61,16 +87,14 @@ function Router() {
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
-          <ErrorBoundary>
-            <Suspense fallback={<div className="h-screen h-svh bg-background" />}>
-              <Router />
-            </Suspense>
-          </ErrorBoundary>
-        </WouterRouter>
-        <Toaster />
-      </TooltipProvider>
+      <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+        <ErrorBoundary>
+          <Suspense fallback={<div className="h-screen h-svh bg-background" />}>
+            <Router />
+          </Suspense>
+        </ErrorBoundary>
+      </WouterRouter>
+      <Toaster />
     </QueryClientProvider>
   );
 }

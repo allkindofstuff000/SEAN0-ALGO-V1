@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import time
 from typing import Any
 
 import numpy as np
@@ -99,9 +100,22 @@ def _hdr() -> dict[str, str]:
 
 def fetch_recent_m5(instrument: str, count: int = 300) -> pd.DataFrame:
     """The newest `count` M5 candles (complete only), mid + bid/ask. Live bot + resolver feed."""
-    r = requests.get(f"{_base_url()}/v3/instruments/{instrument}/candles", headers=_hdr(), timeout=20,
-                     params={"granularity": "M5", "price": "MBA", "count": int(count)})
-    r.raise_for_status()
+    # OANDA practice answers 504 / drops the connection in bad spells (about half the calls on 11 Dec
+    # 13:00-13:20 UTC). One fetch per 30 s poll meant a whole bad 5-min spell after the breakout bar could
+    # mark the day "missed". Two quick retries on 5xx / connection errors.
+    for attempt in range(3):
+        try:
+            r = requests.get(f"{_base_url()}/v3/instruments/{instrument}/candles", headers=_hdr(), timeout=20,
+                             params={"granularity": "M5", "price": "MBA", "count": int(count)})
+            if r.status_code >= 500 and attempt < 2:
+                time.sleep(2)
+                continue
+            r.raise_for_status()
+            break
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt == 2:
+                raise
+            time.sleep(2)
     rows = []
     for c in r.json().get("candles", []):
         if not c.get("complete"):

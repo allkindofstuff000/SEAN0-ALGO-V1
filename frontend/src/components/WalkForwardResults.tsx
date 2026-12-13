@@ -32,7 +32,7 @@ export function WalkForwardResults({
     { label: "Win rate", t: `${(tm.win_rate ?? 0).toFixed(1)}%`, s: `${(sm.win_rate ?? 0).toFixed(1)}%` },
     { label: "Profit factor", t: Number.isFinite(tm.profit_factor) ? tm.profit_factor.toFixed(2) : "∞", s: Number.isFinite(sm.profit_factor) ? sm.profit_factor.toFixed(2) : "∞" },
     { label: "Trades", t: `${tm.total_trades ?? 0}`, s: `${sm.total_trades ?? 0}` },
-    { label: "Max DD (R)", t: `${(tm.max_drawdown_r ?? 0).toFixed(2)}`, s: `${(sm.max_drawdown_r ?? 0).toFixed(2)}` },
+    { label: "Max DD (R)", t: `${(-Math.abs(tm.max_drawdown_r ?? 0)).toFixed(2)}`, s: `${(-Math.abs(sm.max_drawdown_r ?? 0)).toFixed(2)}` },
   ];
 
   return (

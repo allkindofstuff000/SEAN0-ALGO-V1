@@ -15,7 +15,7 @@ import { SignalDetail } from "@/components/SignalDetail";
 import { computeIndicators } from "@/lib/indicators";
 import { Api, cryptoSpec, type CryptoKey, type RsiBacktestResult } from "@/lib/api";
 import { fmtLocal, TZ_LABEL } from "@/lib/tz";
-import { splitWindow } from "@/lib/walkforward";
+import { dayBefore, splitWindow } from "@/lib/walkforward";
 
 // Live charts live on the Charts workspace (/charts); this page is backtests + signal history.
 const TABS = [
@@ -130,6 +130,8 @@ export default function BtcRsiEma({ symbolKey = "BTC" }: { symbolKey?: CryptoKey
     end_date: end || null,
     sl_candles: Math.max(1, Math.round(sl[0] / 0.3)),
     tp_candles: Math.max(1, Math.round(tp[0] / 0.3)),
+    sl_atr: sl[0], // exact slider value (the candle count above can only hit multiples of 0.3)
+    tp_atr: tp[0],
     starting_balance: balance,
     risk_per_trade_pct: risk[0],
     detection_lag_points: lag[0] || 0,
@@ -165,7 +167,7 @@ export default function BtcRsiEma({ symbolKey = "BTC" }: { symbolKey?: CryptoKey
     setWfRunning(true);
     setWf(null);
     try {
-      const train = await Api.runCryptoBacktest(sym, btcParams(startDate, split));
+      const train = await Api.runCryptoBacktest(sym, btcParams(startDate, dayBefore(split)));
       if (train.error) throw new Error(train.error);
       const test = await Api.runCryptoBacktest(sym, btcParams(split, endDate));
       if (test.error) throw new Error(test.error);
@@ -335,7 +337,7 @@ export default function BtcRsiEma({ symbolKey = "BTC" }: { symbolKey?: CryptoKey
                             <TableCell className="font-mono text-xs text-right">{m.total_trades ?? r.trade_count ?? 0}</TableCell>
                             <TableCell className="font-mono text-xs text-right font-bold text-primary">{(m.win_rate ?? 0).toFixed(1)}%</TableCell>
                             <TableCell className="font-mono text-xs text-right">{Number.isFinite(m.profit_factor) ? (m.profit_factor ?? 0).toFixed(2) : "∞"}</TableCell>
-                            <TableCell className="font-mono text-xs text-right text-destructive">{(m.max_drawdown_r ?? 0).toFixed(2)}</TableCell>
+                            <TableCell className="font-mono text-xs text-right text-destructive">{(-Math.abs(m.max_drawdown_r ?? 0)).toFixed(2)}</TableCell>
                             <TableCell className={`font-mono text-xs text-right font-bold ${profit >= 0 ? "text-accent" : "text-destructive"}`}>${(m.ending_balance ?? 0).toFixed(0)}</TableCell>
                             <TableCell className="text-right"><span className="text-[10px] text-primary font-bold uppercase">{loadingReport === r._id ? "Loading…" : "View →"}</span></TableCell>
                           </TableRow>

@@ -156,7 +156,7 @@ def load_backtest_report(report_id: str) -> dict[str, Any] | None:
 
 
 # ── Live signals ──────────────────────────────────────────────────────────────
-MAX_SIGNALS = 500   # keep only the last 500 live signals
+MAX_SIGNALS = 20000   # keep the live track record (at 500 it started deleting signals after ~45 days)
 
 def save_live_signal(
     *,

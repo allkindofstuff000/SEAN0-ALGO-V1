@@ -108,11 +108,13 @@ export function useBotStatus() {
   });
 }
 
-export function usePlans() {
+// The navbar only needs the active-plan count badge: it polls every 60 s (88 KB a call). The Plans page
+// itself keeps 10 s. Both share the "plans" query, so the fastest mounted interval wins.
+export function usePlans(intervalMs = 10_000) {
   return useQuery({
     queryKey: ["plans"],
     queryFn: () => Api.plans(),
-    refetchInterval: 10_000,
+    refetchInterval: intervalMs,
   });
 }
 
@@ -135,7 +137,7 @@ export function useAutotrade(strategy: string) {
 export function useBacktestHistory() {
   return useQuery({
     queryKey: ["backtest-history"],
-    queryFn: () => Api.backtestHistory(50),
+    queryFn: () => Api.backtestHistory(150), // all that Mongo keeps, so every page finds its own runs
     retry: false,
     refetchInterval: 30_000,
   });
@@ -145,7 +147,7 @@ export function useLiveSignals(limit = 500) {
   return useQuery({
     queryKey: ["live-signals", limit],
     queryFn: () => Api.liveSignals(limit),
-    refetchInterval: 15_000,
+    refetchInterval: 30_000, // 262 KB raw a call on 9 pages; outcomes resolve within minutes anyway
   });
 }
 

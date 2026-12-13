@@ -73,13 +73,43 @@ _S = requests.Session()
 _S.headers.update({"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"})
 
 
-# ── tiny single-flight TTL cache ──────────────────────────────────────────────────────────────────────────────
+# ── tiny single-flight TTL cache (stale-while-revalidate) ────────────────────────────────────────────────────
+_TL = threading.local()       # .bg = True inside a background refresh: nested lookups fetch fresh data there
+
+
 class _Cache:
+    """Viewers never wait on a source once a key has data: an expired entry is served at once and refreshed by ONE
+    background thread. Only a cold key (no data yet) blocks, single-flight. Lookups made inside a background refresh
+    (e.g. the calendar pulling Nasdaq actuals) block as before, so the refreshed value is built from fresh parts."""
+
     def __init__(self) -> None:
         self.data: dict[str, tuple[float, Any]] = {}       # key -> (fetched_at, value)
         self.fail: dict[str, float] = {}                    # key -> last failure time
         self.locks: dict[str, threading.Lock] = {}
+        self.busy: set[str] = set()                         # keys with a background refresh running
         self.guard = threading.Lock()
+
+    def _fetch(self, key: str, fn: Callable[[], Any]) -> Any:
+        try:
+            val = fn()
+        except Exception as exc:  # noqa: BLE001
+            self.fail[key] = time.time()
+            LOGGER.warning("[NEWS] %s failed: %s", key, exc)
+            raise
+        self.data[key] = (time.time(), val)
+        return val
+
+    def _refresh(self, key: str, fn: Callable[[], Any], lock: threading.Lock) -> None:
+        _TL.bg = True
+        try:
+            with lock:
+                self._fetch(key, fn)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            _TL.bg = False
+            with self.guard:
+                self.busy.discard(key)
 
     def get(self, key: str, ttl: float, fn: Callable[[], Any], retry_after: float = 60) -> tuple[Any, float | None]:
         hit = self.data.get(key)
@@ -87,19 +117,22 @@ class _Cache:
             return hit[1], hit[0]
         with self.guard:
             lock = self.locks.setdefault(key, threading.Lock())
-        with lock:
+            if hit and not getattr(_TL, "bg", False):          # stale: serve it now, refresh once in the background
+                if key not in self.busy and time.time() - self.fail.get(key, 0) >= retry_after:
+                    self.busy.add(key)
+                    threading.Thread(target=self._refresh, args=(key, fn, lock), name=f"news-{key}",
+                                     daemon=True).start()
+                return hit[1], hit[0]
+        with lock:                                              # cold key, or inside a background refresh
             hit = self.data.get(key)
             if hit and time.time() - hit[0] < ttl:
                 return hit[1], hit[0]
             if time.time() - self.fail.get(key, 0) < retry_after:      # back off after a failure, serve stale
                 return (hit[1], hit[0]) if hit else (None, None)
             try:
-                val = fn()
-            except Exception as exc:  # noqa: BLE001
-                self.fail[key] = time.time()
-                LOGGER.warning("[NEWS] %s failed: %s", key, exc)
+                val = self._fetch(key, fn)
+            except Exception:  # noqa: BLE001
                 return (hit[1], hit[0]) if hit else (None, None)
-            self.data[key] = (time.time(), val)
             return val, self.data[key][0]
 
 
@@ -402,13 +435,15 @@ def news_headlines(topic: str = "gold") -> dict[str, Any]:
 
 
 def _warm() -> None:
-    """Fill the caches once at start-up so the first visitor does not wait for the feeds."""
+    """Fill the caches at start-up, then keep them fresh every minute so no viewer waits for the feeds."""
     time.sleep(5)
-    for fn in (lambda: news_calendar(), lambda: news_headlines("gold"), lambda: news_headlines("macro")):
-        try:
-            fn()
-        except Exception:  # noqa: BLE001
-            pass
+    while True:
+        for fn in (lambda: news_calendar(), lambda: news_headlines("gold"), lambda: news_headlines("macro")):
+            try:
+                fn()
+            except Exception:  # noqa: BLE001
+                pass
+        time.sleep(60)
 
 
 threading.Thread(target=_warm, name="news-warm", daemon=True).start()

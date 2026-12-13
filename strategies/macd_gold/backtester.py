@@ -53,7 +53,7 @@ def run_backtest(
     m5 = engine.fetch_historical_5m_candles(warmup, pd.Timestamp(end_utc))
     df = _resample_h1(m5)
     if df is None or len(df) < 210:
-        return pd.DataFrame(), engine.compute_metrics(pd.DataFrame()), []
+        return pd.DataFrame(), engine.compute_metrics(pd.DataFrame(), starting_balance), []
     df["ema200"] = _ema(df["close"], TREND_EMA)
     macd = _ema(df["close"], MACD_FAST) - _ema(df["close"], MACD_SLOW)
     df["macd"] = macd
@@ -130,7 +130,7 @@ def run_backtest(
         i = exit_j + 1
 
     trades_df = pd.DataFrame(trades)
-    metrics = engine.compute_metrics(trades_df)
+    metrics = engine.compute_metrics(trades_df, starting_balance)
     metrics["detection_lag_seconds"] = 0.0
     equity_curve = [{"trade": k + 1, "equity": t["equity_after"], "ts": str(t["exit_timestamp"])[:10]} for k, t in enumerate(trades)]
     return trades_df, metrics, equity_curve
