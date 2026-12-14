@@ -14,11 +14,23 @@ const VOICE_KEY = "school-bos-voice";
 
 const btnKind = (o: string) => (/^BUY/.test(o) ? "is-buy" : /^SELL/.test(o) ? "is-sell" : "is-wait");
 
+/** A trade shown on a WAIT drill ("IF YOU BOUGHT"): the side you should NOT have taken, replayed to show why. */
+const isWhatIf = (tr: ChartDrawings["trade"], ans: string) => !!tr && !ans.toUpperCase().startsWith(tr.side.toUpperCase());
+
 /** The last line under the result: what the replay means for your call, in plain words (and honest when the rule lost). */
 function verdict(r: SchoolAnswerResult, ans: string): string {
   const tr = r.reveal?.trade;
   if (!tr) return r.correct ? "You called it. That's what happened next." : `The answer was ${ans}. That's what happened next.`;
   const rr = tr.r ?? 0;
+  if (isWhatIf(tr, ans)) {
+    const what = (tr.label || `if you ${tr.side === "buy" ? "bought" : "sold"}`).toLowerCase();
+    if (tr.result === "stop") return r.correct ? `Good wait: ${what}, it cost 1R.` : `The rule said ${ans}, and ${what} it cost 1R.`;
+    if (tr.result === "target")
+      return r.correct
+        ? `The rule said ${ans}, and ${what} it would have paid +${rr}R. Skipping a winner is part of the rules: you can't tell it from the losers before.`
+        : `The rule said ${ans}. ${what[0].toUpperCase() + what.slice(1)} it paid +${rr}R this time, but breaking the rule only wins by luck.`;
+    return r.correct ? "Waiting cost you nothing here." : `The rule said ${ans}. ${what[0].toUpperCase() + what.slice(1)}, it went nowhere.`;
+  }
   if (tr.result === "missed") return "The limit never filled: no trade, no loss. Waiting for your price is part of the plan.";
   if (tr.result === "cancelled") return "The target traded before the fill, so the order was cancelled. You don't chase it.";
   if (tr.result === "open") return `Still open when the replay ends (${rr >= 0 ? "+" : ""}${rr}R).`;
@@ -28,9 +40,15 @@ function verdict(r: SchoolAnswerResult, ans: string): string {
     : `The rule said ${ans}. This time the trade lost: one trade proves nothing either way.`;
 }
 
-function resultText(r: SchoolAnswerResult | null): { head: string; tone: "win" | "loss" | "flat" } | null {
+function resultText(r: SchoolAnswerResult | null, ans: string): { head: string; tone: "win" | "loss" | "flat" } | null {
   const tr = r?.reveal?.trade;
   if (!tr) return null;
+  if (isWhatIf(tr, ans)) {
+    const lab = (tr.label || (tr.side === "buy" ? "IF YOU BOUGHT" : "IF YOU SOLD")).toUpperCase();
+    if (tr.result === "target") return { head: `${lab}: +${tr.r}R`, tone: "flat" };
+    if (tr.result === "stop") return { head: `${lab}: STOP -1R`, tone: "flat" };
+    return { head: `${lab}: NO RESULT`, tone: "flat" };
+  }
   if (tr.result === "target") return { head: `TAKE PROFIT +${tr.r}R`, tone: "win" };
   if (tr.result === "stop") return { head: "STOP LOSS -1R", tone: "loss" };
   if (tr.result === "cancelled") return { head: "CANCELLED: TARGET CAME FIRST", tone: "flat" };
@@ -198,11 +216,12 @@ export function BuySellShort({
     if (!hit) return;
     setStamped(true);
     if (soundOn) {
-      if (trade.result === "target") sfx("win");
+      if (isWhatIf(trade, res ? q.options[res.answer] : "")) beep("pop", 0.05);
+      else if (trade.result === "target") sfx("win");
       else if (trade.result === "stop") sfx("wrong");
       else beep("pop", 0.05);
     }
-  }, [shown, exitIdx, stamped, trade, next, phase, soundOn]);
+  }, [shown, exitIdx, stamped, trade, next, phase, soundOn, res, q.options]);
 
   const replay = () => {
     sp.current?.stop();
@@ -239,7 +258,7 @@ export function BuySellShort({
   }), [intro, res, next, shown, phase, layers, trade]);
 
   const ansTxt = res ? q.options[res.answer] : null;
-  const outcome = stamped ? resultText(res) : null;
+  const outcome = stamped ? resultText(res, ansTxt ?? "") : null;
   const secs = Math.ceil(left / 10);
   const caption =
     phase === "story" && story[step] ? story[step].say

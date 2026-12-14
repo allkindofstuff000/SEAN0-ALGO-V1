@@ -30,11 +30,13 @@ const NEXT_UP = "#f5be5a";
 const NEXT_DOWN = "#a06e1e";
 const GOLD = "#f5a524";
 
-type Zone = { left: number; top: number; width: number; height: number; text: string; reveal: boolean };
+type Zone = { left: number; top: number; width: number; height: number; text: string; reveal: boolean; edge?: boolean };
 type Line = { left: number; width: number; top: number; text: string; reveal: boolean };
 type TradeBox = {
   left: number; width: number; entry: number; stop: number; target: number; pending: boolean;
   side: "buy" | "sell"; entryTxt: string; stopTxt: string; targetTxt: string;
+  /** box near the right edge: its TP / SL tags grow to the left so they stay on the chart */
+  edge: boolean;
 };
 type Overlay = { zones: Zone[]; lines: Line[]; ask: { x: number; y: number } | null; now: number | null; trade: TradeBox | null };
 const EMPTY: Overlay = { zones: [], lines: [], ask: null, now: null, trade: null };
@@ -113,7 +115,7 @@ export function ReplayChart({ chart, view, height = 340 }: { chart: SchoolChart;
           const y1 = s.priceToCoordinate(z.top);
           const y2 = s.priceToCoordinate(z.bottom);
           if (x1 == null || x2 == null || y1 == null || y2 == null) continue;
-          out.zones.push({ left: x1 - half, top: Math.min(y1, y2), width: Math.max(4, x2 - x1 + (z.t2 == null ? half : 2 * half)), height: Math.max(2, Math.abs(y2 - y1)), text: z.text, reveal: rv });
+          out.zones.push({ left: x1 - half, top: Math.min(y1, y2), width: Math.max(4, x2 - x1 + (z.t2 == null ? half : 2 * half)), height: Math.max(2, Math.abs(y2 - y1)), text: z.text, reveal: rv, edge: x1 - half + 7 * z.text.length + 12 > width });
         }
         for (const lv of d.levels ?? []) {
           const a = lv.t1 == null ? times[0] : snap(lv.t1, "start");
@@ -147,7 +149,7 @@ export function ReplayChart({ chart, view, height = 340 }: { chart: SchoolChart;
         if (ey != null && sy != null && ty != null) {
           const side = tr.side.toUpperCase();
           out.trade = {
-            left: startX, width: Math.max(6, endX - startX), entry: ey, stop: sy, target: ty, pending: !filled, side: tr.side,
+            left: startX, width: Math.max(6, endX - startX), entry: ey, stop: sy, target: ty, pending: !filled, side: tr.side, edge: startX + 115 > width,
             entryTxt: `${tr.label || (tr.order === "limit" ? `${side} LIMIT` : side)} ${px(tr.entry)}`,
             stopTxt: `SL ${px(tr.stop)}`, targetTxt: `TP ${px(tr.target)} · ${tr.rr}R`,
           };
@@ -228,21 +230,22 @@ export function ReplayChart({ chart, view, height = 340 }: { chart: SchoolChart;
       <div className="bs-chart-overlay" aria-hidden="true">
         {ov.zones.map((z, i) => (
           <div key={`z${i}`} className={`bs-zone${z.reveal ? " is-reveal" : ""}`} style={{ left: z.left, top: z.top, width: z.width, height: z.height }}>
-            <span className={z.top < 18 ? "is-below" : undefined}>{z.text}</span>
+            <span className={`${z.top < 18 ? "is-below" : ""}${z.edge ? " is-edge" : ""}`.trim() || undefined}>{z.text}</span>
           </div>
         ))}
         {ov.lines.map((l, i) => (
           <div key={`l${i}`} className={`bs-line${l.reveal ? " is-reveal" : ""}`} style={{ left: l.left, width: l.width, top: l.top }}>
-            {l.text && <span>{l.text}</span>}
+            {/* a level tag sitting on the trade box's TP / SL tag hides (the dashed line stays) */}
+            {l.text && !(t && [t.target, t.stop].some((y) => Math.abs(y - l.top) < 20)) && <span>{l.text}</span>}
           </div>
         ))}
         {t && (
           <div className={`bs-trade${t.pending ? " is-pending" : ""}`}>
             <div className="bs-trade-tp" style={{ left: t.left, width: t.width, top: Math.min(t.entry, t.target), height: Math.max(2, Math.abs(t.target - t.entry)) }}>
-              <span style={t.target < t.entry ? { top: -15 } : { bottom: -15 }}>{t.targetTxt}</span>
+              <span className={t.edge ? "is-edge" : undefined} style={t.target < t.entry ? { top: -15 } : { bottom: -15 }}>{t.targetTxt}</span>
             </div>
             <div className="bs-trade-sl" style={{ left: t.left, width: t.width, top: Math.min(t.entry, t.stop), height: Math.max(2, Math.abs(t.stop - t.entry)) }}>
-              <span style={t.stop < t.entry ? { top: -15 } : { bottom: -15 }}>{t.stopTxt}</span>
+              <span className={t.edge ? "is-edge" : undefined} style={t.stop < t.entry ? { top: -15 } : { bottom: -15 }}>{t.stopTxt}</span>
             </div>
             <div className="bs-trade-entry" style={{ left: t.left, width: t.width, top: t.entry }}>
               <span>{t.entryTxt}</span>

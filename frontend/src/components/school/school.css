@@ -1224,6 +1224,7 @@ a.sq-node:hover { border-color: hsl(var(--primary) / 0.7); transform: translateY
   color: #e5e7eb; background: hsl(224 30% 5% / 0.8); padding: 2px 4px; border-radius: 3px; white-space: nowrap; }
 .bs-zone.is-reveal span { color: #fff; background: hsl(330 80% 45%); }
 .bs-zone span.is-below { top: auto; bottom: -17px; }
+.bs-zone span.is-edge, .bs-trade-tp span.is-edge, .bs-trade-sl span.is-edge { left: auto; right: 0; }
 .bs-line { position: absolute; height: 0; border-top: 1.5px dashed hsl(0 0% 85% / 0.7); animation: bs-fade 0.4s ease-out; }
 .bs-line.is-reveal { border-top: 2px dashed hsl(45 100% 60%); }
 .bs-line span { position: absolute; right: 0; top: -15px; font: 800 10px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: 0.06em;
