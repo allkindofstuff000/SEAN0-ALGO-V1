@@ -122,12 +122,14 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   - headlines = Google News RSS searches (title, source, link only), every 2 min.
 - `gold` score per event: 3 = US High, 2 = US Medium, 1 = Fed talk / US holiday / China high-med / EUR high /
   central-bank decisions, 0 = minor. A start-up thread warms the caches.
-- Frontend `pages/News.tsx` + `lib/news.ts` + `components/news/news.css` (`nw-*`):
-  - next gold mover countdown, just-released card (actual vs forecast);
-  - next big US news + next event cards; Dhaka / New York / London clocks;
-  - calendar by Dhaka day with live "left / ago", filters (Gold movers / High + medium / All, currency chips, hide
-    released), headlines tabs Gold / Fed & dollar.
-- Navbar `components/news/NewsNavButton.tsx`: NEWS with a live countdown badge. States:
+- Frontend `pages/News.tsx` + `lib/news.ts` (Tailwind classes; layout copied from the owner's Replit mock-up 2026-12-14):
+  - next gold mover countdown (D/H/M/S) with the release lines and the blackout strip (30 min before / 15 after);
+    just-released strip (actual vs forecast); next big US news line when the hero is only medium;
+  - next event (any) card; market sessions card (Tokyo 09-18, London 08-17, New York 08-17 local, Mon-Fri,
+    "Pre" = 2 h before); DAC / LON / NYC clocks; status pill CLEAR TO TRADE / NEWS SOON / NEWS WINDOW;
+  - calendar by Dhaka day with live "left / ago", filters (Gold Movers / High + Med / All News, currency ALL / USD /
+    More menu, hide released), sticky headlines rail with tabs Gold / Fed & Dollar.
+- Navbar (`components/layout/TopNav.tsx` `NewsLink`): News with a live countdown pill. States:
   - red "window" = 30 min before to 15 min after a US High event (our no-new-entries rule);
   - amber "soon" = a US Medium event in its window, or any mover within 2 h.
 
@@ -391,6 +393,10 @@ $//'` before tarring; ship `core/__init__.py` so staged imports work; run import
 ## Frontend layout
 Routes: `/` & `/live-bot` → `LiveBot`; `/rsi-ema` → `RsiEma`; `/vwap-st` → `VwapSt`; `/school` → `School` (quiz bot),
 `/school/lesson/:n` → `SchoolLesson`, `/school/homework/:n` → `SchoolHomework`.
+**Navbar + My Plans + News (2026-12-14):** restyled to the owner's Replit mock-up (`...janeway.replit.dev`): TopNav =
+brand, My Plans (active count), News (countdown), Strategies dropdown (every strategy page), School pill (game level),
+Live Bot; on phones the links scroll sideways. Radix dropdown-menu / switch / popover / alert-dialog in `components/ui/`.
+The Replit rules the pages needed were copied verbatim into `extra-utilities.css` (block "My Plans / News / navbar").
 **Styling gotcha:** there is NO Tailwind compiler in `frontend/` (vite.config.ts has only the React plugin). `src/index.css` is a frozen, pre-built Tailwind v4 file from the Replit era, so a class that is not already in it does nothing. New utilities go hand-written into `src/extra-utilities.css` (imported in main.tsx); check with the class diff before relying on a class. The page shell scrolls (`main` is `overflow-y-auto`) and each strategy page's tab area has `min-h-[480px]`.
 
 Both strategy pages share the same shape: a **Backtest** tab (config sliders +
@@ -446,7 +452,8 @@ editing.
   uploads it (`POST /api/plans/{id}/journal`, stored in `/opt/sean0algo/journals/`, `GET /api/plans/{id}/journal.pdf`).
   Rebuild with review notes: drop `mt5_autotrader/journal_request.json` = `{"plan_id": "...", "notes": "..."}`.
 - **Auto trade for My Plans (v2.32, 2026-12-02):** switch "plans" in `/api/autotrade/plans` (server `_AUTOTRADE_STRATEGIES`,
-  default risk $10, ON needs the PIN) shown as the Auto trade card on `/plans` (`AutoTradeCard strategy="plans"`). When ON,
+  default risk $10, ON needs the PIN) shown as the Auto trade strip on `/plans` (`AutoTradeStrip` in `Plans.tsx`: switch + confirm dialog with a PIN box, risk
+  $5-20, guards popover, last execution from `last_action`). When ON,
   a plan that fires is ordered by `place()` right away (no Telegram tap), risk = min(page risk, plan risk_usd), status
   SIGNAL_SENT -> ORDER_PLACED with `order.auto`; Telegram only reports it. Guards in `_plan_auto_check`: per-plan
   `"auto": false` keeps buttons, no gold orders 16:45-18:05 New York (daily break), `plan_auto_max_open` (2),
