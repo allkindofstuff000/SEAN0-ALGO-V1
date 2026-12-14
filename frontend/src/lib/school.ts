@@ -13,6 +13,24 @@ export type ChartDrawings = {
   zones: ChartZone[];
   /** reveal only: the candles that came next (levels 101+), shown after answering */
   bars?: [number, number, number, number, number][];
+  /** reveal only ("Buy or Sell?" drills): the answer told in steps, each with its own drawings */
+  story?: ChartStep[];
+  /** reveal only ("Buy or Sell?" drills): the trade replayed on the next candles by the course builder */
+  trade?: ChartTrade | null;
+};
+export type ChartStep = { say: string; marks: ChartMark[]; levels: ChartLevel[]; zones: ChartZone[] };
+export type ChartTrade = {
+  side: "buy" | "sell";
+  order: "market" | "limit";
+  entry: number;
+  stop: number;
+  target: number;
+  rr: number;
+  fill_t: number | null;
+  exit_t: number | null;
+  result: "target" | "stop" | "open" | "cancelled" | "missed";
+  r: number | null;
+  label: string;
 };
 export type SchoolChart = ChartDrawings & {
   symbol: string;
@@ -177,7 +195,7 @@ export type SchoolPack = {
   pack: string;
   title: string;
   url: string | null;
-  kind: "video" | "lesson";
+  kind: "video" | "lesson" | "bos";
   lesson: number | null;
   total: number;
   answered: number;

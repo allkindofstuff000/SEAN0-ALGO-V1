@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import {
   Map as MapIcon, Dumbbell, PlayCircle, Sparkles, RotateCcw, Shuffle, Inbox, Check, X, ArrowRight, ExternalLink, MessageCircle, Play,
-  NotebookPen, Lock, Star, Clock, MessageSquareQuote,
+  NotebookPen, Lock, Star, Clock, MessageSquareQuote, CandlestickChart, Flame,
 } from "lucide-react";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { SeanBot, type BotMood } from "@/components/school/SeanBot";
@@ -11,11 +11,13 @@ import { SchoolHero } from "@/components/school/SchoolHero";
 import { QuizRunner } from "@/components/school/QuizRunner";
 import { GameMap } from "@/components/school/GameMap";
 import { ChatView } from "@/components/school/ChatView";
+import { BuySellShort } from "@/components/school/BuySellShort";
+import { useQueryClient } from "@tanstack/react-query";
 import "@/components/school/school.css";
-import { SchoolApi, LINES, pick, WORLDS, worldOf, type SchoolMode, type SchoolPack, type HwItem, andList } from "@/lib/school";
+import { SchoolApi, LINES, pick, WORLDS, worldOf, type SchoolMode, type SchoolPack, type HwItem, type SchoolQuestion, andList } from "@/lib/school";
 import { fmtLocal } from "@/lib/tz";
 
-type Tab = "path" | "homework" | "chat" | "practice" | "videos";
+type Tab = "path" | "homework" | "chat" | "practice" | "bos" | "videos";
 const MODES: { key: SchoolMode; label: string; icon: typeof Sparkles }[] = [
   { key: "smart", label: "Smart mix", icon: Sparkles },
   { key: "new", label: "New", icon: Inbox },
@@ -53,6 +55,7 @@ export default function School() {
             <TabBtn on={tab === "chat"} onClick={() => setTab("chat")} icon={<MessageCircle className="h-4 w-4" />} label="SEAN chat" />
             <TabBtn on={tab === "practice"} onClick={() => setTab("practice")} icon={<Dumbbell className="h-4 w-4" />} label="Practice"
               badge={st?.counts ? String(st.counts.new + st.counts.review) : undefined} />
+            <TabBtn on={tab === "bos"} onClick={() => setTab("bos")} icon={<CandlestickChart className="h-4 w-4" />} label="Buy or Sell?" />
             <TabBtn on={tab === "videos"} onClick={() => setTab("videos")} icon={<PlayCircle className="h-4 w-4" />} label="Video quizzes" />
           </div>
 
@@ -71,6 +74,8 @@ export default function School() {
             <ChatView onBot={bot} />
           ) : tab === "practice" ? (
             <PracticeView onBot={bot} lessons={st?.lessons ?? []} />
+          ) : tab === "bos" ? (
+            <BuyOrSellView onBot={bot} />
           ) : (
             <VideosView onBot={bot} />
           )}
@@ -315,11 +320,86 @@ function PracticeView({ onBot, lessons }: { onBot: (m: BotMood, l: string) => vo
   );
 }
 
+// ── "Buy or Sell?" drills: shorts-style chart calls (packs bos-*, never locked) ─────────
+function BuyOrSellView({ onBot }: { onBot: (m: BotMood, l: string) => void }) {
+  const qc = useQueryClient();
+  const { data: packData } = useQuery({ queryKey: ["school-packs"], queryFn: () => SchoolApi.packs(), refetchInterval: 60_000 });
+  const [q, setQ] = useState<SchoolQuestion | null>(null);
+  const [state, setState] = useState<"loading" | "ready" | "empty" | "error">("loading");
+  const [streak, setStreak] = useState(0);
+  const [score, setScore] = useState({ right: 0, total: 0 });
+  const seen = useRef<string[]>([]).current;
+  const bos = (packData?.packs ?? []).filter((p) => p.kind === "bos");
+  const total = bos.reduce((a, p) => a + p.total, 0);
+  const answered = bos.reduce((a, p) => a + p.answered, 0);
+  const correct = bos.reduce((a, p) => a + p.correct, 0);
+
+  const load = async () => {
+    setState("loading");
+    try {
+      let r = await SchoolApi.next({ kind: "practice", mode: "smart", pack: "bos-*" }, seen.slice(-40));
+      if (!r.questions.length && seen.length) {
+        seen.length = 0;
+        r = await SchoolApi.next({ kind: "practice", mode: "smart", pack: "bos-*" });
+      }
+      const nq = r.questions.find((x) => x.chart) ?? null;
+      setQ(nq);
+      setState(nq ? "ready" : "empty");
+    } catch {
+      setState("error");
+    }
+  };
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const answer = async (choice: number, ms: number) => {
+    const r = await SchoolApi.answer(q!.id, choice, ms);
+    seen.push(q!.id);
+    setScore((s) => ({ right: s.right + (r.correct ? 1 : 0), total: s.total + 1 }));
+    setStreak((k) => (r.correct ? k + 1 : 0));
+    onBot(r.correct ? "happy" : "sad", r.correct ? pick(LINES.right) : pick(LINES.wrong));
+    void qc.invalidateQueries({ queryKey: ["school-state"] });
+    void qc.invalidateQueries({ queryKey: ["school-packs"] });
+    return r;
+  };
+
+  return (
+    <>
+      <div className="bs-head">
+        <div>
+          <h3>Buy or sell?</h3>
+          <p className="sq-muted">Real gold charts. 10 seconds to call it, then SEAN shows why and the next candles play out.</p>
+        </div>
+        <div className="bs-stats">
+          {streak >= 2 && <span className="bs-streak"><Flame className="h-4 w-4" /> {streak}</span>}
+          {score.total > 0 && <span className="sq-pill">today {score.right}/{score.total}</span>}
+          {total > 0 && <span className="sq-pill">{answered}/{total} played{answered ? ` · ${Math.round((correct / answered) * 100)}% right` : ""}</span>}
+        </div>
+      </div>
+      {state === "ready" && q ? (
+        <BuySellShort q={q} onAnswer={answer} onNext={() => void load()} />
+      ) : (
+        <div className="sq-card">
+          <div className="sq-empty">
+            <SeanBot mood={state === "loading" ? "think" : state === "error" ? "sad" : "sleep"} size={96} />
+            <p>
+              {state === "loading" ? "Loading a chart..." : state === "error" ? "The school server isn't answering. Try again in a minute."
+                : "No Buy or Sell drills yet. They are written in SEAN SCHOOL and pushed with course_build.py drill-push."}
+            </p>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 // ── video quizzes (made from YouTube videos by the SEAN SCHOOL teacher) ─────────
 function VideosView({ onBot }: { onBot: (m: BotMood, l: string) => void }) {
   const { data } = useQuery({ queryKey: ["school-packs"], queryFn: () => SchoolApi.packs(), refetchInterval: 60_000 });
   const [pack, setPack] = useState<SchoolPack | null>(null);
-  const packs = data?.packs ?? [];
+  const packs = (data?.packs ?? []).filter((p) => p.kind !== "bos");
   if (pack) {
     return (
       <>

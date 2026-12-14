@@ -298,7 +298,7 @@ def _allowed(q: dict[str, Any], upto: int, gate: int | None = None) -> bool:
 
 def _counts(lesson: int = 0) -> dict[str, int]:
     upto, gate = _unlocked_upto(), _hw_gate()
-    qs = [q for q in S.q.values() if _allowed(q, upto, gate) and (not lesson or q.get("lesson") == lesson)]
+    qs = [q for q in S.q.values() if _allowed(q, upto, gate) and not _is_drill(q) and (not lesson or q.get("lesson") == lesson)]
     return {"total": len(qs), "new": sum(1 for q in qs if q["id"] not in S.agg),
             "review": sum(1 for q in qs if q["id"] in S.agg and not S.agg[q["id"]]["last_correct"]),
             "all_questions": sum(1 for q in S.q.values() if not q.get("retired"))}
@@ -371,7 +371,35 @@ def _clean_chart(c: Any) -> dict[str, Any] | None:
             if clean_next[0][0] <= clean_bars[-1][0] or any(a[0] >= b[0] for a, b in zip(clean_next, clean_next[1:])):
                 raise ValueError("reveal bars must come after the chart bars, in time order")
             out["reveal"]["bars"] = clean_next
+        rv = c["reveal"] if isinstance(c["reveal"], dict) else {}
+        # "Buy or Sell?" drills: the answer told in steps (text + drawings) and the trade replayed on the next bars
+        if rv.get("story"):
+            out["reveal"]["story"] = [{"say": str(st.get("say") or "")[:240], **_clean_drawings(st)}
+                                      for st in rv["story"][:8] if isinstance(st, dict)]
+        tr = rv.get("trade")
+        if isinstance(tr, dict):
+            if tr.get("side") not in ("buy", "sell") or tr.get("order") not in ("market", "limit"):
+                raise ValueError("trade needs side buy|sell and order market|limit")
+            opt_t = lambda v: int(v) if v is not None else None  # noqa: E731
+            out["reveal"]["trade"] = {
+                "side": tr["side"], "order": tr["order"], "entry": _num(tr["entry"]), "stop": _num(tr["stop"]),
+                "target": _num(tr["target"]), "rr": _num(tr.get("rr") or 0), "fill_t": opt_t(tr.get("fill_t")),
+                "exit_t": opt_t(tr.get("exit_t")),
+                "result": tr.get("result") if tr.get("result") in ("target", "stop", "open", "cancelled", "missed") else "open",
+                "r": _num(tr["r"]) if tr.get("r") is not None else None, "label": str(tr.get("label") or "")[:20]}
     return out
+
+
+def _is_drill(q: dict[str, Any]) -> bool:
+    """'Buy or Sell?' drills (packs bos-*) are played in their own shorts-style tab, not in Practice."""
+    return str(q.get("pack") or "").startswith("bos-")
+
+
+def _pack_ok(q: dict[str, Any], pack: str) -> bool:
+    p = str(q.get("pack") or "")
+    if not pack:
+        return not p.startswith("bos-")
+    return p.startswith(pack[:-1]) if pack.endswith("*") else p == pack
 
 
 def _clean_table(t: Any) -> dict[str, Any] | None:
@@ -703,7 +731,7 @@ def school_state() -> dict[str, Any]:
         upto, gate = _unlocked_upto(), _hw_gate()
         lessons: dict[int, dict[str, Any]] = {}
         for q in S.q.values():
-            if not _allowed(q, upto, gate) or str(q.get("pack") or "").startswith("video"):
+            if not _allowed(q, upto, gate) or str(q.get("pack") or "").startswith("video") or _is_drill(q):
                 continue
             n = int(q.get("lesson") or 0)
             title = (S.lessons.get(n) or {}).get("title") or q.get("topic") or ""
@@ -789,7 +817,8 @@ def packs() -> dict[str, Any]:
             if not p or p == "course" or q.get("retired"):
                 continue
             row = out.setdefault(p, {"pack": p, "title": q.get("pack_title") or p, "url": q.get("source_url"),
-                                     "kind": "video" if p.startswith("video") else "lesson", "lesson": q.get("lesson"),
+                                     "kind": "video" if p.startswith("video") else "bos" if p.startswith("bos-") else "lesson",
+                                     "lesson": q.get("lesson"),
                                      "total": 0, "answered": 0, "correct": 0, "levels": {}})
             row["total"] += 1
             row["levels"][q["level"]] = row["levels"].get(q["level"], 0) + 1
@@ -823,7 +852,7 @@ def next_questions(mode: str = "smart", lesson: int = 0, n: int = 1, exclude: st
                     "practice": False, "progress": _lesson_progress(lesson)}
         now = _now()
         qs = [q for q in S.q.values() if _allowed(q, upto, gate) and q["id"] not in skip
-              and (not lesson or q.get("lesson") == lesson) and (not pack or q.get("pack") == pack)
+              and (not lesson or q.get("lesson") == lesson) and _pack_ok(q, pack)
               and (not level or q.get("level") == level)]
         new = sorted((q for q in qs if q["id"] not in S.agg), key=lambda q: (int(q.get("lesson") or 0), q["seq"]))
         wrong = sorted((q for q in qs if q["id"] in S.agg and not S.agg[q["id"]]["last_correct"]),

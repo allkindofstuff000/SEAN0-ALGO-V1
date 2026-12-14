@@ -237,6 +237,23 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   - SEAN-SCHOOL side: `reveal.to` in the course JSON (`course_build.py` cuts the bars, max 120), rules in
     `course/FORMAT.md` "Levels 101-130". Course data extended to 11 Dec 2026.
 
+- **v9 "Buy or Sell?" drills (2026-12-14).** The owner sent a YouTube short (chart, countdown, BUY / SELL buttons, answer
+  told on the chart, trade played out) and asked for quizzes like it. New tab **Buy or Sell?** in `School.tsx`
+  (`BuyOrSellView`):
+  - Player `components/school/BuySellShort.tsx`: the chart builds up, "HERE?" pulses, 10 s countdown (never answers for
+    you), big buttons, RIGHT! / NOT THIS TIME stamp, `reveal.story` steps read by the narrator (clip key =
+    `narratorKey(buildLine(say).speak)`, browser voice fallback), then the next candles play under the trade box and the
+    result stamps (TAKE PROFIT +xR / STOP LOSS -1R / CANCELLED / NOT FILLED / STILL OPEN). Voice + sound toggles.
+  - Chart `components/school/ReplayChart.tsx` (one lightweight-charts instance, whitespace bars for room, the price
+    scale fixed only after the answer, HTML overlay for zones / levels / trade box). Styles `bs-*` at the end of school.css.
+  - Data: drills are pack questions `pack: "bos-*"`, lesson 0 (never locked). `reveal.story` = [{say, marks, levels,
+    zones}], `reveal.trade` = {side, order market|limit, entry, stop, target, rr, fill_t, exit_t, result, r, label}
+    (replayed by `course_build.py` with the course rules). `_clean_chart` validates both; reveal is only sent with the answer.
+  - Server: `_is_drill` keeps them out of Practice, `/state` lessons and the counts; `/next?pack=bos-*` = prefix match
+    (`_pack_ok`); `/packs` kind `bos` (the Video quizzes tab hides them).
+  - Content in SEAN-SCHOOL `course/drills/<pack>.json`, rules `course/DRILLS.md`, `course_build.py drill-check|drill-png|
+    drill-push`, then `voice_build.py quiz` (now also records the story lines).
+
 ## CRT research (2026-12-07, rejected)
 - **What was tested:** `strategies/crt/engine.py` + `research/crt/` (see RESULTS.md). Candle Range Theory on 10 years of
   OANDA gold, H1 to W, with and against the trend. Plus a Daily-CRT bias with an M5 sweep->OB->FVG entry, and H4 CRT
