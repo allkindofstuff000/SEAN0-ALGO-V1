@@ -26,6 +26,15 @@ string Esc(string s)
    return s;
 }
 
+// progress marker for the worker (MQL5\Files\sean_mark.txt), so a stalled run can be told apart from a slow one
+void Mark(string what)
+{
+   int h = FileOpen("sean_mark.txt", FILE_WRITE | FILE_TXT | FILE_ANSI);
+   if(h == INVALID_HANDLE) return;
+   FileWriteString(h, what);
+   FileClose(h);
+}
+
 string Num(double v, int digits = 5) { return DoubleToString(v, digits); }
 
 string Iso(datetime serverTime)
@@ -64,6 +73,7 @@ string AccountJson()
 
 void OnStart()
 {
+   Mark("started " + _Symbol);
    long want = 0, since = 0;
    int h = FileOpen(REQ_FILE, FILE_READ | FILE_TXT | FILE_ANSI);
    if(h != INVALID_HANDLE)

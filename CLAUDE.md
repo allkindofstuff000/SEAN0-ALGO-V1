@@ -322,8 +322,15 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
     once the terminal logged in) that runs the read-only script `deploy/tracking_mt5/SeanTrackerDump.mq5` (.ex5 in MQL5\Scripts)
     → `MQL5\Files\sean_dump.json` → `ingest()`. Ubuntu's wine 10.0 fails (MT5 anti-tamper "A debugger has been found");
     the MetaTrader5 Python package does not work under Wine (IPC timeout), so it is not used.
-  - Safety: "authorization ... failed" in the MT5 journal = hold (never auto-retried until a new password); trading allowed =
-    MAIN password → read nothing, wipe it, ask for the investor one; network / terminal errors retry after 10 min. The
+  - Safety: "authorization ... failed" in the MT5 journal = hold (never auto-retried until a new password); the journal line
+    "'<login>': trading has been enabled" (or the script seeing trading allowed) = MAIN password → terminal closed at once,
+    read nothing, wipe it, ask for the investor one (investor logins say "trading has been disabled - investor mode");
+    network / terminal errors retry after 10 min.
+  - GOTCHA (2026-12-14): MT5 never runs a startup script whose chart symbol the account lacks (default profile = EURUSD,
+    Exness Standard has EURUSDm). The script writes `MQL5\Files\sean_mark.txt` on start; no mark 40 s after "terminal
+    synchronized" = stalled → the worker reads `Bases/<server>/symbols/selected-<login>.dat` (UTF-16 names) and reruns
+    with `[StartUp] Symbol=` (e.g. ADAUSDm). The owner's first try used the MAIN password and hit this stall (no trade was
+    placed; the password was wiped, account 3 "test" on hold until the investor password is entered). The
     broker must be in `Config\servers.dat` (copied from the owner's MT5). Rebuild: `deploy/tracking_mt5/setup_vps.sh`.
   - Tested only with a fake login (refused → held). No real account is connected by password yet: the owner types the
     investor password on the page; Claude never types or sees it.

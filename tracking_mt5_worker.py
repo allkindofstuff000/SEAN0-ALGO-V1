@@ -27,6 +27,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
@@ -141,19 +142,56 @@ def _ini_value(v: str) -> str:
     return v
 
 
+def chart_symbol(server: str, login: int) -> str | None:
+    """A symbol this account really has, read from the terminal's Market Watch list of an earlier login
+    (Bases/<server>/symbols/selected-<login>.dat). The startup script runs on a chart, and MT5 never starts a script
+    whose chart symbol the account does not have (Exness uses EURUSDm, not the default profile's EURUSD)."""
+    f = TERM_DIR / "Bases" / server / "symbols" / f"selected-{login}.dat"
+    try:
+        data = f.read_bytes()
+    except OSError:
+        return None
+    names: list[str] = []
+    for m in re.finditer(rb"(?:[A-Za-z0-9._#+\-]\x00){6,24}", data):
+        name = m.group().decode("utf-16-le")
+        if sum(c.isupper() for c in name) >= 3 and not name.isdigit() and name not in names:
+            names.append(name)
+    for want in ("EURUSD", "XAUUSD", "BTCUSD", "USD"):
+        for name in names:
+            if want in name:
+                return name
+    return names[0] if names else None
+
+
 def run_account(login: int, password: str, server: str, since: int) -> dict[str, Any]:
+    """One login + read. The first run of a new account may stall on a chart symbol the account lacks: then the
+    symbol list it just downloaded gives a real one and the run is repeated once."""
+    sym = chart_symbol(server, login)
+    res = _run_once(login, password, server, since, sym)
+    if res.get("code") == -302 and sym is None:
+        sym = chart_symbol(server, login)
+        if sym:
+            LOG.info("login %s: chart symbol %s, running again", login, sym)
+            res = _run_once(login, password, server, since, sym)
+    return res
+
+
+def _run_once(login: int, password: str, server: str, since: int, symbol: str | None) -> dict[str, Any]:
     """One login + read with the official terminal. Returns the script's dump, or an error dict with a code."""
     setup()
     _kill_terminal()
-    dump, req, ini = FILES / "sean_dump.json", FILES / "sean_req.txt", SHM / "acc.ini"
-    for p in (dump, dump.with_suffix(".json.tmp")):
+    dump, req, ini, mark = FILES / "sean_dump.json", FILES / "sean_req.txt", SHM / "acc.ini", FILES / "sean_mark.txt"
+    for p in (dump, dump.with_suffix(".json.tmp"), mark):
         p.unlink(missing_ok=True)
     _write_private(req, f"{login};{since}")
+    startup = ["[StartUp]", "Script=SeanTrackerDump"]
+    if symbol:
+        startup += [f"Symbol={_ini_value(symbol)}", "Period=H1"]
     _write_private(ini, "\r\n".join([
         "[Common]", f"Login={login}", f"Password={_ini_value(password)}", f"Server={_ini_value(server)}",
         "KeepPrivate=0", "NewsEnable=0", "CertInstall=0",
         "[Experts]", "AllowLiveTrading=0", "AllowDllImport=0", "Enabled=0", "Account=0", "Profile=0",
-        "[StartUp]", "Script=SeanTrackerDump", "ShutdownTerminal=1", "",
+        *startup, "ShutdownTerminal=1", "",
     ]))
     journal = Journal()
     proc = subprocess.Popen(_as_user("wine", r"C:\Program Files\MetaTrader 5\terminal64.exe", "/portable",
@@ -168,15 +206,24 @@ def run_account(login: int, password: str, server: str, since: int) -> dict[str,
                 return line.split("failed", 1)[1].strip(" ()") or "refused"
         return None
 
-    auth_failed = None
+    def main_pw(log: str) -> bool:
+        # an investor login says "trading has been disabled - investor mode"
+        return f"'{login}': trading has been enabled" in log
+
+    auth_failed, is_main, synced_at, stalled = None, False, None, False
     try:
         while proc.poll() is None and time.time() < end:
             time.sleep(2)
             text += journal.new_text()
             if ini.exists() and ("authorized on" in text or "authorization on" in text):
                 ini.unlink(missing_ok=True)          # the terminal has read it: the password leaves the disk at once
-            auth_failed = refused(text)
-            if auth_failed:
+            auth_failed, is_main = refused(text), main_pw(text)
+            if auth_failed or is_main:
+                break                                # finally: the terminal is closed at once
+            if synced_at is None and f"'{login}': terminal synchronized" in text:
+                synced_at = time.time()
+            if synced_at and not mark.exists() and time.time() - synced_at > 40:
+                stalled = True                       # logged in, but the script never started
                 break
     finally:
         ini.unlink(missing_ok=True)
@@ -187,16 +234,23 @@ def run_account(login: int, password: str, server: str, since: int) -> dict[str,
             except subprocess.TimeoutExpired:
                 proc.kill()
         req.unlink(missing_ok=True)
-    # MT5 writes its journal late (often only at exit): read it once more, so a refused password is never taken for a
-    # network problem (that would retry a wrong password every 10 minutes)
+        mark.unlink(missing_ok=True)
+    # MT5 writes its journal late (often only at exit): read it once more, so a refused or main password is never
+    # taken for a network problem (that would retry it every 10 minutes)
     time.sleep(1)
     text += journal.new_text()
-    auth_failed = auth_failed or refused(text)
+    auth_failed, is_main = auth_failed or refused(text), is_main or main_pw(text)
     if auth_failed:
+        dump.unlink(missing_ok=True)
         return {"ok": False, "code": -6, "error": f"authorization failed ({auth_failed})"}
+    if is_main:
+        dump.unlink(missing_ok=True)
+        return {"ok": False, "code": -200, "error": "main password (trading enabled)"}
     try:
-        res = json.loads(dump.read_text(encoding="utf-8"))
+        res = json.loads(dump.read_text(encoding="utf-8", errors="replace"))
     except (OSError, ValueError):
+        if stalled:
+            return {"ok": False, "code": -302, "error": "the read-only script did not start"}
         return {"ok": False, "code": -300, "error": "no answer from the MT5 terminal"}
     finally:
         dump.unlink(missing_ok=True)
