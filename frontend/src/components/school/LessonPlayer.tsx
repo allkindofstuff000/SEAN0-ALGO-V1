@@ -309,8 +309,10 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, onDone, active = 
                 <motion.div className={clsx("h-full rounded-full", ok ? "bg-[#0ECB81]" : "bg-[#F7A600]")}
                   animate={{ width: `${fill * 100}%` }} transition={{ duration: 0.4 }} />
               </div>
+              {/* width 0 + min-width 100%: the names never make the track (and so the page) wider than the screen on phones */}
               <div className={clsx("mt-1 text-[9px] font-mono truncate text-left transition-colors",
-                si === cur.si ? "text-foreground" : "text-muted-foreground/60 group-hover:text-muted-foreground")}>
+                si === cur.si ? "text-foreground" : "text-muted-foreground/60 group-hover:text-muted-foreground")}
+                style={{ width: 0, minWidth: "100%" }}>
                 {ok && <Check className="inline h-2.5 w-2.5 text-[#0ECB81] mr-0.5" />}
                 {s.label}
               </div>

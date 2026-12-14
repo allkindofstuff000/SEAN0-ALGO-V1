@@ -220,7 +220,7 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
       homework), keyed `POST /api/school/settings {hw_first, hw_free}`. Now (2026-12-11): rule OFF at the owner's request; `hw_free` = [4] (the owner's
       one-time pass for level 4, kept for when the rule goes back on).
     - **`open_extra` (2026-12-15):** levels opened out of order for testing (`POST /settings {open_extra}`, `[]` closes them).
-      Passing one does not raise `unlocked_upto` (levels before it stay locked). Now [90, 91, 92] at the owner's request.
+      Passing one does not raise `unlocked_upto` (levels before it stay locked). Now [15-25, 90, 91, 92]: 90-92 at the owner's request, 15-25 (2026-12-15) so the owner can try the Story / Case teaching styles now.
     - API: `/path` lessons carry `hw_needed`, plus a top-level `hw_missing`; `/lesson/{n}` and the `/state` path carry `hw_needed`.
     - Frontend: a "Homework first" bar on the lesson page, a card on the Level map and a note in Practice.
   - **Quiz sounds:** answers play Web Audio sounds (`sfx` in `lib/speech.ts`: right / wrong / combo / win). A "Sounds"
