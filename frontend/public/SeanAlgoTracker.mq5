@@ -8,21 +8,26 @@
 //|  1. Tools > Options > Expert Advisors > tick "Allow WebRequest"  |
 //|     and add https://seanalgo.tech                                |
 //|  2. Attach this EA to any one chart of the account you added.    |
-//|  3. Paste the Sync URL and Sync key shown in Trade Tracking.     |
+//|  3. Paste the Sync key shown in Trade Tracking into the inputs,  |
+//|     OR leave it empty and save the key as the file               |
+//|     SeanAlgoTracker.key in the MT5 Common Files folder           |
+//|     (...\MetaQuotes\Terminal\Common\Files).                      |
 //+------------------------------------------------------------------+
 #property copyright "SEAN ALGO"
-#property version   "1.01"
+#property version   "1.02"
 #property strict
 
 input string SyncUrl      = "https://seanalgo.tech/api/tracking/sync"; // Sync URL (from Trade Tracking)
-input string SyncKey      = "";   // Sync key (from Trade Tracking)
+input string SyncKey      = "";   // Sync key (empty = read the key file SeanAlgoTracker.key in Common Files)
 input int    IntervalSec  = 60;   // Sync every N seconds
 
 #define BATCH 1000
-#define EA_VERSION "1.01"
+#define EA_VERSION "1.02"
+#define KEY_FILE   "SeanAlgoTracker.key"
 
 datetime g_lastFullSync = 0;   // server time of last successful history push
 bool     g_blocked      = false; // wrong key / wrong account: stop until the inputs change
+string   g_key          = "";    // the sync key in use (input, or the key file)
 
 //--- helpers ---------------------------------------------------------
 string Esc(string s)
@@ -50,11 +55,28 @@ string Iso(datetime serverTime)
 
 string Num(double v, int digits = 5) { return DoubleToString(v, digits); }
 
+// The key file in the Common Files folder. Keeps only printable ASCII (the key is ASCII), so a BOM,
+// UTF-16 zeros, spaces or line breaks from any editor do not matter.
+string ReadKeyFile()
+{
+   int h = FileOpen(KEY_FILE, FILE_READ | FILE_BIN | FILE_COMMON | FILE_SHARE_READ);
+   if(h == INVALID_HANDLE) return "";
+   int size = (int)MathMin((double)FileSize(h), 4096.0);
+   uchar buf[];
+   ArrayResize(buf, size);
+   int n = (int)FileReadArray(h, buf, 0, size);
+   FileClose(h);
+   string s = "";
+   for(int i = 0; i < n; i++)
+      if(buf[i] > 32 && buf[i] < 127) s += CharToString(buf[i]);
+   return s;
+}
+
 bool Post(string body)
 {
    char data[]; char result[]; string resHeaders;
    StringToCharArray(body, data, 0, StringLen(body), CP_UTF8);
-   string headers = "Content-Type: application/json\r\nX-Sync-Key: " + SyncKey + "\r\n";
+   string headers = "Content-Type: application/json\r\nX-Sync-Key: " + g_key + "\r\n";
    ResetLastError();
    int code = WebRequest("POST", SyncUrl, headers, 15000, data, result, resHeaders);
    if(code == -1)
@@ -119,9 +141,9 @@ string Head()
 void Sync()
 {
    if(g_blocked) return;
-   if(SyncUrl == "" || SyncKey == "")
+   if(SyncUrl == "" || g_key == "")
    {
-      Print("SEAN ALGO Tracker: set SyncUrl and SyncKey in the EA inputs.");
+      Print("SEAN ALGO Tracker: no sync key. Paste it in the EA inputs, or save it as Common\\Files\\", KEY_FILE, ".");
       return;
    }
 
@@ -217,6 +239,14 @@ void Sync()
 int OnInit()
 {
    g_blocked = false;
+   g_key = SyncKey;
+   StringTrimLeft(g_key);
+   StringTrimRight(g_key);
+   if(g_key == "")
+   {
+      g_key = ReadKeyFile();
+      if(g_key != "") Print("SEAN ALGO Tracker: using the sync key from Common\\Files\\", KEY_FILE);
+   }
    EventSetTimer(MathMax(15, IntervalSec));
    Sync();
    return INIT_SUCCEEDED;
