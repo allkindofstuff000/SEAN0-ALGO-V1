@@ -235,8 +235,19 @@ def _passed() -> dict[str, dict[str, Any]]:
 
 
 def _unlocked_upto() -> int:
-    passed = [int(k) for k in _passed()]
+    # a level opened out of order for testing (open_extra) does not open the levels before it when passed
+    extra = _open_extra()
+    passed = [int(k) for k in _passed() if int(k) not in extra]
     return max(int(S.kv.get("unlock_upto", 1) or 1), (max(passed) + 1) if passed else 1)
+
+
+def _open_extra() -> set[int]:
+    """Levels the teacher opened out of order (kv open_extra, POST /settings), e.g. to test new levels."""
+    return {int(n) for n in (S.kv.get("open_extra") or [])}
+
+
+def _is_open(n: int, upto: int) -> bool:
+    return n <= upto or n in _open_extra()
 
 
 def _lesson_check_ids(n: int) -> list[str]:
@@ -291,7 +302,7 @@ def _allowed(q: dict[str, Any], upto: int, gate: int | None = None) -> bool:
     if not q.get("lesson"):
         return True
     n = int(q["lesson"])
-    if n > upto:
+    if not _is_open(n, upto):
         return False
     return not (gate is not None and n > gate and str(n) not in _passed() and n not in _hw_free())
 
@@ -515,6 +526,7 @@ class Unlock(BaseModel):
 class Settings(BaseModel):
     hw_first: bool | None = None
     hw_free: list[int] | None = None   # levels whose questions open without the earlier homework
+    open_extra: list[int] | None = None   # levels opened out of order (testing); [] closes them again
 
 
 class Reset(BaseModel):
@@ -602,7 +614,9 @@ def settings(req: Settings, request: Request) -> dict[str, Any]:
             _kv_set("hw_first", bool(req.hw_first))
         if req.hw_free is not None:
             _kv_set("hw_free", sorted({int(n) for n in req.hw_free if int(n) > 0}))
-        return {"ok": True, "hw_first": _hw_first_on(), "hw_free": sorted(_hw_free()),
+        if req.open_extra is not None:
+            _kv_set("open_extra", sorted({int(n) for n in req.open_extra if 0 < int(n) <= 1000}))
+        return {"ok": True, "hw_first": _hw_first_on(), "hw_free": sorted(_hw_free()), "open_extra": sorted(_open_extra()),
                 "hw_missing": _hw_missing(10 ** 9)}
 
 
@@ -771,8 +785,8 @@ def path() -> dict[str, Any]:
             st = stages.setdefault(L["stage"], {"stage": L["stage"], "title": L["stage_title"], "about": L["stage_about"],
                                                 "lessons": [], "passed": 0})
             pr = _lesson_progress(n)
-            status = "passed" if pr["passed"] else "open" if n <= upto else "locked"
-            if status == "open" and current is None:
+            status = "passed" if pr["passed"] else "open" if _is_open(n, upto) else "locked"
+            if status == "open" and current is None and n <= upto:
                 current = n
             st["passed"] += pr["passed"]
             st["lessons"].append({"lesson": n, "title": L["title"], "difficulty": L["difficulty"], "minutes": L["minutes"],
@@ -795,7 +809,7 @@ def lesson(n: int) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail="no such lesson")
         upto = _unlocked_upto()
         pr = _lesson_progress(n)
-        status = "passed" if pr["passed"] else "open" if n <= upto else "locked"
+        status = "passed" if pr["passed"] else "open" if _is_open(n, upto) else "locked"
         head = {k: L[k] for k in ("lesson", "stage", "stage_title", "title", "difficulty", "minutes", "goal")}
         if status == "locked":
             return {**head, "status": status, "progress": pr, "unlocked_upto": upto,
@@ -840,7 +854,7 @@ def next_questions(mode: str = "smart", lesson: int = 0, n: int = 1, exclude: st
         n = max(1, min(n, 20))
         upto, gate = _unlocked_upto(), _hw_gate()
         if check and lesson:
-            if lesson > upto:
+            if not _is_open(lesson, upto):
                 raise HTTPException(status_code=423, detail="lesson is locked")
             need = _hw_missing(lesson) if str(lesson) not in _passed() else []
             if need:
@@ -1407,7 +1421,7 @@ def voice_lesson(n: int):
         _db()
         if n not in S.lessons:
             raise HTTPException(status_code=404, detail="no such lesson")
-        if not _lesson_progress(n)["passed"] and n > _unlocked_upto():
+        if not _lesson_progress(n)["passed"] and not _is_open(n, _unlocked_upto()):
             raise HTTPException(status_code=423, detail="lesson locked")
     f = VOICE_DIR / "lessons" / f"L{n:03d}.json"
     if not f.exists():

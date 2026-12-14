@@ -356,7 +356,7 @@ function TaskCard({ i, t, mode, answer, result, solution, ticks, onAnswer, onTic
         <SpeakButton text={say} />
       </div>
       <div className="sq-question hw-q">{t.question}</div>
-      {t.chart && <LessonChart chart={t.chart} reveal={!work ? solution?.reveal ?? null : null} height={280} />}
+      {t.chart && <LessonChart chart={t.chart} reveal={!work ? solution?.reveal ?? null : null} height={560} />}
       {t.table && <DataTable table={t.table} />}
       {t.hint && work && (
         <div className="sq-hint">

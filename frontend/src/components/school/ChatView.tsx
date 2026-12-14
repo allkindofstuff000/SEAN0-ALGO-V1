@@ -489,7 +489,7 @@ function LiveItem({ m, busy, onAnswer, open, onWhy }: { m: Live; busy: boolean; 
           {q.lesson ? `Level ${q.lesson} · ` : ""}
           {q.question}
         </p>
-        {q.chart && <LessonChart chart={q.chart} reveal={result.reveal ?? null} height={220} />}
+        {q.chart && <LessonChart chart={q.chart} reveal={result.reveal ?? null} height={440} />}
         <p>{result.explain || "No explanation was given for this one."}</p>
       </Feedback>
     );
@@ -506,7 +506,7 @@ function LiveItem({ m, busy, onAnswer, open, onWhy }: { m: Live; busy: boolean; 
       </div>
 
       <p className="text-sm font-medium text-foreground leading-snug">{q.question}</p>
-      {q.chart && <LessonChart chart={q.chart} reveal={null} height={240} />}
+      {q.chart && <LessonChart chart={q.chart} reveal={null} height={480} />}
       {q.table && <DataTable table={q.table} />}
       {q.photo && <img className="sq-photo" src={photoUrl(q.photo)} alt="Chart for this question" />}
       {q.hint && (

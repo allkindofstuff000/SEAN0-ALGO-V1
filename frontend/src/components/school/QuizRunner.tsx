@@ -293,7 +293,7 @@ export function QuizRunner({ source, onBot, renderDone, empty, controls }: Props
 
         <h2 className="text-base font-semibold text-foreground leading-snug">{q.question}</h2>
 
-        {q.chart && <LessonChart chart={q.chart} reveal={result?.reveal ?? null} height={280} />}
+        {q.chart && <LessonChart chart={q.chart} reveal={result?.reveal ?? null} height={560} />}
         {q.table && <DataTable table={q.table} />}
         {q.photo && (
           <img

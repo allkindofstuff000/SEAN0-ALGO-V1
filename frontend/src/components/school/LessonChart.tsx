@@ -20,8 +20,11 @@ type Box = { left: number; top: number; width: number; height: number; text: str
 type Tag = { left: number; top: number; text: string; reveal: boolean };
 
 export function LessonChart({
-  chart, reveal, height = 300,
+  chart, reveal, height: wanted = 300,
 }: { chart: SchoolChart; reveal?: ChartDrawings | null; height?: number }) {
+  // big question charts (owner 2026-12-15: 2x taller = 2x longer candles); phones get a shorter one
+  const height = typeof window !== "undefined" && window.innerWidth < 640 && wanted > 340
+    ? Math.max(340, Math.round(wanted * 0.68)) : wanted;
   const wrap = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
