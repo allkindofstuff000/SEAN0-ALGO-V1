@@ -207,6 +207,16 @@ async def _cycle(fetcher: BtcFetcher, tg, state: dict, risk_pct: int, last_log: 
             state[key_day] = fired
             _save_state(state)
         elif s_ts == cur_l:
+            if nyorb.blocked_by_open_trade(day_bars, sigs, int(s["i"]), tp_r=TP_R):
+                # The day's first trade was still open on this bar (its stop is the far side of the range,
+                # so a reverse breakout usually stops it on this very bar). The backtest holds one trade at
+                # a time and skips this one, so live skips it too.
+                LOG.info("skip %s break @ %s: the first trade was still open on this bar (backtest skips it)",
+                         d, str(s_ts)[:16])
+                fired.append(d)
+                state[key_day] = fired
+                _save_state(state)
+                continue
             direction = d
             break
 

@@ -95,6 +95,42 @@ def breakout_signals(bars: pd.DataFrame, tp_r: float = TP_R, minutes: int = RANG
     return out
 
 
+def blocked_by_open_trade(bars: pd.DataFrame, signals: list[dict[str, Any]], i: int, tp_r: float = TP_R,
+                          cost: float = COST) -> bool:
+    """True when the backtest would SKIP the signal at bar `i` because an earlier signal's trade is still
+    open on that bar (simulate(): one position at a time, `i <= busy_until`). The live bot uses this so it
+    never takes the reverse breakout the backtest skips (owner's choice 2026-12-14). `bars` and the
+    signals' `i` are the same frame breakout_signals() was given (positional)."""
+    df = bars.reset_index(drop=True)
+    o = df["open"].to_numpy(); h = df["high"].to_numpy(); lo = df["low"].to_numpy()
+    busy_until = -1
+    for s in sorted(signals, key=lambda x: x["i"]):
+        si = int(s["i"])
+        if si >= i:
+            break
+        if si <= busy_until or si + 1 >= len(df):
+            continue
+        d = s["dir"]
+        entry = float(o[si + 1])
+        half = entry * cost / 2
+        entry = entry + half if d == "BUY" else entry - half
+        sl = float(s["sl"])
+        risk = (entry - sl) if d == "BUY" else (sl - entry)
+        if risk <= 0:
+            continue
+        tp = entry + tp_r * risk if d == "BUY" else entry - tp_r * risk
+        last = min(len(df) - 1, int(s["exit_by"]))
+        exit_j = None
+        for j in range(si + 1, last + 1):
+            hit_sl = (lo[j] <= sl) if d == "BUY" else (h[j] >= sl)
+            hit_tp = (h[j] >= tp) if d == "BUY" else (lo[j] <= tp)
+            if hit_sl or hit_tp:
+                exit_j = j
+                break
+        busy_until = last if exit_j is None else exit_j
+    return i <= busy_until
+
+
 def simulate(bars: pd.DataFrame, signals: list[dict[str, Any]], tp_r: float = TP_R, cost: float = COST,
              starting_balance: float = 10_000.0, risk_per_trade: float = 0.02) -> tuple[pd.DataFrame, dict[str, Any], list[dict[str, Any]]]:
     """Entry at the next bar's open (+ half the cost), stop-first on straddles, flat at

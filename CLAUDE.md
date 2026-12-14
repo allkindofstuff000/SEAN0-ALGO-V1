@@ -443,11 +443,14 @@ $//'` before tarring; ship `core/__init__.py` so staged imports work; run import
 - **Ops:** backup.sh adds school.db / tracking.db (sqlite online copies), state_plans / state_autotrade / dash_auth,
   journals, school_photos, tracking-mt5 unit, nginx domain site (NOT tracking_secret.key, on purpose). tracking-mt5 has
   OnFailure alert + logrotate.
-- **Open, owner's call:** live RSI EMA (gold + crypto) and VWAP+ST signals have NO time exit, but their backtests close
-  after 12 M5 bars (1 h) and hold one trade at a time (live: 7-35% of closed signals ran past 65 min). NYORB live takes the
-  2nd (reverse) breakout the backtest skips. PC auto trader: no floor on the live stop distance; `handled` saved only at
-  cycle end (crash right after an order could re-place it). Gold loss-streak guard is never fed. :8080 still shows the
-  MT5 balance (kept by the owner's choice). Restarting signal-resolver re-sends the daily check message.
+- **Owner's choices (same day):** NYORB live now SKIPS the reverse breakout while the first trade is open
+  (`engine.blocked_by_open_trade`, = simulate()'s one-position rule; matched the backtest on 203/203 ETH signals Jun-Dec).
+  Auto trader **v2.38** (owner restarts it): refuses an order when the live stop distance is under `min_stop_frac` (0.5) of
+  the signal's or under 3 x spread; saves `handled` before ordering (no double order after a crash). Live RSI EMA / VWAP+ST
+  have NO time exit while their backtests close after 12 M5 bars and hold one trade: owner chose "re-test without the
+  limit" first (`research/hold_test/run.py`: A 12 bars / B no exit / C no exit + overlapping = live), no live change.
+- **Still open:** gold loss-streak guard is never fed. :8080 still shows the MT5 balance (kept by the owner's choice).
+  Restarting signal-resolver re-sends the daily check message.
 
 ## Production VPS
 - Host `179.66.144.239` (Ubuntu 26.04, hostname `srv2158723`, root). **Moved here 2026-11-14**: the old

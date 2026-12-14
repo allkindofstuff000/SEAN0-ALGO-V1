@@ -14,7 +14,8 @@ What it does, every few seconds:
 
 Every order: the signal's exact stop and target. The lot size is worked out so that hitting the
 stop loses the chosen risk. No limit on open trades. SOL goes to Bybit (bybit_broker.py). Skipped if
-price already ran too far (reward under min_rr x risk) or the smallest lot risks too much.
+price already ran too far (reward under min_rr x risk), price ran most of the way to the stop
+(under min_stop_frac of the signal's stop distance, or under 3 x the spread) or the smallest lot risks too much.
 Settings and keys: autotrader.local.json (private, never committed).
 """
 import datetime as dt
@@ -36,7 +37,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.37"
+VERSION = "2.38"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -326,6 +327,20 @@ def plan(sig, risk_usd):
     p = {"tag": tag, "sym": sym, "buy": buy, "type": otype, "price": round(price, s.digits), "sl": round(sl, s.digits),
          "tp": round(tp, s.digits), "lots": lots, "risk_usd": lots * loss_per_lot,
          "reward_usd": abs(mt5.order_calc_profit(otype, sym, lots, price, tp) or 0), "rr": reward_d / risk_d, "fill": filling(s)}
+    # v2.38: price ran most of the way to the stop since the signal. The lot size then balloons, and the
+    # spread / slippage at the stop costs far more than the chosen risk. Refuse below min_stop_frac (0.5)
+    # of the signal's own stop distance, or a stop under 3 x the spread. "min_stop_frac": 0 turns it off.
+    frac = float(CFG.get("min_stop_frac", 0.5) or 0)
+    try:
+        sig_risk = abs(float(sig.get("entry_price")) - sl)
+    except (TypeError, ValueError):
+        sig_risk = 0.0
+    spread = max(0.0, float(t.ask or 0) - float(t.bid or 0))
+    if frac > 0 and sig_risk > 0 and risk_d < frac * sig_risk:
+        return p, (f"price ran too close to the stop: only {risk_d:.{s.digits}f} left of the signal's "
+                   f"{sig_risk:.{s.digits}f} (under {frac:.0%})")
+    if frac > 0 and spread > 0 and risk_d < 3 * spread:
+        return p, f"the stop is only {risk_d / spread:.1f} x the spread away"
     if p["risk_usd"] > risk_usd * CFG["min_lot_overshoot"]:
         return p, f"the smallest lot ({s.volume_min:g}) already risks {p['risk_usd']:.2f} USD, more than your {risk_usd:g} USD"
     if CFG.get("min_rr", 0) > 0 and p["rr"] < CFG["min_rr"]:
@@ -1709,6 +1724,7 @@ def main():
                 if sid in st["handled"]:
                     continue
                 st["handled"] = (st["handled"] + [sid])[-400:]
+                save_state(st)      # v2.38: on disk BEFORE any order, so a crash / restart can never order it twice
                 sent = parse_ts(sig.get("sent_at"))
                 if sent is None or (now() - sent).total_seconds() > CFG["auto_signal_max_age_seconds"]:
                     continue
