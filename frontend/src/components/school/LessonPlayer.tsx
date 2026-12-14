@@ -307,7 +307,7 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, onDone, active = 
             </div>
           </div>
 
-          <div ref={panel} className="relative p-5 md:p-7 space-y-4 md:max-h-[600px] overflow-y-auto">
+          <div ref={panel} className="relative p-5 md:p-7 space-y-4 md:max-h-[860px] overflow-y-auto">
             <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#F7A600]/80">
               World {worldOf(L.lesson)} · {w?.name} · Level {L.lesson}
             </div>
@@ -476,7 +476,7 @@ function SceneView({ L, scene, upto, word, live, finished, onJump, onStartCheck,
         if (scene.kind === "example" && L.example && (L.example.chart || L.example.table)) {
           nodes.push(
             <div key="chart" className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
-              {L.example.chart && <LessonChart chart={L.example.chart} height={260} />}
+              {L.example.chart && <LessonChart chart={L.example.chart} height={520} />}
               {L.example.table && <DataTable table={L.example.table} />}
             </div>,
           );

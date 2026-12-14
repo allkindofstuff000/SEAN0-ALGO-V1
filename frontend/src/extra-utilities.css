@@ -1882,4 +1882,5 @@
 .text-\[14\.5px\] { font-size: 14.5px; }
 @media (width >= 48rem) {
   .md\:max-h-\[600px\] { max-height: 600px; }
+  .md\:max-h-\[860px\] { max-height: 860px; }
 }

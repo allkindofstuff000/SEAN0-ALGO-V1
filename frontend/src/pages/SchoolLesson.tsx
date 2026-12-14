@@ -481,7 +481,7 @@ function ReadView({ L, done, onDone }: { L: LessonContent; done: boolean; onDone
           {L.example.text && <RichText text={L.example.text} />}
           {(L.example.chart || L.example.table) && (
             <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
-              {L.example.chart && <LessonChart chart={L.example.chart} height={340} />}
+              {L.example.chart && <LessonChart chart={L.example.chart} height={680} />}
               {L.example.table && <DataTable table={L.example.table} />}
             </div>
           )}

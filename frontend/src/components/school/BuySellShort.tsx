@@ -371,7 +371,7 @@ export function BuySellShort({
         </div>
 
         <div className="bs-stage">
-            <ReplayChart chart={chart} view={view} height={300} />
+            <ReplayChart chart={chart} view={view} height={typeof window !== "undefined" && window.innerWidth < 640 ? 400 : 600} />
             {phase === "ask" && left > 0 && left <= 30 && <div key={secs} className="bs-count">{secs}</div>}
             {phase === "ask" && left <= 0 && <div className="bs-count is-time">TIME!</div>}
             {phase === "stamp" && res && (
