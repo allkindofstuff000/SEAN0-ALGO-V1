@@ -31,7 +31,7 @@ from dotenv import load_dotenv
 from core.data_fetcher import DataFetcher
 from core.heartbeat import beat as _heartbeat
 from core.heartbeat import read_all as _read_heartbeats
-from core.market_calendar import gold_market_state, gold_open_hours_between, is_gold_open
+from core.market_calendar import gold_add_open_hours, gold_market_state, gold_open_hours_between, is_gold_open
 
 try:
     from core.indicator_engine import IndicatorEngine
@@ -553,7 +553,12 @@ def _resolve_one(sig: dict, df: pd.DataFrame) -> tuple[str, float, str] | None:
     except (TypeError, ValueError):
         hold_h = 0.0
     if hold_h > 0:
-        hold_until = ref + pd.Timedelta(hours=hold_h)
+        if str(sig.get("symbol") or "").upper().startswith("XAU"):
+            # gold: count MARKET hours (the SMC backtest holds 288 M5 bars), so a Friday fill is not
+            # time-exited at the Sunday reopen at Friday's close
+            hold_until = pd.Timestamp(gold_add_open_hours(ref.to_pydatetime(), hold_h))
+        else:
+            hold_until = ref + pd.Timedelta(hours=hold_h)
 
     # Optional time exit: strategies that must be flat at a fixed time (NY range
     # breakout -> 21:00 UTC) store `flat_at_utc`; the position is closed at the close

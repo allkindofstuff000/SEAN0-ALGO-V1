@@ -98,9 +98,12 @@ export function TradingSessions() {
   const dhakaOffset = tzOffsetMin(DISPLAY_TZ, now);
   const utcMin = now.getUTCHours() * 60 + now.getUTCMinutes();
   const nowMin = mod(utcMin + dhakaOffset, 1440); // Dhaka minute-of-day
-  const dow = now.getUTCDay();
-  const weekend =
-    (dow === 5 && utcMin >= 22 * 60) || dow === 6 || (dow === 0 && utcMin < 22 * 60);
+  // FX / gold week: closed from Friday 17:00 to Sunday 17:00 New York time (22:00 UTC in winter,
+  // 21:00 UTC in summer), so work it out in New York time
+  const nyAt = new Date(now.getTime() + tzOffsetMin("America/New_York", now) * 60000);
+  const nyDow = nyAt.getUTCDay();
+  const nyMin = nyAt.getUTCHours() * 60 + nyAt.getUTCMinutes();
+  const weekend = (nyDow === 5 && nyMin >= 17 * 60) || nyDow === 6 || (nyDow === 0 && nyMin < 17 * 60);
   const minuteKey = Math.floor(now.getTime() / 60000);
 
   const rows = useMemo(

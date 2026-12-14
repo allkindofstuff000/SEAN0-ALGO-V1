@@ -231,8 +231,10 @@ const dhakaFmt = (opts: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dhaka", hour12: false, ...opts });
 
 function axisTicks(win: CurveWindow, t0: number, t1: number) {
-  if (win === "today") return ["00:00", "06:00", "12:00", "18:00", "Now"];
-  const f = win === "7d" ? dhakaFmt({ weekday: "short" }) : dhakaFmt({ day: "2-digit", month: "short" });
+  // labels at the real times of the axis (it runs from Dhaka midnight to now, so fixed
+  // 00/06/12/18 labels were in the wrong places)
+  const f = win === "today" ? dhakaFmt({ hour: "2-digit", minute: "2-digit" })
+    : win === "7d" ? dhakaFmt({ weekday: "short" }) : dhakaFmt({ day: "2-digit", month: "short" });
   const n = win === "7d" ? 7 : 5;
   return Array.from({ length: n }, (_, i) => (i === n - 1 ? "Now" : f.format(new Date(t0 + ((t1 - t0) * i) / (n - 1)))));
 }

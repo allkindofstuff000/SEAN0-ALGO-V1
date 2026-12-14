@@ -235,7 +235,7 @@ export function BuySellShort({
     if (story.length) {
       setStep(0);
       setPhase("story");
-    } else setPhase("play");
+    } else setPhase(next?.length ? "play" : "done");   // nothing to replay: don't hang in "play"
   };
   const skip = () => {
     sp.current?.stop();

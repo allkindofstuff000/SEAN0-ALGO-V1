@@ -42,7 +42,7 @@ export default function LiveBot() {
   const { data: auto } = useAutotradeAll();
   const { data: mw, isLoading: mwLoading } = useMarketWatch();
   const botControl = useBotControl();
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const [ask, setAsk] = useState<Ask | null>(null);
   const [pausing, setPausing] = useState(false);
   const [win, setWin] = useState<CurveWindow>("today");
@@ -75,17 +75,22 @@ export default function LiveBot() {
   const placer = auto?.placer;
 
 
-  const control = (bot: BotDef, action: "START" | "STOP") => {
-    setPending(bot.tag);
-    botControl.mutate(
-      { strategy: bot.id, action },
-      {
-        onSuccess: (r) =>
-          toast({ title: `${bot.name} ${action === "START" ? "started" : "stopped"}`, description: (r as { message?: string }).message || "" }),
-        onError: (e) => toast({ title: `Could not ${action === "START" ? "start" : "stop"} ${bot.name}`, description: String((e as Error).message || e), variant: "destructive" }),
-        onSettled: () => setPending(null),
-      }
-    );
+  // one pending flag per bot (mutate's own callbacks only fire for the latest call, so two bots
+  // started close together would clear each other's spinner)
+  const control = async (bot: BotDef, action: "START" | "STOP") => {
+    setPending((p) => new Set(p).add(bot.tag));
+    try {
+      const r = await botControl.mutateAsync({ strategy: bot.id, action });
+      toast({ title: `${bot.name} ${action === "START" ? "started" : "stopped"}`, description: (r as { message?: string }).message || "" });
+    } catch (e) {
+      toast({ title: `Could not ${action === "START" ? "start" : "stop"} ${bot.name}`, description: String((e as Error).message || e), variant: "destructive" });
+    } finally {
+      setPending((p) => {
+        const n = new Set(p);
+        n.delete(bot.tag);
+        return n;
+      });
+    }
   };
 
   const pauseAll = async () => {
@@ -203,7 +208,7 @@ export default function LiveBot() {
                         const stalled = isOn && (health?.bot_stalled ?? []).some((x) => x.includes(bot.beat));
                         const s = perBot.get(bot.tag)!;
                         const sw = bot.auto ? autoByKey.get(bot.auto) : undefined;
-                        const busy = pending === bot.tag;
+                        const busy = pending.has(bot.tag);
                         const up = uptimeFrom(st?.startedAt);
                         const dot = !isOn ? "rgba(255,255,255,0.25)" : stalled ? "#F7A600" : UP;
                         return (

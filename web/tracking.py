@@ -62,6 +62,8 @@ def _db() -> sqlite3.Connection:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=NORMAL")
         db.execute("PRAGMA busy_timeout=10000")   # the web server and the MT5 worker share the file
+        # Deleted rows / wiped passwords are overwritten with zeros, not just unlinked.
+        db.execute("PRAGMA secure_delete=ON")
         db.executescript("""
             CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, broker TEXT,
                 login TEXT NOT NULL, server TEXT NOT NULL, currency TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE,
@@ -81,6 +83,15 @@ def _db() -> sqlite3.Connection:
                 db.execute(f"ALTER TABLE accounts ADD COLUMN {name} {decl}")
         _DB = db
     return _DB
+
+
+def scrub(db: sqlite3.Connection) -> None:
+    """Fold the write-ahead log into the file and empty it, so a replaced or wiped password does not
+    linger in tracking.db-wal (secure_delete already zeroes it in the main file)."""
+    try:
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    except sqlite3.Error:
+        pass
 
 
 class _tx:
@@ -238,6 +249,7 @@ def set_password(account_id: int, req: NewPassword, request: Request) -> dict[st
         if db.execute("UPDATE accounts SET mode='password', secret=?, sync_error=NULL, sync_hold=0, sync_requested_at=? "
                       "WHERE id=?", (secret, now, account_id)).rowcount == 0:
             raise HTTPException(status_code=404, detail="No such account.")
+        scrub(db)                                       # the old password must not stay in the log
         row = db.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
         n = db.execute("SELECT COUNT(*) FROM deals WHERE account_id=? AND kind='trade'", (account_id,)).fetchone()[0]
         return {"account": _account_view(row, {account_id: n})}
@@ -280,6 +292,7 @@ def delete_account(account_id: int, request: Request) -> dict[str, Any]:
         with _tx(db):
             n = db.execute("DELETE FROM accounts WHERE id=?", (account_id,)).rowcount
             d = db.execute("DELETE FROM deals WHERE account_id=?", (account_id,)).rowcount
+        scrub(db)
     if not n:
         raise HTTPException(status_code=404, detail="No such account.")
     return {"ok": True, "deleted_deals": d}

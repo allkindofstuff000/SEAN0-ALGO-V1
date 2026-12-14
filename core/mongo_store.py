@@ -560,12 +560,21 @@ def flush_pending_signals(max_items: int = 100) -> int:
                 path.unlink(missing_ok=True)
                 continue
             stop = False
+            bad: list[str] = []
             for n, ln in enumerate(lines):
                 if stop or n >= max_items:
                     kept.append(ln)
                     continue
                 try:
                     kw = _json.loads(ln)
+                    if not isinstance(kw, dict):
+                        raise ValueError("not a signal object")
+                except ValueError as exc:
+                    # e.g. a line cut off by a crash: keep it aside, never let it block the signals after it
+                    LOGGER.error("[MONGO] unreadable queued signal moved to %s.bad: %s", path.name, exc)
+                    bad.append(ln)
+                    continue
+                try:
                     kw.pop("_queued_at", None)
                     if save_live_signal(**kw) is not None:
                         saved += 1
@@ -574,6 +583,12 @@ def flush_pending_signals(max_items: int = 100) -> int:
                     LOGGER.error("[MONGO] pending signal replay failed: %s", exc)
                 kept.append(ln)
                 stop = True   # Mongo still unavailable — keep the rest for next cycle
+            if bad:
+                try:
+                    with path.with_name(path.name + ".bad").open("a", encoding="utf-8") as fh:
+                        fh.write("\n".join(bad) + "\n")
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.error("[MONGO] could not keep the bad queue lines: %s", exc)
             try:
                 if kept:
                     tmp = path.with_name(path.name + ".tmp")

@@ -1,7 +1,8 @@
 // Trade Tracking stats (copied from the owner's Replit mock-up, 2026-12-14).
 import type { TrackingDashboard, TrackedTrade } from "@/lib/api";
 
-export const netOf = (t: TrackedTrade) => t.profit + t.commission + t.swap;
+// rounded to cents: 0.3 - 0.1 - 0.2 is -2.8e-17 in floating point, which would count a breakeven trade as a loss
+export const netOf = (t: TrackedTrade) => Math.round((t.profit + t.commission + t.swap) * 100) / 100;
 
 /** yyyy-mm-dd in the viewer's local time zone. */
 export function dayKey(d: Date) {
@@ -133,7 +134,9 @@ export function computeStats(data: TrackingDashboard): TrackingStats {
   const recoveryFactor = maxDd > 0 ? netPnl / maxDd : null;
 
   // Score (0–100 per axis)
-  const equityBase = Math.max(1, data.startingBalance + peak);
+  // money in the account: in the All range startingBalance is 0 and the deposits are cash flows
+  const netDeposits = data.cashFlows.reduce((s, f) => s + f.amount, 0);
+  const equityBase = Math.max(1, data.startingBalance + Math.max(0, netDeposits) + peak);
   const bestDay = Math.max(0, ...days.map((d) => d.pnl));
   const posDays = days.filter((d) => d.pnl > 0).reduce((s, d) => s + d.pnl, 0);
   const has = trades.length > 0;

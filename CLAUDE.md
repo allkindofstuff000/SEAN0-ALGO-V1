@@ -424,6 +424,31 @@ $//'` before tarring; ship `core/__init__.py` so staged imports work; run import
   - The MT5 auto trader's urllib does not ask for gzip (about 550 MB a day; needs a PC restart of the program).
   - `/signals` has no `strategy=` filter.
 
+## Audit pass (2026-12-14, 5 read-only agents; fixed + deployed)
+- **Security:** `PATCH /signals/{id}/outcome` needs `X-Placer-Key` (it was open: anyone could fake a result that the resolver
+  posts to Telegram). FastAPI docs / openapi off. Auto trade PIN: 5 wrong tries per IP + 40 for everyone per 15 min (was one
+  shared counter = anyone could lock the owner out). Login counts the try before the 600k-round hash, max 2 hashes at once.
+- **Trade Tracking:** `PRAGMA secure_delete=ON` + `scrub()` (WAL checkpoint TRUNCATE) after a password is replaced / wiped / an
+  account deleted (old encrypted passwords sat in tracking.db-wal; scrubbed + VACUUMed once). Worker updates use `AND secret=?`
+  (a run can't wipe a password saved meanwhile); a crash in one account waits 10 min. EA **v1.03**: waits for connected +
+  login > 0, full history push at start / after a disconnect / every hour (deals that arrive late are no longer missed),
+  control characters in comments become spaces, a new key file unblocks a blocked EA. Stats: net rounded to cents;
+  drawdown score base includes deposits. Partial closes still count as separate trades (no position id stored).
+- **Bots:** `gold_add_open_hours` never returns a closed-market minute (MACD time exit at 22:00 UTC = break -> 21:55).
+  Gold SMC limit life and the resolver's gold `hold_h` use market hours (like the backtest's bars). A corrupt line in a
+  Mongo retry queue goes to `<queue>.bad` instead of blocking the rest.
+- **Web:** crypto candle cache key uses the clamped count; `/api/open-trades` matches NAS100=USTECm / USOIL by asset.
+- **Dashboard:** SEAN Chat answer race, Practice stale replies, menu keys, Buy-or-Sell replay hang, Live Bot spinners per
+  bot, "Today" curve labels, weekend in New York time.
+- **Ops:** backup.sh adds school.db / tracking.db (sqlite online copies), state_plans / state_autotrade / dash_auth,
+  journals, school_photos, tracking-mt5 unit, nginx domain site (NOT tracking_secret.key, on purpose). tracking-mt5 has
+  OnFailure alert + logrotate.
+- **Open, owner's call:** live RSI EMA (gold + crypto) and VWAP+ST signals have NO time exit, but their backtests close
+  after 12 M5 bars (1 h) and hold one trade at a time (live: 7-35% of closed signals ran past 65 min). NYORB live takes the
+  2nd (reverse) breakout the backtest skips. PC auto trader: no floor on the live stop distance; `handled` saved only at
+  cycle end (crash right after an order could re-place it). Gold loss-streak guard is never fed. :8080 still shows the
+  MT5 balance (kept by the owner's choice). Restarting signal-resolver re-sends the daily check message.
+
 ## Production VPS
 - Host `179.66.144.239` (Ubuntu 26.04, hostname `srv2158723`, root). **Moved here 2026-11-14**: the old
   VPS `45.132.242.134` was suspended and is gone (no off-box backup existed, so the Mongo history

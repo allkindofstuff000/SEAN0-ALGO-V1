@@ -132,4 +132,9 @@ def gold_add_open_hours(start: Any, hours: float, step_minutes: int = 5) -> dt.d
             need -= step.total_seconds()
         t += step
         guard += 1
+    # The end of the last counted slot can be the first minute of the daily break or the weekend
+    # (e.g. 22:00 UTC). Nobody can close a trade then (the PC auto trader retried until the reopen),
+    # so use the start of that last open slot instead: 5 minutes early, while gold still trades.
+    if not is_gold_open(t) and is_gold_open(t - step):
+        t -= step
     return t

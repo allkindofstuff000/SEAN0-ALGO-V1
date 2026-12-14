@@ -295,8 +295,10 @@ def sync_one(r: Any) -> None:
         password = T.decrypt_secret(r["secret"])
     except Exception:  # noqa: BLE001
         with T._LOCK:
-            T._db().execute("UPDATE accounts SET secret=NULL, sync_error=?, sync_hold=1, sync_tried_at=? WHERE id=?",
-                            ("The saved password could not be read. Enter it again.", T._now_iso(), r["id"]))
+            T._db().execute("UPDATE accounts SET secret=NULL, sync_error=?, sync_hold=1, sync_tried_at=? "
+                            "WHERE id=? AND secret=?",
+                            ("The saved password could not be read. Enter it again.", T._now_iso(), r["id"], r["secret"]))
+            T.scrub(T._db())
         return
     since = max(0, int(_epoch(r["last_sync_at"]) - 3 * 86400)) if r["last_sync_at"] else 0
     t0 = time.time()
@@ -319,17 +321,30 @@ def sync_one(r: Any) -> None:
             LOG.info("account %s (%s) synced: %d rows, %d positions, history %s, %.0fs", r["id"], r["login"], stored,
                      len(res.get("positions") or []), res.get("history_total"), time.time() - t0)
         elif res.get("code") == -200:
-            db.execute("UPDATE accounts SET secret=NULL, sync_hold=1, sync_tried_at=?, sync_error=? WHERE id=?", (
+            # "AND secret=?": only wipe the password this run used. If the owner saved a new one while
+            # the terminal was running, that one is kept and tried on the next pass.
+            db.execute("UPDATE accounts SET secret=NULL, sync_hold=1, sync_tried_at=?, sync_error=? "
+                       "WHERE id=? AND secret=?", (
                 now, "That is the MAIN (trading) password, so it was deleted at once. For safety only the INVESTOR "
                      "(read-only) password is accepted. In MT5: right-click the account in Navigator > Change password "
-                     "> Change investor (read only) password.", r["id"]))
+                     "> Change investor (read only) password.", r["id"], r["secret"]))
+            T.scrub(db)
             LOG.warning("account %s (%s): main password refused and wiped", r["id"], r["login"])
         else:
             text, hold = _friendly(res)
-            db.execute("UPDATE accounts SET sync_error=?, sync_hold=?, sync_tried_at=? WHERE id=?",
-                       (text, 1 if hold else 0, now, r["id"]))
+            db.execute("UPDATE accounts SET sync_error=?, sync_hold=?, sync_tried_at=? WHERE id=? AND secret=?",
+                       (text, 1 if hold else 0, now, r["id"], r["secret"]))
             LOG.warning("account %s (%s): %s (code %s, %.0fs)", r["id"], r["login"], res.get("error"), res.get("code"),
                         time.time() - t0)
+
+
+def _safe_due() -> list[Any]:
+    try:
+        return due_accounts()
+    except Exception:  # noqa: BLE001
+        LOG.exception("could not read the accounts")
+        time.sleep(30)
+        return []
 
 
 def main() -> None:
@@ -338,13 +353,20 @@ def main() -> None:
         sys.exit("run as root (it starts MT5 as the user seanmt5)")
     LOG.info("tracking-mt5 worker started (every %ss)", INTERVAL_S)
     while True:
-        try:
-            for r in due_accounts():
+        for r in _safe_due():
+            try:
                 sync_one(r)
-        except Exception:  # noqa: BLE001
-            LOG.exception("cycle failed")
-            _kill_terminal()
-            time.sleep(30)
+            except Exception:  # noqa: BLE001
+                LOG.exception("account %s: sync failed", r["id"])
+                _kill_terminal()
+                try:                                    # don't retry every few seconds: wait the normal 10 min
+                    with T._LOCK:
+                        T._db().execute("UPDATE accounts SET sync_tried_at=?, sync_error=COALESCE(sync_error, ?) "
+                                        "WHERE id=?", (T._now_iso(), "Could not sync yet (server error). The server "
+                                                       "tries again in 10 minutes.", r["id"]))
+                except Exception:  # noqa: BLE001
+                    LOG.exception("could not record the failure")
+                time.sleep(30)
         time.sleep(TICK_S)
 
 

@@ -49,6 +49,7 @@ router = APIRouter()
 _lock = threading.Lock()
 _cache: dict = {"mtime": None, "data": None}
 _fails: dict[str, list[float]] = {}
+_HASH_SLOTS = asyncio.Semaphore(2)   # concurrent password hashes (600k rounds each)
 
 
 # ── credentials file ─────────────────────────────────────────────────────────
@@ -184,8 +185,13 @@ async def auth_login(request: Request):
     user, password = form.get("username", ""), form.get("password", "")
     if not user or not password or len(password) > 512:
         return back(1)
-    if not await asyncio.to_thread(_password_ok, c, user, password):
-        _add_fail(ip)
+    # Count the try BEFORE the slow hash, so a burst of parallel logins from one IP can't all
+    # pass the limit check; a right password clears the IP's record below. Only two hashes run
+    # at once, so a flood can't fill the worker pool the chart streams use.
+    _add_fail(ip)
+    async with _HASH_SLOTS:
+        ok = await asyncio.to_thread(_password_ok, c, user, password)
+    if not ok:
         return back(2 if _too_many(ip) else 1)
 
     with _lock:

@@ -355,7 +355,8 @@ class SmartGZipMiddleware:
 
 
 # ── App ───────────────────────────────────────────────────────────────────────
-app = FastAPI(title="SEAN0-ALGO Dashboard API", docs_url="/api/docs")
+# No public API docs: the :8080 port is open, and the schema listed every endpoint.
+app = FastAPI(title="SEAN0-ALGO Dashboard API", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -883,8 +884,13 @@ class OutcomeRequest(BaseModel):
 
 
 @app.patch("/signals/{signal_id}/outcome")
-def mark_signal_outcome(signal_id: str, req: OutcomeRequest) -> dict[str, Any]:
-    """Mark a live signal as WIN / LOSS / BREAKEVEN."""
+def mark_signal_outcome(signal_id: str, req: OutcomeRequest, request: Request) -> dict[str, Any]:
+    """Mark a live signal as WIN / LOSS / BREAKEVEN by hand. Needs the placer key: an open
+    endpoint let anyone fake a result (which the resolver then posts to Telegram)."""
+    key = os.getenv("AUTOTRADE_PLACER_KEY", "").strip()
+    given = (request.headers.get("x-placer-key") or "").strip()
+    if not key or not _hmac.compare_digest(given.encode(), key.encode()):
+        raise HTTPException(status_code=403, detail="bad placer key")
     valid = {"WIN", "LOSS", "BREAKEVEN"}
     outcome = req.outcome.strip().upper()
     if outcome not in valid:
@@ -1491,6 +1497,9 @@ def _crypto_candles_payload(key: str, timeframe: str, count: int, *, live_last: 
 
 
 def _crypto_candles_cached(key: str, timeframe: str, count: int, *, live_last: bool = True) -> dict[str, Any]:
+    # Clamp BEFORE building the cache key: a raw ?count= in the key let every new value add a
+    # cache entry (and a lock) that is never removed.
+    count = min(max(int(count), 10), 1500)
     return _crypto_cached(("candles", key, timeframe.upper(), int(count), bool(live_last)), _CRYPTO_CANDLES_TTL_S,
                           lambda: _crypto_candles_payload(key, timeframe, count, live_last=live_last))
 
@@ -1952,7 +1961,7 @@ import hmac as _hmac  # noqa: E402
 
 _AUTOTRADE_FILE = Path(__file__).resolve().parent.parent / "state_autotrade.json"
 _AUTOTRADE_LOCK = threading.Lock()
-_AUTOTRADE_FAILS: list[float] = []
+_AUTOTRADE_FAILS: dict[str, list[float]] = {}   # wrong PINs per client IP (nginx X-Real-IP)
 _AUTOTRADE_STRATEGIES = {
     "rsi-ema": "Gold RSI EMA", "vwap-st": "Gold VWAP+ST", "macd-gold": "Gold MACD",
     "rsi-btc": "BTC RSI EMA", "rsi-eth": "ETH RSI EMA", "rsi-sol": "SOL RSI EMA", "nyorb-eth": "ETH NY Open Range",
@@ -2023,17 +2032,26 @@ def _autotrade_check(strategy: str) -> None:
         raise HTTPException(status_code=404, detail=f"no auto trading for {strategy}")
 
 
-def _autotrade_require_pin(pin: str | None) -> None:
+def _autotrade_require_pin(pin: str | None, ip: str = "?") -> None:
+    """5 wrong PINs per IP in 15 min, plus a 40-try cap for everyone (stops a spread-out guess
+    run). A shared counter alone let anyone lock the owner out with 5 wrong tries."""
     want = os.getenv("AUTOTRADE_PIN", "").strip()
     now = time.time()
-    _AUTOTRADE_FAILS[:] = [t for t in _AUTOTRADE_FAILS if now - t < 900]
-    if len(_AUTOTRADE_FAILS) >= 5:
+    with _AUTOTRADE_LOCK:
+        for k in list(_AUTOTRADE_FAILS):
+            _AUTOTRADE_FAILS[k] = [t for t in _AUTOTRADE_FAILS[k] if now - t < 900]
+            if not _AUTOTRADE_FAILS[k]:
+                del _AUTOTRADE_FAILS[k]
+        mine = len(_AUTOTRADE_FAILS.get(ip, []))
+        everyone = sum(len(v) for v in _AUTOTRADE_FAILS.values())
+    if mine >= 5 or everyone >= 40:
         raise HTTPException(status_code=429, detail="Too many wrong PINs. Try again in 15 minutes.")
     if not want:
         raise HTTPException(status_code=403, detail="Auto trading PIN is not set on the server.")
     if not _hmac.compare_digest((pin or "").strip().encode(), want.encode()):
-        _AUTOTRADE_FAILS.append(now)
-        LOGGER.warning("[AUTOTRADE] wrong PIN")
+        with _AUTOTRADE_LOCK:
+            _AUTOTRADE_FAILS.setdefault(ip, []).append(now)
+        LOGGER.warning("[AUTOTRADE] wrong PIN from %s", ip)
         raise HTTPException(status_code=403, detail="Wrong PIN.")
 
 
@@ -2050,14 +2068,15 @@ def api_autotrade_get(strategy: str) -> dict[str, Any]:
 
 
 @app.post("/api/autotrade/{strategy}", tags=["autotrade"])
-def api_autotrade_set(strategy: str, req: AutotradeSwitch) -> dict[str, Any]:
+def api_autotrade_set(strategy: str, req: AutotradeSwitch, request: Request) -> dict[str, Any]:
     _autotrade_check(strategy)
     cur = _autotrade_view(strategy)
     if req.risk_usd is not None and not (1.0 <= float(req.risk_usd) <= _AUTOTRADE_MAX_RISK):
         raise HTTPException(status_code=400, detail=f"Risk must be between 1 and {_AUTOTRADE_MAX_RISK:g} USD.")
     raises = (req.enabled is True and not cur["enabled"]) or (req.risk_usd is not None and float(req.risk_usd) > cur["risk_usd"])
     if raises:
-        _autotrade_require_pin(req.pin)
+        ip = (request.headers.get("x-real-ip") or (request.client.host if request.client else "") or "?")[:64]
+        _autotrade_require_pin(req.pin, ip)
     with _AUTOTRADE_LOCK:
         data = _autotrade_load()
         d = data.setdefault(strategy, {})
@@ -2173,6 +2192,17 @@ def _open_trade_price(symbol: str) -> tuple[float | None, Any]:
     return None, None
 
 
+def _asset_of(symbol: str) -> str:
+    """One name per market, so a signal symbol matches its MT5 symbol (NAS100 = USTECm,
+    USOIL = USOILm / WTI, XAUUSD = XAUUSDm, BTCUSD = BTCUSDm)."""
+    s = (symbol or "").upper()
+    for prefix, name in (("NAS100", "NAS"), ("USTEC", "NAS"), ("US100", "NAS"), ("USOIL", "OIL"), ("WTI", "OIL"),
+                         ("XAU", "XAU"), ("BTC", "BTC"), ("ETH", "ETH"), ("SOL", "SOL")):
+        if s.startswith(prefix):
+            return name
+    return s[:6]
+
+
 def _ts_epoch(v: Any) -> float | None:
     try:
         t = _dt.datetime.fromisoformat(str(v).replace("Z", "+00:00").replace(" ", "T"))
@@ -2215,7 +2245,7 @@ def api_open_trades() -> dict[str, Any]:
         orders = []                                     # MT5 positions opened from this signal
         for p in positions:
             pt = _ts_epoch(p.get("open_time_utc"))
-            if (p.get("side") != ("SELL" if sell else "BUY") or str(p.get("symbol") or "")[:6].upper() != sym[:6].upper()
+            if (p.get("side") != ("SELL" if sell else "BUY") or _asset_of(str(p.get("symbol") or "")) != _asset_of(sym)
                     or pt is None or sent_t is None or not (sent_t - 60 <= pt <= sent_t + _OPEN_SIGNAL_MATCH_S)):
                 continue
             if p.get("source") == "strategy":

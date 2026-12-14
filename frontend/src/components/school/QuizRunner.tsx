@@ -51,12 +51,17 @@ export function QuizRunner({ source, onBot, renderDone, empty, controls }: Props
   bot.current = onBot;
   const srcKey = JSON.stringify(source);
 
+  /** each load gets a number: a slow reply for an older filter must not replace the newer one */
+  const loadSeq = useRef(0);
+
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     setError(null);
     try {
       const exclude = source.kind === "check" ? seen.current : q ? [q.id] : [];
       const r = await SchoolApi.next(source, exclude);
+      if (seq !== loadSeq.current) return;          // a newer request is running
       const nq = r.questions[0] ?? null;
       setTotal(r.counts.total);
       setChosen(null);
@@ -84,10 +89,11 @@ export function QuizRunner({ source, onBot, renderDone, empty, controls }: Props
         }, 14_000);
       }
     } catch (e) {
+      if (seq !== loadSeq.current) return;
       setError(e instanceof Error ? e.message : String(e));
       bot.current?.("sad", "I can't reach the server right now. Check the connection and try again.");
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [srcKey, q, award]);
@@ -174,8 +180,11 @@ export function QuizRunner({ source, onBot, renderDone, empty, controls }: Props
         if (e.key === "Escape") setLightbox(null);
         return;
       }
-      const tag = (e.target as HTMLElement)?.tagName;
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName;
       if (tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA") return;
+      // an open dropdown (difficulty / level menu) owns the keys
+      if (e.defaultPrevented || el?.closest?.('[role="menu"],[role="menuitem"],[role="listbox"],[role="option"],[role="dialog"]')) return;
       if (!q) return;
       if (!result) {
         const k = e.key.toUpperCase();

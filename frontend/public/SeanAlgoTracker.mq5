@@ -14,7 +14,7 @@
 //|     (...\MetaQuotes\Terminal\Common\Files).                      |
 //+------------------------------------------------------------------+
 #property copyright "SEAN ALGO"
-#property version   "1.02"
+#property version   "1.03"
 #property strict
 
 input string SyncUrl      = "https://seanalgo.tech/api/tracking/sync"; // Sync URL (from Trade Tracking)
@@ -22,11 +22,12 @@ input string SyncKey      = "";   // Sync key (empty = read the key file SeanAlg
 input int    IntervalSec  = 60;   // Sync every N seconds
 
 #define BATCH 1000
-#define EA_VERSION "1.02"
+#define EA_VERSION "1.03"
 #define KEY_FILE   "SeanAlgoTracker.key"
 
-datetime g_lastFullSync = 0;   // server time of last successful history push
-bool     g_blocked      = false; // wrong key / wrong account: stop until the inputs change
+datetime g_lastFullSync = 0;   // server time of the last successful FULL history push
+bool     g_blocked      = false; // wrong key / wrong account: stop until the inputs (or the key file) change
+bool     g_wasOffline   = true;  // MT5 was not connected at the last tick: next push is a full one
 string   g_key          = "";    // the sync key in use (input, or the key file)
 
 //--- helpers ---------------------------------------------------------
@@ -34,8 +35,10 @@ string Esc(string s)
 {
    StringReplace(s, "\\", "\\\\");
    StringReplace(s, "\"", "\\\"");
-   StringReplace(s, "\r", " ");
-   StringReplace(s, "\n", " ");
+   // any control character (tab, line break, ...) breaks strict JSON: make it a space
+   int n = StringLen(s);
+   for(int i = 0; i < n; i++)
+      if(StringGetCharacter(s, i) < 32) StringSetCharacter(s, i, ' ');
    return s;
 }
 
@@ -140,15 +143,32 @@ string Head()
 //--- main sync -------------------------------------------------------
 void Sync()
 {
-   if(g_blocked) return;
+   if(g_blocked)
+   {
+      // a new key saved in the key file (after "Issue new sync key") unblocks without touching MT5
+      string fresh = "";
+      if(StringLen(SyncKey) == 0) fresh = ReadKeyFile();
+      if(fresh == "" || fresh == g_key) return;
+      g_key = fresh; g_blocked = false;
+      Print("SEAN ALGO Tracker: new key found in Common\\Files\\", KEY_FILE, ", syncing again.");
+   }
    if(SyncUrl == "" || g_key == "")
    {
       Print("SEAN ALGO Tracker: no sync key. Paste it in the EA inputs, or save it as Common\\Files\\", KEY_FILE, ".");
       return;
    }
+   // Not logged in yet (MT5 starting up, or the connection dropped): the login reads 0 and the
+   // history is still the old cached copy. Wait, and send everything once it is back.
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED) || AccountInfoInteger(ACCOUNT_LOGIN) <= 0)
+   {
+      g_wasOffline = true;
+      return;
+   }
 
-   // First run sends the whole history; later runs resend the last 2 days.
-   datetime from = g_lastFullSync > 0 ? g_lastFullSync - 2 * 86400 : 0;
+   // A full push at start, after any disconnect, and every hour (deals closed while the PC was off
+   // can arrive late); in between only the last 2 days are resent.
+   bool full = g_wasOffline || g_lastFullSync == 0 || TimeTradeServer() - g_lastFullSync >= 3600;
+   datetime from = full ? 0 : TimeTradeServer() - 2 * 86400;
    datetime now  = TimeTradeServer() + 86400;
    if(!HistorySelect(0, now)) return;
 
@@ -233,7 +253,11 @@ void Sync()
    }
    if(g_blocked) return;
    ok = ok && Post(Head() + ",\"deals\":[" + batch + "]}");
-   if(ok) g_lastFullSync = TimeTradeServer();
+   if(ok && full)
+   {
+      g_lastFullSync = TimeTradeServer();
+      g_wasOffline = false;
+   }
 }
 
 int OnInit()

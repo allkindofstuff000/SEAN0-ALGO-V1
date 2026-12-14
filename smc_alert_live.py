@@ -31,6 +31,7 @@ import requests
 from dotenv import load_dotenv
 
 from core.heartbeat import beat as _heartbeat
+from core.market_calendar import gold_add_open_hours
 
 try:
     from core.mongo_store import configure_pending_queue as _configure_pending_queue
@@ -222,7 +223,10 @@ def save_signal(idea: dict, telegram_sent: bool) -> None:
         timestamp=int(pd.Timestamp.now(tz="UTC").timestamp()),
     )
     if not idea["market"]:
-        fields["order_valid_until_utc"] = str((entry_at + pd.Timedelta(hours=ORDER_VALID_H)).tz_convert("UTC"))[:19]
+        # market hours, like the backtest's 36 M5 bars (a Friday-evening limit used to expire after
+        # about 2 h of trading because the weekend counted)
+        valid = pd.Timestamp(gold_add_open_hours(entry_at.tz_convert("UTC").to_pydatetime(), ORDER_VALID_H))
+        fields["order_valid_until_utc"] = str(valid.tz_convert("UTC"))[:19]
     try:
         sid = _save_live_signal(**fields)
         LOG.info("saved signal %s (%s %s %s)", sid, fields["direction"], fields["entry_type"], fields["entry_price"])

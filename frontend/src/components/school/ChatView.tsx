@@ -62,8 +62,12 @@ export function ChatView({ onBot }: { onBot?: (m: BotMood, l: string) => void })
   const bot = useRef(onBot ?? (() => {}));
   bot.current = onBot ?? (() => {});
 
+  /** every ask gets a number; a reply that arrives after a newer ask (mode switch) is dropped */
+  const askSeq = useRef(0);
+
   const ask = useCallback(async (m: SchoolMode) => {
     const tk = key();
+    const seq = ++askSeq.current;
     stick.current = true;
     setLive((l) => [...l, { k: tk, type: "typing", text: pick(LINES.typing) }]);
     try {
@@ -72,6 +76,10 @@ export function ChatView({ onBot }: { onBot?: (m: BotMood, l: string) => void })
         sleep(650 + Math.random() * 500),
       ]);
       const q = r.questions[0];
+      if (seq !== askSeq.current) {                  // a newer question is on its way: drop this one
+        setLive((l) => l.filter((x) => x.k !== tk));
+        return;
+      }
       setLive((l) => {
         const rest = l.filter((x) => x.k !== tk);
         if (!q) {
@@ -87,6 +95,10 @@ export function ChatView({ onBot }: { onBot?: (m: BotMood, l: string) => void })
       });
       if (q) bot.current("think", q.was_wrong ? "This one got you last time. Revenge trade? (The good kind.)" : pick(LINES.thinking));
     } catch (e) {
+      if (seq !== askSeq.current) {
+        setLive((l) => l.filter((x) => x.k !== tk));
+        return;
+      }
       setLive((l) => [...l.filter((x) => x.k !== tk), {
         k: key(), type: "bot", at: new Date().toISOString(), text: "I can't reach the server right now. Try again in a minute.", mood: "bad",
       }]);
@@ -125,8 +137,10 @@ export function ChatView({ onBot }: { onBot?: (m: BotMood, l: string) => void })
     };
   }, [ask]);
 
-  const answer = useCallback(async (i: number) => {
-    const cur = [...live].reverse().find((x) => x.type === "q") as Extract<Live, { type: "q" }> | undefined;
+  const answer = useCallback(async (i: number, qk?: string) => {
+    // the question the click belongs to (by key); keys / no key = the newest question
+    const cur = (qk ? live.find((x) => x.k === qk && x.type === "q")
+      : [...live].reverse().find((x) => x.type === "q")) as Extract<Live, { type: "q" }> | undefined;
     if (!cur || cur.result || busy) return;
     setBusy(true);
     stick.current = true;
@@ -185,15 +199,17 @@ export function ChatView({ onBot }: { onBot?: (m: BotMood, l: string) => void })
   // keys: 1-4 / A-D answer, Enter = next question
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName;
       if (tag === "SELECT" || tag === "INPUT" || tag === "TEXTAREA") return;
+      if (e.defaultPrevented || el?.closest?.('[role="menu"],[role="menuitem"],[role="listbox"],[role="option"],[role="dialog"]')) return;
       if (openQ) {
         const k = e.key.toUpperCase();
         let idx = ["1", "2", "3", "4"].indexOf(k);
         if (idx < 0) idx = LETTERS.indexOf(k);
         if (idx >= 0 && idx < openQ.q.options.length) {
           e.preventDefault();
-          answer(idx);
+          answer(idx, openQ.k);
         }
       } else if (waitingNext && (e.key === "Enter" || e.key.toLowerCase() === "n")) {
         e.preventDefault();
@@ -316,7 +332,7 @@ export function ChatView({ onBot }: { onBot?: (m: BotMood, l: string) => void })
         {!loaded && <SystemBubble>Loading your chat history…</SystemBubble>}
         {rows}
         {live.map((m) => (
-          <LiveItem key={m.k} m={m} busy={busy} onAnswer={answer} open={Boolean(open[m.k])} onWhy={() => setOpen((o) => ({ ...o, [m.k]: !o[m.k] }))} />
+          <LiveItem key={m.k} m={m} busy={busy} onAnswer={(idx) => answer(idx, m.k)} open={Boolean(open[m.k])} onWhy={() => setOpen((o) => ({ ...o, [m.k]: !o[m.k] }))} />
         ))}
         {burst > 0 && <div className="ch-burst"><Confetti key={burst} /></div>}
       </div>
