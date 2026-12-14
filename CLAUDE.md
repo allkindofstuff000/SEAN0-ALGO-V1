@@ -264,6 +264,14 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   - Real data only: Play / map nodes / list rows open the real `/school/lesson/N`, homework cards `/school/homework/N`.
     Replit's Video Quizzes tab is NOT copied (removed the same day). localStorage `school-tab` (old path / bos values map).
   - New dep `framer-motion` ^12. Missing Replit utilities are in `extra-utilities.css` block "SEAN School (Replit 2026-12-14)".
+- **v11 lesson page in the Replit LessonView design (2026-12-14).** `pages/SchoolLesson.tsx` = hero (SEAN + speech bubble,
+  level ring, world, Rank + XP bar, Beaten / Stars / Combo / Streak / Accuracy from the real player), World map / previous
+  level pills, lesson card (world / level / minutes / stars tags + Listen with SEAN | Read it myself toggle), homework row,
+  fact-check sources (`<details>`), the level challenge box (glows once the lesson is listened to or read; "Homework first"
+  variant when the gate is on) and the real QuizRunner check + LevelComplete. `LessonPlayer.tsx` keeps its engine (narrator
+  clips, karaoke, keys, resume point) with Replit's part track, stage, start overlay and controls; new prop `onDone`.
+  Replit's sample world-1 texts, drawings and browser-voice hook are NOT copied (our lessons are the real course).
+  CSS in `extra-utilities.css` block "SEAN School lesson page ... (LessonView, 2026-12-14)".
 
 ## Live Bot page in the Replit design (step 1, 2026-12-14)
 - `pages/LiveBot.tsx` copied from the owner's Replit mock-up with real data only. It shows no $ and no balance (numbers in R).
@@ -273,7 +281,8 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
     (`components/livebot/TradingSessions.tsx`).
   - Strategies table: 10 bots from `lib/livebot.ts` `BOTS`, status from `/api/bot/status` + heartbeats from `/api/health`,
     30-day sparkline, Start / Stop (Stop asks first).
-  - Result curve in R, open trades (`/api/open-trades`), signal log of the last 7 days, auto trader panel, market watch.
+  - Result curve in R, open trades (`/api/open-trades`), auto trader panel, market watch. The Signal Log panel was removed
+    at the owner's request (2026-12-14).
 - `GET /api/market-watch` (web_server.py): gold / NAS100 / USOIL from OANDA, BTC / ETH / SOL from Coinbase, and DXY computed
   from the 6 ICE pairs on OANDA. Change vs the previous daily close (crypto: 24 h). Cached 15 s, previous closes 10 min.
 - Step 2 (not built): bar-by-bar decision log + $ P&L (needs bot + PC program changes).

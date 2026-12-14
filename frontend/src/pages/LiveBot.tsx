@@ -19,7 +19,7 @@ import {
   AutoTraderPanel, EquityCurve, MarketWatch, OpenPositions, Panel, UP, DOWN, openRows, type CurveWindow,
 } from "@/components/livebot/Panels";
 import {
-  BOTS, botByTag, closedTrades, dhakaDayStart, fmtAgo, fmtR, rCurve, rStats, signalLog, uptimeFrom, type BotDef,
+  BOTS, closedTrades, dhakaDayStart, fmtAgo, fmtR, rCurve, rStats, uptimeFrom, type BotDef,
 } from "@/lib/livebot";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
@@ -27,18 +27,10 @@ import {
 } from "@/components/ui/alert-dialog";
 
 const DAY = 86_400_000;
-const LOG_FILTERS = [
-  { key: "all", label: "ALL" },
-  { key: "gold", label: "GOLD" },
-  { key: "crypto", label: "CRYPTO" },
-  { key: "cfd", label: "NAS · OIL" },
-] as const;
-type LogFilter = (typeof LOG_FILTERS)[number]["key"];
 
 type Ask = { kind: "pause" } | { kind: "stop"; bot: BotDef };
 
 const fmtPf = (v: number | null) => (v == null ? "—" : Number.isFinite(v) ? v.toFixed(2) : "∞");
-const logTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dhaka", hour12: false, day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 
 export default function LiveBot() {
   const { toast } = useToast();
@@ -54,7 +46,6 @@ export default function LiveBot() {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [pausing, setPausing] = useState(false);
   const [win, setWin] = useState<CurveWindow>("today");
-  const [filter, setFilter] = useState<LogFilter>("all");
 
   const signals = sigData?.signals ?? [];
   const now = Date.now();
@@ -83,11 +74,6 @@ export default function LiveBot() {
   const running = BOTS.filter((b) => (status?.[b.statusKey] as { running?: boolean } | undefined)?.running).length;
   const placer = auto?.placer;
 
-  const log = useMemo(() => {
-    const ev = signalLog(signals, now - 7 * DAY);
-    return filter === "all" ? ev : ev.filter((e) => botByTag(e.tag)?.group === filter);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signals, filter]);
 
   const control = (bot: BotDef, action: "START" | "STOP") => {
     setPending(bot.tag);
@@ -326,57 +312,6 @@ export default function LiveBot() {
               <EquityCurve points={curve} window={win} onWindow={setWin} closed={curveClosed} />
 
               <OpenPositions rows={rows} mt5Live={!!open?.positions_live} />
-
-              {/* Signal log: what the bots sent and how each one ended (last 7 days) */}
-              <Panel
-                title="Signal Log"
-                right={
-                  <div className="flex items-center rounded-md border border-white/[0.08] p-0.5">
-                    {LOG_FILTERS.map((f) => (
-                      <button
-                        key={f.key}
-                        type="button"
-                        onClick={() => setFilter(f.key)}
-                        className={clsx(
-                          "px-2.5 py-0.5 rounded text-[11px] font-mono transition-colors cursor-pointer",
-                          filter === f.key ? "bg-white/[0.08] text-foreground" : "text-muted-foreground hover:text-foreground"
-                        )}
-                      >
-                        {f.label}
-                      </button>
-                    ))}
-                  </div>
-                }
-              >
-                <div className="divide-y divide-white/[0.04] font-mono text-xs max-h-[320px] overflow-y-auto">
-                  {!sigData ? (
-                    <div className="px-4 py-6 text-center text-muted-foreground">Loading…</div>
-                  ) : !log.length ? (
-                    <div className="px-4 py-6 text-center text-muted-foreground">Nothing in the last 7 days for this filter.</div>
-                  ) : (
-                    log.slice(0, 120).map((e) => {
-                      const c = e.kind === "WIN" ? UP : e.kind === "LOSS" ? DOWN : e.kind === "SIGNAL" ? (e.side === "BUY" ? UP : DOWN) : undefined;
-                      return (
-                        <div key={e.key} className="px-4 py-2 flex items-center gap-3 hover:bg-white/[0.02]">
-                          <span className="w-0.5 self-stretch rounded-full" style={{ background: c ?? "rgba(255,255,255,0.1)" }} />
-                          <span className="w-[92px] shrink-0 tabular-nums text-muted-foreground">{logTime.format(new Date(e.t))}</span>
-                          <span className="w-[104px] shrink-0 text-[11px] text-foreground/80 truncate">{botByTag(e.tag)?.name ?? e.tag}</span>
-                          <span className="w-[64px] shrink-0 text-right tabular-nums font-medium" style={{ color: c }}>
-                            {e.r != null ? fmtR(e.r, 2) : e.kind === "SIGNAL" ? e.side : "—"}
-                          </span>
-                          <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-white/[0.05] text-foreground/80">{e.kind}</span>
-                          <span className="font-sans text-muted-foreground truncate" title={e.text}>
-                            {e.text}
-                          </span>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-                <div className="px-4 py-2 border-t border-white/[0.05] text-[10px] text-muted-foreground">
-                  Signals sent and how each one ended. Bar-by-bar bot decisions come in step 2.
-                </div>
-              </Panel>
             </div>
 
             {/* Right rail */}

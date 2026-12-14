@@ -1686,3 +1686,200 @@
 @supports (color: color-mix(in lab, red, red)) {
   .text-foreground\/70 { color: color-mix(in oklab, hsl(var(--foreground)) 70%, transparent); }
 }
+
+
+/* ── SEAN School lesson page in the Replit mock-up design (LessonView, 2026-12-14) ── */
+.top-5 {
+  top: calc(var(--spacing) * 5);
+}
+.-left-1\.5 {
+  left: calc(var(--spacing) * -1.5);
+}
+.-left-10 {
+  left: calc(var(--spacing) * -10);
+}
+.col-span-3 {
+  grid-column: span 3 / span 3;
+}
+.-mx-2 {
+  margin-inline: calc(var(--spacing) * -2);
+}
+.mr-0\.5 {
+  margin-right: calc(var(--spacing) * 0.5);
+}
+.inline {
+  display: inline;
+}
+.h-11 {
+  height: calc(var(--spacing) * 11);
+}
+.min-h-\[380px\] {
+  min-height: 380px;
+}
+.w-11 {
+  width: calc(var(--spacing) * 11);
+}
+.max-w-\[1100px\] {
+  max-width: 1100px;
+}
+.grid-cols-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.border-\[\#F7A600\]\/40 {
+  border-color: color-mix(in oklab, #F7A600 40%, transparent);
+}
+.bg-\[\#0D1017\]\/75 {
+  background-color: color-mix(in oklab, #0D1017 75%, transparent);
+}
+.bg-\[\#1f222b\] {
+  background-color: #1f222b;
+}
+.bg-\[\#151922\] {
+  background-color: #151922;
+}
+.bg-\[\#F7A600\]\/15 {
+  background-color: color-mix(in oklab, #F7A600 15%, transparent);
+}
+.bg-\[\#F7A600\]\/\[0\.03\] {
+  background-color: color-mix(in oklab, #F7A600 3%, transparent);
+}
+.bg-\[\#F7A600\]\/\[0\.08\] {
+  background-color: color-mix(in oklab, #F7A600 8%, transparent);
+}
+.from-\[\#2a2414\] {
+  --tw-gradient-from: #2a2414;
+  --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
+}
+.via-\[\#161a23\] {
+  --tw-gradient-via: #161a23;
+  --tw-gradient-via-stops: var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-via) var(--tw-gradient-via-position), var(--tw-gradient-to) var(--tw-gradient-to-position);
+  --tw-gradient-stops: var(--tw-gradient-via-stops);
+}
+.pl-5 {
+  padding-left: calc(var(--spacing) * 5);
+}
+.text-\[7px\] {
+  font-size: 7px;
+}
+.text-\[15px\] {
+  font-size: 15px;
+}
+.text-\[\#F7A600\]\/80 {
+  color: color-mix(in oklab, #F7A600 80%, transparent);
+}
+.text-\[\#FF7A45\] {
+  color: #FF7A45;
+}
+.text-foreground\/30 {
+  color: hsl(var(--foreground));
+  @supports (color: color-mix(in lab, red, red)) {
+    color: color-mix(in oklab, hsl(var(--foreground)) 30%, transparent);
+  }
+}
+.text-foreground\/45 {
+  color: hsl(var(--foreground));
+  @supports (color: color-mix(in lab, red, red)) {
+    color: color-mix(in oklab, hsl(var(--foreground)) 45%, transparent);
+  }
+}
+.underline-offset-2 {
+  text-underline-offset: 2px;
+}
+.shadow-\[0_0_20px_rgba\(247\,166\,0\,0\.35\)\] {
+  --tw-shadow: 0 0 20px var(--tw-shadow-color, rgba(247,166,0,0.35));
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+.backdrop-blur-\[3px\] {
+  --tw-backdrop-blur: blur(3px);
+  -webkit-backdrop-filter: var(--tw-backdrop-blur,) var(--tw-backdrop-brightness,) var(--tw-backdrop-contrast,) var(--tw-backdrop-grayscale,) var(--tw-backdrop-hue-rotate,) var(--tw-backdrop-invert,) var(--tw-backdrop-opacity,) var(--tw-backdrop-saturate,) var(--tw-backdrop-sepia,);
+  backdrop-filter: var(--tw-backdrop-blur,) var(--tw-backdrop-brightness,) var(--tw-backdrop-contrast,) var(--tw-backdrop-grayscale,) var(--tw-backdrop-hue-rotate,) var(--tw-backdrop-invert,) var(--tw-backdrop-opacity,) var(--tw-backdrop-saturate,) var(--tw-backdrop-sepia,);
+}
+.duration-150 {
+  --tw-duration: 150ms;
+  transition-duration: 150ms;
+}
+.group-open\:rotate-90 {
+  &:is(:where(.group):is([open], :popover-open, :open) *) {
+    rotate: 90deg;
+  }
+}
+.group-hover\:text-muted-foreground {
+  &:is(:where(.group):hover *) {
+    @media (hover: hover) {
+      color: hsl(var(--muted-foreground));
+    }
+  }
+}
+.hover\:bg-\[\#0ECB81\]\/10 {
+  &:hover {
+    @media (hover: hover) {
+      background-color: color-mix(in oklab, #0ECB81 10%, transparent);
+    }
+  }
+}
+.hover\:bg-\[\#F7A600\]\/10 {
+  &:hover {
+    @media (hover: hover) {
+      background-color: color-mix(in oklab, #F7A600 10%, transparent);
+    }
+  }
+}
+.hover\:bg-white\/\[0\.1\] {
+  &:hover {
+    @media (hover: hover) {
+      background-color: color-mix(in srgb, #fff 10%, transparent);
+      @supports (color: color-mix(in lab, red, red)) {
+        background-color: color-mix(in oklab, var(--color-white) 10%, transparent);
+      }
+    }
+  }
+}
+.disabled\:opacity-60 {
+  &:disabled {
+    opacity: 60%;
+  }
+}
+.sm\:col-span-1 {
+  @media (width >= 40rem) {
+    grid-column: span 1 / span 1;
+  }
+}
+.sm\:col-span-2 {
+  @media (width >= 40rem) {
+    grid-column: span 2 / span 2;
+  }
+}
+.sm\:grid-cols-\[auto_1fr\] {
+  @media (width >= 40rem) {
+    grid-template-columns: auto 1fr;
+  }
+}
+.md\:grid-cols-\[180px_1fr\] {
+  @media (width >= 48rem) {
+    grid-template-columns: 180px 1fr;
+  }
+}
+.md\:p-7 {
+  @media (width >= 48rem) {
+    padding: calc(var(--spacing) * 7);
+  }
+}
+.md\:text-\[28px\] {
+  @media (width >= 48rem) {
+    font-size: 28px;
+  }
+}
+.lg\:w-\[440px\] {
+  @media (width >= 64rem) {
+    width: 440px;
+  }
+}
+
+/* hand-written for the lesson page */
+.opacity-35 { opacity: 0.35; }
+.scroll-mt-4 { scroll-margin-top: calc(var(--spacing) * 4); }
+.text-\[13\.5px\] { font-size: 13.5px; }
+.text-\[14\.5px\] { font-size: 14.5px; }
+@media (width >= 48rem) {
+  .md\:max-h-\[600px\] { max-height: 600px; }
+}

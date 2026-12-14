@@ -99,43 +99,6 @@ export function rCurve(trades: Closed[], from: number, now = Date.now()) {
   return pts;
 }
 
-export type LogEvent = {
-  key: string; t: number; tag: string; kind: "SIGNAL" | "WIN" | "LOSS" | "EXPIRED"; side: string;
-  price: number | null; r: number | null; text: string;
-};
-
-const fmtP = (v: number | null | undefined) =>
-  v == null ? "—" : Math.abs(v) >= 1000 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(2) : v.toFixed(4);
-
-/** Signals sent and their results, newest first (the log the bots already write today). */
-export function signalLog(signals: LiveSignal[], from: number): LogEvent[] {
-  const out: LogEvent[] = [];
-  for (const s of signals) {
-    const tag = strategyTag(s);
-    const side = (s.direction || "").toUpperCase();
-    const sent = ms(s.sent_at);
-    if (sent != null && sent >= from) {
-      const limit = s.entry_type === "limit";
-      out.push({
-        key: `${s._id}-s`, t: sent, tag, kind: "SIGNAL", side, price: s.entry_price ?? null, r: null,
-        text: `${side} ${limit ? "limit " : ""}at ${fmtP(s.entry_price)} · SL ${fmtP(s.stop_loss)} · TP ${fmtP(s.take_profit)}`,
-      });
-    }
-    const o = (s.outcome || "").toUpperCase();
-    const done = ms(s.marked_at);
-    if ((o === "WIN" || o === "LOSS" || o === "EXPIRED") && done != null && done >= from) {
-      const r = o === "EXPIRED" ? null : signalR(s);
-      out.push({
-        key: `${s._id}-o`, t: done, tag, kind: o as LogEvent["kind"], side, price: s.exit_price ?? null, r,
-        text: o === "EXPIRED"
-          ? (s.outcome_note || "expired, not counted")
-          : `${side} from ${fmtP(s.entry_price)} closed at ${fmtP(s.exit_price)}${s.outcome_note ? ` · ${s.outcome_note}` : ""}`,
-      });
-    }
-  }
-  return out.sort((a, b) => b.t - a.t);
-}
-
 export function fmtR(v: number | null | undefined, digits = 1) {
   if (v == null || !Number.isFinite(v)) return "—";
   const x = Math.abs(v) < 0.05 && digits === 1 ? 0 : v;

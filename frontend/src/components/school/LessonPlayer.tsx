@@ -1,11 +1,13 @@
-// Listen mode: SEAN explains the lesson out loud with the narrator voice of our video lessons (recorded clips, one per
+// Listen mode (layout from the owner's Replit mock-up, 2026-12-14): SEAN explains the lesson out loud with the narrator voice of our video lessons (recorded clips, one per
 // line, see lib/speech.ts). The words light up karaoke-style as he says them, key words glow, bullets / steps / rules /
 // mistakes / new words pop in as cards and the example chart sits on the stage while he walks through it.
 // Space = play / pause, arrows = back / next line, Shift + arrows = back / next part.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { clsx } from "clsx";
 import {
-  Play, Pause, SkipBack, SkipForward, ChevronsLeft, ChevronsRight, RotateCcw, Volume2, VolumeX, Headphones,
-  ListChecks, AlertTriangle, BookOpen, Quote, Target, ArrowRight, Check, X, Sparkles,
+  Play, Pause, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, Volume2, VolumeX, Headphones,
+  ListChecks, AlertTriangle, BookOpen, Target, ArrowRight, Check, X, Sparkles, ShieldCheck,
 } from "lucide-react";
 import { SeanBot, type BotMood } from "./SeanBot";
 import { LessonChart } from "./LessonChart";
@@ -29,10 +31,12 @@ function soundText(s: SoundState): string {
 }
 const clipOf = (c: VoiceClip | undefined): NarratorClip | null => (c ? { url: voiceUrl(c[0]), ms: c[1], w: c[2] } : null);
 
-export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: {
+export function LessonPlayer({ lesson: L, onStartCheck, onBot, onDone, active = true }: {
   lesson: LessonContent;
   onStartCheck: () => void;
   onBot?: (m: BotMood, l: string) => void;
+  /** the whole lesson was heard (lights up the challenge box) */
+  onDone?: () => void;
   active?: boolean;
 }) {
   const scenes = useMemo(() => buildScript(L), [L]);
@@ -239,151 +243,239 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, active = true }: 
   const mood: BotMood = finished || scene.kind === "oneline" ? "party" : scene.kind === "end" ? "happy" : "idle";
   const status = !started ? "Ready when you are" : finished ? "Lesson done!" : playing ? "Explaining…" : "Paused";
 
+  // tell the page bubble which part we are on (Replit: "Part 2: Gold's clock")
+  useEffect(() => {
+    if (started && !finished) bot.current?.("happy", `Part ${cur.si + 1}: ${scene.label}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cur.si, started]);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    if (finished) done.current?.();
+  }, [finished]);
+
+  /** jump to a line from the part track or a click on a line (opens the stage without playing, like Replit) */
+  const jump = (p: number) => {
+    if (!started) {
+      unlockNarrator();
+      LineSpeaker.unlock();
+      setStarted(true);
+    }
+    go(p);
+  };
+
   return (
-    <section className={`lp${playing ? " is-playing" : ""}`} style={{ ["--wh" as string]: String(w?.hue ?? 39) }}
-      aria-label={`SEAN explains level ${L.lesson}`}>
-      <div className="lp-chapters" role="tablist" aria-label="Lesson parts">
+    <div className="space-y-4" style={{ ["--wh" as string]: String(w?.hue ?? 39) }} aria-label={`SEAN explains level ${L.lesson}`}>
+      {/* Part track */}
+      <div className="flex gap-1" role="tablist" aria-label="Lesson parts">
         {scenes.map((s, si) => {
           const fill = si < cur.si || finished ? 1 : si > cur.si ? 0 : (cur.ii + (word >= 0 ? 0.5 : 0)) / s.items.length;
+          const ok = started && (si < cur.si || finished);
           return (
             <button key={si} type="button" role="tab" aria-selected={si === cur.si} title={`${si + 1}. ${s.label}`}
-              className={`lp-chap${si === cur.si ? " is-on" : ""}${fill >= 1 ? " is-done" : ""}`}
-              style={{ flexGrow: Math.max(1, s.items.length) }} onClick={() => go(s.first)}>
-              <span className="lp-chap-fill" style={{ transform: `scaleX(${fill})` }} />
+              onClick={() => jump(s.first)} className="group flex-1 min-w-0 cursor-pointer"
+              style={{ flexGrow: Math.max(2, s.items.length) }}>
+              <div className="h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
+                <motion.div className={clsx("h-full rounded-full", ok ? "bg-[#0ECB81]" : "bg-[#F7A600]")}
+                  animate={{ width: `${fill * 100}%` }} transition={{ duration: 0.4 }} />
+              </div>
+              <div className={clsx("mt-1 text-[9px] font-mono truncate text-left transition-colors",
+                si === cur.si ? "text-foreground" : "text-muted-foreground/60 group-hover:text-muted-foreground")}>
+                {ok && <Check className="inline h-2.5 w-2.5 text-[#0ECB81] mr-0.5" />}
+                {s.label}
+              </div>
             </button>
           );
         })}
       </div>
 
-      <div className="lp-stage">
-        <div className="lp-botcol">
-          <div className="lp-bot" key={`b${pop}`}>
-            <SeanBot mood={mood} talking={playing} size={150} />
-          </div>
-          <div className={`lp-wave${playing ? " is-on" : ""}`} aria-hidden="true">
-            {Array.from({ length: 9 }, (_, i) => <i key={i} style={{ animationDelay: `${(i * 137) % 520}ms` }} />)}
-          </div>
-          <div className="lp-status">{status}</div>
-          <div className="lp-part">
-            <span className="sq-label">Part {cur.si + 1} of {scenes.length}</span>
-            <b>{scene.label}</b>
-          </div>
-        </div>
-
-        <div className="lp-panel" ref={panel}>
-          <SceneView key={cur.si} L={L} scene={scene} upto={started ? cur.ii : Math.min(1, scene.items.length - 1)}
-            word={started ? word : -1} live={started} onStartCheck={onStartCheck} onReplay={() => start(0)} finished={finished} />
-        </div>
-
-        {!started && (
-          <div className="lp-start">
-            <button type="button" className="lp-bigplay" onClick={() => start(0)} aria-label="Play the lesson">
-              <Play className="h-9 w-9" />
-            </button>
-            <div className="lp-start-title">Press play. SEAN explains this level out loud.</div>
-            <div className="lp-start-sub">
-              <Headphones className="sq-inline-ic" /> Turn your sound on · about {totalMin} min · words light up as he says them
-            </div>
-            <div className="lp-voice-tag">Voice: SEAN narrator, the voice of our video lessons</div>
-            {saved > 0 && (
-              <button type="button" className="sq-chip" onClick={() => start(saved)}>
-                Continue from part {flat[saved].si + 1}: {scenes[flat[saved].si].label}
-              </button>
-            )}
-            {missing > 0 && (
-              <div className="lp-sound">
-                {missing === total
-                  ? "The narrator voice for this level is still being recorded, so today SEAN reads it with the browser voice."
-                  : `${missing} line${missing === 1 ? " is" : "s are"} still being recorded; SEAN reads ${missing === 1 ? "it" : "those"} with the browser voice.`}
+      {/* Stage */}
+      <div className="relative rounded-xl border border-[#F7A600]/25 bg-[#0D1017] overflow-hidden min-h-[380px]">
+        <div className="grid md:grid-cols-[180px_1fr] min-h-[380px]">
+          <div className="hidden md:flex flex-col items-center justify-between border-r border-white/[0.05] bg-black/20 py-6">
+            <motion.div animate={playing ? { y: [0, -6, 0], rotate: [0, -2, 2, 0] } : { y: 0 }}
+              transition={{ duration: 0.9, repeat: playing ? Infinity : 0 }}>
+              <SeanBot mood={mood} talking={playing} size={104} />
+            </motion.div>
+            <SoundBars active={playing} />
+            <div className="text-center px-2">
+              <div className="text-[9px] font-mono uppercase tracking-wider text-muted-foreground">
+                Part {cur.si + 1} of {scenes.length}
               </div>
-            )}
-            <div className="lp-keys">Space = play / pause · ← → = line · Shift + ← → = part</div>
+              <div className="text-xs font-semibold text-foreground">{scene.label}</div>
+              <div className="mt-1 text-[10px] font-mono text-muted-foreground/70">{status}</div>
+            </div>
           </div>
-        )}
+
+          <div ref={panel} className="relative p-5 md:p-7 space-y-4 md:max-h-[600px] overflow-y-auto">
+            <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#F7A600]/80">
+              World {worldOf(L.lesson)} · {w?.name} · Level {L.lesson}
+            </div>
+            <AnimatePresence mode="wait">
+              <motion.div key={cur.si} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.25 }} className="space-y-4">
+                <SceneView L={L} scene={scene} upto={started ? cur.ii : -1} word={started ? word : -1} live={started}
+                  onJump={(i) => jump(scene.first + i)} onStartCheck={onStartCheck} onReplay={() => start(0)} finished={finished} />
+              </motion.div>
+            </AnimatePresence>
+          </div>
+        </div>
+
+        {/* Start overlay */}
+        <AnimatePresence>
+          {!started && (
+            <motion.div initial={{ opacity: 1 }} exit={{ opacity: 0 }}
+              className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#0D1017]/75 backdrop-blur-[3px] text-center px-6">
+              <motion.button type="button" onClick={() => start(0)} aria-label="Play the lesson"
+                whileHover={{ scale: 1.07 }} whileTap={{ scale: 0.95 }}
+                animate={{ boxShadow: ["0 0 0 0 rgba(247,166,0,0.5)", "0 0 0 22px rgba(247,166,0,0)"] }}
+                transition={{ duration: 1.6, repeat: Infinity }}
+                className="h-20 w-20 rounded-full bg-[#F7A600] text-black flex items-center justify-center cursor-pointer">
+                <Play className="h-8 w-8 fill-current ml-1" />
+              </motion.button>
+              <div className="text-lg font-bold text-foreground">Press play. SEAN explains this level out loud.</div>
+              <div className="text-xs text-muted-foreground inline-flex items-center gap-1.5">
+                <Headphones className="h-3.5 w-3.5" /> Turn your sound on · about {totalMin} min · words light up as he says them
+              </div>
+              {saved > 0 && (
+                <button type="button" onClick={() => start(saved)}
+                  className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full border border-[#F7A600]/40 bg-[#F7A600]/[0.06] text-[11px] font-semibold text-[#F7A600] hover:bg-[#F7A600]/10 cursor-pointer">
+                  <RotateCcw className="h-3.5 w-3.5" /> Continue from part {flat[saved].si + 1}: {scenes[flat[saved].si].label}
+                </button>
+              )}
+              {missing > 0 && (
+                <div className="max-w-md text-[11px] text-muted-foreground">
+                  {missing === total
+                    ? "The narrator voice for this level is still being recorded, so today SEAN reads it with the browser voice."
+                    : `${missing} line${missing === 1 ? " is" : "s are"} still being recorded; SEAN reads ${missing === 1 ? "it" : "those"} with the browser voice.`}
+                </div>
+              )}
+              <div className="text-[10px] font-mono text-muted-foreground/60">Space = play / pause · ← → = line · Shift + ← → = part</div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
-      <div className="lp-controls">
-        <button type="button" className="lp-btn" onClick={prevScene} aria-label="Previous part" title="Previous part (Shift + ←)"><ChevronsLeft className="h-4 w-4" /></button>
-        <button type="button" className="lp-btn" onClick={() => go(pos - 1)} aria-label="Previous line" title="Previous line (←)"><SkipBack className="h-4 w-4" /></button>
-        <button type="button" className="lp-play" onClick={toggle} aria-label={playing ? "Pause" : "Play"} title="Play / pause (Space)">
-          {playing ? <Pause className="h-5 w-5" /> : finished ? <RotateCcw className="h-5 w-5" /> : <Play className="h-5 w-5" />}
-        </button>
-        <button type="button" className="lp-btn" onClick={() => go(pos + 1)} aria-label="Next line" title="Next line (→)"><SkipForward className="h-4 w-4" /></button>
-        <button type="button" className="lp-btn" onClick={nextScene} aria-label="Next part" title="Next part (Shift + →)"><ChevronsRight className="h-4 w-4" /></button>
-        <span className="lp-time">{finished ? "done" : `~${leftMin} min left`}</span>
-        <div className="lp-rates" role="group" aria-label="Speed">
-          {RATES.map((r) => (
-            <button key={r} type="button" className={`lp-rate${prefs.rate === r ? " is-on" : ""}`} onClick={() => { setPrefs({ rate: r }); if (playing) setRun((x) => x + 1); }}>
-              {r}x
-            </button>
-          ))}
+      {/* Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2">
+        <div className="flex items-center gap-1.5">
+          <CtrlBtn label="Previous part (Shift + ←)" onClick={prevScene}><ChevronsLeft className="h-4 w-4" /></CtrlBtn>
+          <CtrlBtn label="Previous line (←)" onClick={() => go(pos - 1)}><ChevronLeft className="h-4 w-4" /></CtrlBtn>
+          <motion.button type="button" onClick={toggle} whileTap={{ scale: 0.92 }} aria-label={playing ? "Pause" : "Play"}
+            title="Play / pause (Space)"
+            className="h-11 w-11 rounded-full bg-[#F7A600] text-black flex items-center justify-center shadow-[0_0_20px_rgba(247,166,0,0.35)] cursor-pointer">
+            {playing ? <Pause className="h-5 w-5 fill-current" /> : finished ? <RotateCcw className="h-5 w-5" /> : <Play className="h-5 w-5 fill-current ml-0.5" />}
+          </motion.button>
+          <CtrlBtn label="Next line (→)" onClick={() => go(pos + 1)}><ChevronRight className="h-4 w-4" /></CtrlBtn>
+          <CtrlBtn label="Next part (Shift + →)" onClick={nextScene}><ChevronsRight className="h-4 w-4" /></CtrlBtn>
+          <span className="ml-2 text-xs font-mono text-muted-foreground">{finished ? "Finished" : `~${leftMin} min left`}</span>
         </div>
-        <button type="button" className={`lp-btn${prefs.beeps ? " is-on" : ""}`} onClick={() => setPrefs({ beeps: !prefs.beeps })}
-          aria-label={prefs.beeps ? "Bot beeps on" : "Bot beeps off"} title="Bot beeps">
-          {prefs.beeps ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-        </button>
+        <div className="flex items-center gap-2">
+          <div className="flex rounded-lg bg-black/30 p-0.5" role="group" aria-label="Speed">
+            {RATES.map((r) => (
+              <button key={r} type="button"
+                onClick={() => { setPrefs({ rate: r }); if (playing) setRun((x) => x + 1); }}
+                className={clsx("px-2 py-1 rounded-md text-[11px] font-mono font-semibold cursor-pointer",
+                  prefs.rate === r ? "bg-[#F7A600] text-black" : "text-muted-foreground hover:text-foreground")}>
+                {r}x
+              </button>
+            ))}
+          </div>
+          <CtrlBtn label={prefs.beeps ? "Bot beeps on" : "Bot beeps off"} onClick={() => setPrefs({ beeps: !prefs.beeps })} gold>
+            {prefs.beeps ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </CtrlBtn>
+        </div>
       </div>
       {started && sound?.kind === "silent" && (
-        <div className="lp-sound is-bad" role="status">{soundText(sound)}</div>
+        <p className="text-[11px] text-[#F7A600]" role="status">{soundText(sound)}</p>
       )}
-    </section>
+    </div>
   );
 }
 
-// ── one part of the lesson on the stage ────────────────────────────────────────────────────────────────────────
-function SceneView({ L, scene, upto, word, live, finished, onStartCheck, onReplay }: {
+function CtrlBtn({ label, onClick, gold, children }: { label: string; onClick: () => void; gold?: boolean; children: ReactNode }) {
+  return (
+    <button type="button" title={label} aria-label={label} onClick={onClick}
+      className={clsx("h-8 w-8 rounded-full flex items-center justify-center cursor-pointer transition-colors",
+        gold ? "border border-[#F7A600]/50 text-[#F7A600] hover:bg-[#F7A600]/10"
+          : "bg-white/[0.05] text-muted-foreground hover:text-foreground hover:bg-white/[0.1]")}>
+      {children}
+    </button>
+  );
+}
+
+function SoundBars({ active }: { active: boolean }) {
+  return (
+    <div className="flex items-end gap-[3px] h-5" aria-hidden="true">
+      {Array.from({ length: 9 }).map((_, i) => (
+        <motion.span key={i} className="w-[3px] rounded-full bg-[#F7A600]"
+          animate={active ? { height: [4, 6 + ((i * 7) % 14), 4], opacity: 1 } : { height: 3, opacity: 0.35 }}
+          transition={{ duration: 0.5 + (i % 3) * 0.15, repeat: active ? Infinity : 0, delay: i * 0.05 }} />
+      ))}
+    </div>
+  );
+}
+
+// ── one part of the lesson on the stage (every line shown; said ones fade, the one being said lights up) ────────────
+function SceneView({ L, scene, upto, word, live, finished, onJump, onStartCheck, onReplay }: {
   L: LessonContent; scene: Scene; upto: number; word: number; live: boolean; finished: boolean;
-  onStartCheck: () => void; onReplay: () => void;
+  onJump: (i: number) => void; onStartCheck: () => void; onReplay: () => void;
 }) {
-  const base = scene.first;
-  const st = (i: number) => (i < upto ? "said" : i === upto ? "now" : "todo");
+  const st = (i: number): "said" | "now" | "todo" => (!live ? "todo" : i < upto ? "said" : i === upto ? "now" : "todo");
+  const tone = (i: number) => {
+    const s = st(i);
+    return s === "now" ? "" : s === "said" ? "opacity-60" : live ? "opacity-35" : "";
+  };
+  const W = (i: number) => <Words line={scene.items[i].line} now={live && i === upto} word={word} />;
+  const titleIdx = scene.items.findIndex((x) => x.kind === "title");
+  const goalIdx = scene.items.findIndex((x) => x.kind === "goal");
   const nodes: ReactNode[] = [];
-  let i = 0;
-  while (i <= upto && i < scene.items.length) {
-    const it = scene.items[i];
-    const gi = base + i;
-    const now = live && i === upto;
-    if (it.kind === "say") {
-      const group: number[] = [];
-      const p = it.para;
-      while (i <= upto && i < scene.items.length && scene.items[i].kind === "say" && scene.items[i].para === p) group.push(i++);
-      nodes.push(
-        <p className="lp-p" key={`p${group[0]}`}>
-          {group.map((j) => (
-            <span key={j} data-gi={base + j} className={`lp-s is-${st(j)}`}>
-              <Words line={scene.items[j].line} now={live && j === upto} word={word} />{" "}
-            </span>
-          ))}
-        </p>,
-      );
-      continue;
-    }
-    i++;
+  const cardRows: ReactNode[] = [];
+  const flushCards = () => {
+    if (!cardRows.length) return;
+    nodes.push(
+      <div key={`c${nodes.length}`} className={scene.kind === "words" ? "grid sm:grid-cols-2 gap-2" : "space-y-1.5"}>
+        {cardRows.splice(0)}
+      </div>,
+    );
+  };
+
+  scene.items.forEach((it, i) => {
+    if (i === titleIdx || i === goalIdx) return;
+    const s = st(i);
+    const card = (icon: ReactNode, body: ReactNode, cls = "") => (
+      <div key={i} data-gi={scene.first + i} onClick={() => onJump(i)}
+        className={clsx("flex items-start gap-2.5 rounded-lg border px-3 py-2 text-[14.5px] leading-relaxed cursor-pointer transition-colors",
+          s === "now" ? "border-[#F7A600]/40 bg-[#F7A600]/[0.06]" : "border-white/[0.06] bg-white/[0.02]", tone(i), cls)}>
+        {icon}
+        <span className="min-w-0">{body}</span>
+      </div>
+    );
     switch (it.kind) {
-      case "title":
+      case "say":
+        flushCards();
         nodes.push(
-          <div key={gi} data-gi={gi} className="lp-titleblock">
-            <span className="sq-pill sq-pill-world">World {worldOf(L.lesson)} · {WORLDS[worldOf(L.lesson)]?.name} · Level {L.lesson}</span>
-            <h2 className={`lp-title${now && word < 0 ? " is-calling" : ""}`}><Words line={it.line} now={now} word={word} /></h2>
-          </div>,
-        );
-        break;
-      case "goal":
-        nodes.push(
-          <div key={gi} data-gi={gi} className="lp-goal"><Target className="h-4 w-4" /><span><Words line={it.line} now={now} word={word} /></span></div>,
+          <p key={i} data-gi={scene.first + i} onClick={() => onJump(i)}
+            className={clsx("text-[15px] leading-relaxed cursor-pointer rounded-md px-2 -mx-2 py-0.5 transition-colors",
+              s === "now" ? "bg-white/[0.03]" : s === "said" ? "text-foreground/45" : live ? "text-foreground/30" : "text-foreground/80")}>
+            {W(i)}
+          </p>,
         );
         break;
       case "heading":
+        flushCards();
         nodes.push(
-          <h3 key={gi} data-gi={gi} className="lp-h">
-            {scene.kind === "rules" ? <ListChecks className="h-5 w-5" /> : scene.kind === "mistakes" ? <AlertTriangle className="h-5 w-5" />
-              : scene.kind === "words" ? <BookOpen className="h-5 w-5" /> : scene.kind === "example" ? <Sparkles className="h-5 w-5" /> : null}
-            <span><Words line={it.line} now={now} word={word} /></span>
+          <h3 key={i} data-gi={scene.first + i}
+            className={clsx("flex items-center gap-2 text-base font-semibold text-foreground", tone(i))}>
+            {scene.kind === "rules" ? <ListChecks className="h-4 w-4 text-[#0ECB81]" /> : scene.kind === "mistakes"
+              ? <AlertTriangle className="h-4 w-4 text-[#F6465D]" /> : scene.kind === "words" ? <BookOpen className="h-4 w-4 text-[#F7A600]" />
+              : scene.kind === "example" ? <Sparkles className="h-4 w-4 text-[#F7A600]" /> : null}
+            <span>{W(i)}</span>
           </h3>,
         );
-        if (scene.kind === "example" && L.example) {
+        if (scene.kind === "example" && L.example && (L.example.chart || L.example.table)) {
           nodes.push(
-            <div key="chart" className="lp-chart">
+            <div key="chart" className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
               {L.example.chart && <LessonChart chart={L.example.chart} height={260} />}
               {L.example.table && <DataTable table={L.example.table} />}
             </div>,
@@ -391,87 +483,99 @@ function SceneView({ L, scene, upto, word, live, finished, onStartCheck, onRepla
         }
         break;
       case "bullet":
-        nodes.push(
-          <div key={gi} data-gi={gi} className={`lp-card is-bullet is-${st(i - 1)}`}>
-            <Sparkles className="lp-card-ic" /><span><Words line={it.line} now={now} word={word} /></span>
-          </div>,
-        );
+        cardRows.push(card(<Sparkles className="h-4 w-4 mt-1 shrink-0 text-[#F7A600]" />, W(i)));
         break;
       case "step":
-        nodes.push(
-          <div key={gi} data-gi={gi} className={`lp-card is-step is-${st(i - 1)}`}>
-            <span className="lp-num">{it.n}</span><span><Words line={it.line} now={now} word={word} /></span>
-          </div>,
-        );
+        cardRows.push(card(
+          <span className="h-5 w-5 mt-0.5 shrink-0 rounded-full bg-[#F7A600]/15 text-[#F7A600] text-[11px] font-bold flex items-center justify-center">{it.n}</span>,
+          W(i)));
         break;
       case "rule":
-        nodes.push(
-          <div key={gi} data-gi={gi} className={`lp-card is-rule is-${st(i - 1)}`}>
-            <Check className="lp-card-ic" /><span><Words line={it.line} now={now} word={word} /></span>
-          </div>,
-        );
+        cardRows.push(card(<Check className="h-4 w-4 mt-1 shrink-0 text-[#0ECB81]" />, W(i)));
         break;
       case "mistake":
-        nodes.push(
-          <div key={gi} data-gi={gi} className={`lp-card is-mistake is-${st(i - 1)}`}>
-            <X className="lp-card-ic" /><span><Words line={it.line} now={now} word={word} /></span>
-          </div>,
-        );
+        cardRows.push(card(<X className="h-4 w-4 mt-1 shrink-0 text-[#F6465D]" />, W(i)));
         break;
       case "word":
-        nodes.push(
-          <div key={gi} data-gi={gi} className={`lp-flash is-${st(i - 1)}`}>
-            <div className={`lp-flash-term${now && word < 0 ? " is-calling" : ""}`}>{it.term}</div>
-            <div className="lp-flash-means"><Words line={it.line} now={now} word={word} /></div>
-          </div>,
-        );
+        cardRows.push(card(null, (
+          <>
+            <span className="block text-sm font-bold text-[#F7A600]">{it.term}</span>
+            <span className="block text-[13.5px] text-foreground/85">{W(i)}</span>
+          </>
+        )));
         break;
       case "quote":
+        flushCards();
         nodes.push(
-          <div key={gi} data-gi={gi} className="lp-quote">
-            <Confetti />
-            <Quote className="lp-quote-ic" />
-            <span className="sq-label">In one line</span>
-            <div className="lp-quote-text"><Words line={it.line} now={now} word={word} /></div>
+          <div key={i} data-gi={scene.first + i} className={clsx("relative rounded-xl border border-[#0ECB81]/30 bg-[#0ECB81]/10 px-4 py-3", tone(i))}>
+            {live && st(i) === "now" && <Confetti />}
+            <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-[#0ECB81]">
+              <ShieldCheck className="h-3.5 w-3.5" /> In one line
+            </div>
+            <div className="mt-1 text-[15px] font-semibold leading-relaxed text-foreground">{W(i)}</div>
           </div>,
         );
         break;
       case "outro":
+        flushCards();
         nodes.push(
-          <div key={gi} data-gi={gi} className="lp-outro">
+          <div key={i} data-gi={scene.first + i} className="space-y-3">
             {finished && <Confetti />}
-            <p className="lp-p"><span className="lp-s is-now"><Words line={it.line} now={now} word={word} /></span></p>
-            <div className="lp-outro-actions">
-              <button type="button" className="sq-btn" onClick={onStartCheck}>
+            <p className={clsx("text-[15px] leading-relaxed", tone(i))}>{W(i)}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={onStartCheck}
+                className="inline-flex items-center gap-2 h-10 px-5 rounded-lg bg-[#F7A600] text-black text-sm font-bold uppercase tracking-wide cursor-pointer hover:bg-[#F7A600]/90">
                 {L.status === "passed" ? "Play the challenge again" : `Start the level ${L.lesson} challenge`} <ArrowRight className="h-4 w-4" />
               </button>
-              <button type="button" className="sq-chip" onClick={onReplay}><RotateCcw className="h-3.5 w-3.5" /> Listen again</button>
+              <button type="button" onClick={onReplay}
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full border border-white/[0.1] bg-white/[0.03] text-[11px] font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground hover:bg-white/[0.06] cursor-pointer">
+                <RotateCcw className="h-3.5 w-3.5" /> Listen again
+              </button>
             </div>
           </div>,
         );
         break;
     }
-  }
-  const cls = `lp-scene is-${scene.kind}${scene.kind === "words" ? " has-grid" : ""}`;
-  if (scene.kind === "words") {
-    const head = nodes.slice(0, 1);
-    return <div className={cls}>{head}<div className="lp-flashgrid">{nodes.slice(1)}</div></div>;
-  }
-  return <div className={cls}>{nodes}</div>;
+  });
+  flushCards();
+
+  return (
+    <>
+      <h2 className={clsx("text-2xl md:text-[28px] font-bold leading-tight text-foreground", titleIdx >= 0 && tone(titleIdx))}
+        data-gi={titleIdx >= 0 ? scene.first + titleIdx : undefined}>
+        {titleIdx >= 0 ? W(titleIdx) : L.title}
+      </h2>
+      {goalIdx >= 0 && (
+        <div data-gi={scene.first + goalIdx}
+          className={clsx("flex gap-2.5 rounded-lg border border-[#F7A600]/20 bg-[#F7A600]/[0.06] px-3.5 py-3 text-sm text-foreground/85", tone(goalIdx))}>
+          <Target className="h-4 w-4 text-[#F7A600] shrink-0 mt-0.5" />
+          <span>{W(goalIdx)}</span>
+        </div>
+      )}
+      {nodes}
+    </>
+  );
 }
 
 function Words({ line, now, word }: { line: SpokenLine; now: boolean; word: number }) {
   return (
     <>
-      {line.toks.map((k, i) => {
-        const state = !now ? "" : i < word ? " is-said" : i === word ? " is-now" : " is-todo";
-        return (
-          <span key={i}>
-            <span className={`lp-w${k.bold ? " is-key" : ""}${state}`}>{k.t}</span>
-            {i < line.toks.length - 1 ? " " : ""}
+      {line.toks.map((k, i) => (
+        <span key={i}>
+          <span
+            className={clsx(
+              "transition-colors duration-150",
+              k.bold && "font-semibold",
+              now && word >= 0 && i < word && "text-foreground",
+              now && i === word && "text-[#FFD166] font-semibold",
+              now && (word < 0 || i > word) && "text-foreground/70",
+            )}
+          >
+            {k.t}
           </span>
-        );
-      })}
+          {i < line.toks.length - 1 ? " " : ""}
+        </span>
+      ))}
     </>
   );
 }
