@@ -275,6 +275,24 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   Replit's sample world-1 texts, drawings and browser-voice hook are NOT copied (our lessons are the real course).
   CSS in `extra-utilities.css` block "SEAN School lesson page ... (LessonView, 2026-12-14)".
 
+- **v12 teaching-style A/B test (2026-12-15).** The owner found Listen mode boring and asked to compare two other ways of
+  teaching: **levels 15-20 = Story mode** ("Rafi's desk": a Dhaka trader + SEAN coach live one real gold day; cricket /
+  bazaar comparisons, a plot twist = the common mistake, "Did you know?" asides) and **levels 21-25 = Case mode** ("SEAN's
+  case files": the chart is cut at a mystery, the student guesses FIRST, the real next candles are revealed, clues explain why).
+  - Content: an optional `teach` block in the lesson JSON (`{style story|case, scenes[{label, title, text, chart?, aside?,
+    guess?{ask, options, answer?, after}}], brief}`), spec in SEAN-SCHOOL `course/FORMAT.md` "Teaching styles A/B";
+    `course_build.py check` validates it (`check_teach`), `png` draws `LNNN_teach*.png`. Backup of the old files:
+    SEAN-SCHOOL `_backup/lessons_2026-12-15/`.
+  - Server `_clean_teach` (guess answers travel with the lesson: not scored). Listen mode (`buildScript`) plays: title + goal
+    + one style line, the scenes (heading, text, aside box, guess = the player WAITS for a tap, then the chart reveal + the
+    "after" lines), rules, words, one line, then the brief ("Your turn" / "Your case file") and the challenge. Mistakes and
+    the textbook sections are not read; Read mode shows the scenes, then the textbook folded in `<details>`.
+  - Rating: "How was Story mode?" (Boring / OK / Loved it) at the end of both modes -> `POST /api/school/teach/{n}/vote
+    {score 1-3}` (kv `teach_votes`, last vote per level counts); `GET /api/school/teach` compares the two styles (votes +
+    first-try % of their level checks). Shared UI `components/school/TeachParts.tsx` (GuessBox, AsideBox, TeachVote).
+  - After editing a teach block: `course_build.py check N`, `push N`, then `voice_build.py all N-N` (lesson_lines.ts reads
+    `teach` too).
+
 ## Live Bot page in the Replit design (step 1, 2026-12-14)
 - `pages/LiveBot.tsx` copied from the owner's Replit mock-up with real data only. It shows no $ and no balance (numbers in R).
   - Header: auto trade pill, MT5 bridge and API dots, latency, heartbeat, and **Pause all**. Pause all (owner's choice) turns

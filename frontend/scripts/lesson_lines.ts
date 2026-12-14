@@ -18,6 +18,21 @@ function clean(L: any) {
     mistakes: (L.mistakes || []).slice(0, 8).map((x: any) => s(x, 400)),
     one_line: s(L.one_line, 400),
     words: (L.words || []).slice(0, 12).map((w: any) => ({ word: s(w.word, 40), means: s(w.means, 300) })),
+    teach: teach(L.teach),
+  };
+}
+
+// the teaching-style block (levels 15-25), capped like web/school.py _clean_teach (which also trims)
+const t = (v: unknown, k: number) => String(v ?? "").trim().slice(0, k);
+function teach(T: any) {
+  if (!T || !Array.isArray(T.scenes) || !T.scenes.length) return null;
+  return {
+    style: T.style, name: "", brief: t(T.brief, 1000),
+    scenes: T.scenes.slice(0, 10).map((sc: any) => ({
+      label: t(sc.label, 24), title: t(sc.title, 120), text: t(sc.text, 2000),
+      aside: sc.aside && t(sc.aside.text, 800) ? { title: t(sc.aside.title, 60) || "Did you know?", text: t(sc.aside.text, 800) } : null,
+      guess: sc.guess ? { ask: t(sc.guess.ask, 240), options: [], answer: null, after: t(sc.guess.after, 1000) } : null,
+    })),
   };
 }
 

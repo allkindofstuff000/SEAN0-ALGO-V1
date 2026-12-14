@@ -7,15 +7,16 @@ import { AnimatePresence, motion } from "framer-motion";
 import { clsx } from "clsx";
 import {
   Play, Pause, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw, Volume2, VolumeX, Headphones,
-  ListChecks, AlertTriangle, BookOpen, Target, ArrowRight, Check, X, Sparkles, ShieldCheck,
+  ListChecks, AlertTriangle, BookOpen, Target, ArrowRight, Check, X, Sparkles, ShieldCheck, Search, Clapperboard, Flag,
 } from "lucide-react";
 import { SeanBot, type BotMood } from "./SeanBot";
 import { LessonChart } from "./LessonChart";
 import { DataTable, Confetti } from "./QuizRunner";
+import { GuessBox, AsideBox, TeachVote } from "./TeachParts";
 import { WORLDS, worldOf, voiceManifest, voiceUrl, type LessonContent, type VoiceClip } from "@/lib/school";
 import { buildScript, type Item, type ItemKind, type Scene } from "@/lib/lessonScript";
 import {
-  LineSpeaker, canSpeak, loadPrefs, savePrefs, sortVoices, estimateMs, beep, preloadClip,
+  LineSpeaker, canSpeak, loadPrefs, savePrefs, sortVoices, estimateMs, beep, preloadClip, sfx,
   unlockNarrator, type SpokenLine, type VoicePrefs, type SoundState, type NarratorClip,
 } from "@/lib/speech";
 
@@ -59,6 +60,11 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, onDone, active = 
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [sound, setSound] = useState<SoundState | null>(null);
   const [pop, setPop] = useState(0);
+  // teaching-style levels: the guess tapped per part (scene index), and "SEAN asked and waits for the tap"
+  const [picks, setPicks] = useState<Record<number, number>>({});
+  const picksRef = useRef(picks);
+  picksRef.current = picks;
+  const [waiting, setWaiting] = useState(false);
   const speaker = useRef<LineSpeaker | null>(null);
   if (!speaker.current) speaker.current = new LineSpeaker();
   const gap = useRef<number | undefined>(undefined);
@@ -129,6 +135,11 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, onDone, active = 
       pitch: 1,
       onWord: setWord,
       onEnd: () => {
+        if (item.kind === "ask" && picksRef.current[cur.si] === undefined) {
+          setWaiting(true);
+          bot.current?.("think", "Your guess first! Tap an answer.");
+          return;
+        }
         const next = pos + 1;
         if (next >= total) {
           setPlaying(false);
@@ -171,6 +182,7 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, onDone, active = 
 
   const go = (p: number) => {
     window.clearTimeout(gap.current);
+    setWaiting(false);
     setFinished(false);
     setWord(-1);
     setPos(Math.max(0, Math.min(total - 1, p)));
@@ -202,6 +214,24 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, onDone, active = 
   };
   const prevScene = () => go(cur.ii > 0 ? scene.first : scenes[Math.max(0, cur.si - 1)].first);
   const nextScene = () => go(scenes[Math.min(scenes.length - 1, cur.si + 1)].first);
+  /** a guess was tapped: show the answer + the next candles and let SEAN go on with what really happened */
+  const choose = (si: number, idx: number) => {
+    if (picksRef.current[si] !== undefined) return;
+    const sc = scenes[si];
+    const ans = L.teach?.scenes[sc.ti ?? -1]?.guess?.answer ?? null;
+    unlockNarrator();
+    LineSpeaker.unlock();
+    setPicks((p) => ({ ...p, [si]: idx }));
+    if (ans == null) {
+      if (prefs.beeps) beep("ding");
+    } else if (prefs.sfx) sfx(idx === ans ? "right" : "wrong");
+    bot.current?.(ans == null ? "happy" : idx === ans ? "party" : "think",
+      ans == null ? "Locked in. Let's see what really happened." : idx === ans ? "Nice read! Now see why." : "Not this time. Watch why.");
+    const ask = sc.items.findIndex((x) => x.kind === "ask");
+    if (!started) setStarted(true);
+    go(sc.first + Math.max(0, ask) + 1);
+    setPlaying(true);
+  };
 
   const api = useRef({ toggle, go, prevScene, nextScene, pos });
   api.current = { toggle, go, prevScene, nextScene, pos };
@@ -240,8 +270,8 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, onDone, active = 
   const totalMin = Math.max(1, Math.round(lineMs.reduce((a, b) => a + b, 0) / prefs.rate / 60000));
 
   const w = WORLDS[worldOf(L.lesson)];
-  const mood: BotMood = finished || scene.kind === "oneline" ? "party" : scene.kind === "end" ? "happy" : "idle";
-  const status = !started ? "Ready when you are" : finished ? "Lesson done!" : playing ? "Explaining…" : "Paused";
+  const mood: BotMood = waiting ? "think" : finished || scene.kind === "oneline" ? "party" : scene.kind === "end" ? "happy" : "idle";
+  const status = !started ? "Ready when you are" : finished ? "Lesson done!" : waiting ? "Waiting for your guess" : playing ? "Explaining…" : "Paused";
 
   // tell the page bubble which part we are on (Replit: "Part 2: Gold's clock")
   useEffect(() => {
@@ -309,13 +339,14 @@ export function LessonPlayer({ lesson: L, onStartCheck, onBot, onDone, active = 
 
           <div ref={panel} className="relative p-5 md:p-7 space-y-4 md:max-h-[860px] overflow-y-auto">
             <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#F7A600]/80">
-              World {worldOf(L.lesson)} · {w?.name} · Level {L.lesson}
+              World {worldOf(L.lesson)} · {w?.name} · Level {L.lesson}{L.teach ? ` · ${L.teach.name}` : ""}
             </div>
             <AnimatePresence mode="wait">
               <motion.div key={cur.si} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.25 }} className="space-y-4">
                 <SceneView L={L} scene={scene} upto={started ? cur.ii : -1} word={started ? word : -1} live={started}
-                  onJump={(i) => jump(scene.first + i)} onStartCheck={onStartCheck} onReplay={() => start(0)} finished={finished} />
+                  onJump={(i) => jump(scene.first + i)} onStartCheck={onStartCheck} onReplay={() => start(0)} finished={finished}
+                  picked={picks[cur.si]} waiting={waiting} onChoose={(i) => choose(cur.si, i)} />
               </motion.div>
             </AnimatePresence>
           </div>
@@ -417,10 +448,16 @@ function SoundBars({ active }: { active: boolean }) {
 }
 
 // ── one part of the lesson on the stage (every line shown; said ones fade, the one being said lights up) ────────────
-function SceneView({ L, scene, upto, word, live, finished, onJump, onStartCheck, onReplay }: {
+function SceneView({ L, scene, upto, word, live, finished, onJump, onStartCheck, onReplay, picked, waiting, onChoose }: {
   L: LessonContent; scene: Scene; upto: number; word: number; live: boolean; finished: boolean;
   onJump: (i: number) => void; onStartCheck: () => void; onReplay: () => void;
+  picked?: number; waiting?: boolean; onChoose?: (i: number) => void;
 }) {
+  // a Story / Case part: its chart, aside and guess come from the teach scene
+  const tsc = scene.kind === "teach" ? L.teach?.scenes[scene.ti ?? -1] : undefined;
+  const askIdx = scene.items.findIndex((x) => x.kind === "ask");
+  // the guess's answer (chart reveal + SEAN's "after" lines) shows once tapped or once SEAN has moved past the question
+  const revealed = askIdx < 0 || picked !== undefined || finished || (live && upto > askIdx);
   const st = (i: number): "said" | "now" | "todo" => (!live ? "todo" : i < upto ? "said" : i === upto ? "now" : "todo");
   const tone = (i: number) => {
     const s = st(i);
@@ -431,7 +468,16 @@ function SceneView({ L, scene, upto, word, live, finished, onJump, onStartCheck,
   const goalIdx = scene.items.findIndex((x) => x.kind === "goal");
   const nodes: ReactNode[] = [];
   const cardRows: ReactNode[] = [];
+  const boxRows: ReactNode[] = [];
+  let boxTitle: ReactNode = null;
+  let boxBrief = false;
+  const flushBox = () => {
+    if (!boxRows.length && !boxTitle) return;
+    nodes.push(<AsideBox key={`b${nodes.length}`} title={boxTitle ?? "Did you know?"} brief={boxBrief}>{boxRows.splice(0)}</AsideBox>);
+    boxTitle = null;
+  };
   const flushCards = () => {
+    flushBox();
     if (!cardRows.length) return;
     nodes.push(
       <div key={`c${nodes.length}`} className={scene.kind === "words" ? "grid sm:grid-cols-2 gap-2" : "space-y-1.5"}>
@@ -469,10 +515,19 @@ function SceneView({ L, scene, upto, word, live, finished, onJump, onStartCheck,
             className={clsx("flex items-center gap-2 text-base font-semibold text-foreground", tone(i))}>
             {scene.kind === "rules" ? <ListChecks className="h-4 w-4 text-[#0ECB81]" /> : scene.kind === "mistakes"
               ? <AlertTriangle className="h-4 w-4 text-[#F6465D]" /> : scene.kind === "words" ? <BookOpen className="h-4 w-4 text-[#F7A600]" />
-              : scene.kind === "example" ? <Sparkles className="h-4 w-4 text-[#F7A600]" /> : null}
+              : scene.kind === "example" ? <Sparkles className="h-4 w-4 text-[#F7A600]" />
+              : scene.kind === "teach" ? (L.teach?.style === "case" ? <Search className="h-4 w-4 text-[#F7A600]" /> : <Clapperboard className="h-4 w-4 text-[#F7A600]" />)
+              : scene.kind === "end" && L.teach ? <Flag className="h-4 w-4 text-[#0ECB81]" /> : null}
             <span>{W(i)}</span>
           </h3>,
         );
+        if (tsc?.chart) {
+          nodes.push(
+            <div key="chart" className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
+              <LessonChart chart={tsc.chart} reveal={revealed ? tsc.chart.reveal ?? null : null} height={520} />
+            </div>,
+          );
+        }
         if (scene.kind === "example" && L.example && (L.example.chart || L.example.table)) {
           nodes.push(
             <div key="chart" className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
@@ -504,6 +559,49 @@ function SceneView({ L, scene, upto, word, live, finished, onJump, onStartCheck,
           </>
         )));
         break;
+      case "asidetitle":
+      case "brief":
+        if (it.kind === "asidetitle") {
+          flushCards();
+          boxTitle = W(i);
+          boxBrief = false;
+          break;
+        }
+        if (!boxTitle && !boxRows.length) {
+          flushCards();
+          boxTitle = scene.kind === "end" ? "Before the challenge" : "Did you know?";
+          boxBrief = true;
+        }
+        boxRows.push(<p key={i} data-gi={scene.first + i} onClick={() => onJump(i)} className={clsx("cursor-pointer", tone(i))}>{W(i)}</p>);
+        break;
+      case "aside":
+        boxRows.push(<p key={i} data-gi={scene.first + i} onClick={() => onJump(i)} className={clsx("cursor-pointer", tone(i))}>{W(i)}</p>);
+        break;
+      case "ask":
+        flushCards();
+        nodes.push(
+          <div key={i} data-gi={scene.first + i}>
+            <GuessBox ask={W(i)} options={tsc?.guess?.options ?? []} answer={tsc?.guess?.answer ?? null} picked={picked}
+              waiting={waiting && live && i === upto} onChoose={(x) => onChoose?.(x)} />
+          </div>,
+        );
+        break;
+      case "after":
+        flushCards();
+        if (!revealed) {
+          if (scene.items[i - 1]?.kind !== "after") {
+            nodes.push(<p key={i} className="text-[13px] italic text-muted-foreground">SEAN tells you what really happened after your guess.</p>);
+          }
+          break;
+        }
+        nodes.push(
+          <p key={i} data-gi={scene.first + i} onClick={() => onJump(i)}
+            className={clsx("text-[15px] leading-relaxed cursor-pointer rounded-md border-l-2 border-[#F7A600]/50 pl-3 py-0.5 transition-colors",
+              s === "now" ? "bg-white/[0.03]" : s === "said" ? "text-foreground/45" : live ? "text-foreground/30" : "text-foreground/80")}>
+            {W(i)}
+          </p>,
+        );
+        break;
       case "quote":
         flushCards();
         nodes.push(
@@ -532,6 +630,7 @@ function SceneView({ L, scene, upto, word, live, finished, onJump, onStartCheck,
                 <RotateCcw className="h-3.5 w-3.5" /> Listen again
               </button>
             </div>
+            {L.teach && <TeachVote lesson={L.lesson} teach={L.teach} />}
           </div>,
         );
         break;

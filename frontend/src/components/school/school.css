@@ -1307,3 +1307,8 @@ a.sq-node:hover { border-color: hsl(var(--primary) / 0.7); transform: translateY
   .bs-card { padding: 12px 10px 14px; border-radius: 14px; }
   .bs-caption { font-size: 17px; }
 }
+
+/* teaching-style test (levels 15-25): the guess box breathes while SEAN waits for the tap */
+@keyframes tc-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(247, 166, 0, 0); } 50% { box-shadow: 0 0 0 6px rgba(247, 166, 0, 0.14); } }
+.tc-pulse { animation: tc-pulse 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .tc-pulse { animation: none; } }

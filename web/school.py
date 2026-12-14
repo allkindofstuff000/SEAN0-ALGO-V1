@@ -494,7 +494,47 @@ def _clean_lesson(L: dict[str, Any]) -> dict[str, Any]:
         "words": [{"word": s(w.get("word"), 40), "means": s(w.get("means"), 300)} for w in (L.get("words") or [])[:12]],
         "check_ids": [str(i) for i in (L.get("check_ids") or []) if _ID_RE.match(str(i))][:30],
         "sources": _clean_sources(L.get("sources")),
+        **({"teach": t} if (t := _clean_teach(L.get("teach"), n)) else {}),
     }
+
+
+TEACH_STYLES = {"story": "Story mode", "case": "Case mode"}
+
+
+def _clean_teach(T: Any, n: int) -> dict[str, Any] | None:
+    """Teaching-style A/B test (levels 15-25, 2026-12-15): Listen mode plays these scenes instead of the textbook.
+    Guesses are not scored, so their answers may travel with the lesson."""
+    if not T:
+        return None
+    if not isinstance(T, dict) or T.get("style") not in TEACH_STYLES:
+        raise ValueError(f"lesson {n}: teach needs style story or case")
+    s = lambda v, k: str(v or "").strip()[:k]  # noqa: E731
+    scenes = []
+    for i, sc in enumerate((T.get("scenes") or [])[:10], 1):
+        if not isinstance(sc, dict) or not s(sc.get("title"), 120) or not s(sc.get("text"), 2000):
+            raise ValueError(f"lesson {n}: teach scene {i} needs a title and text")
+        try:
+            chart = _clean_chart(sc.get("chart"))
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"lesson {n} teach scene {i}: {exc}") from None
+        row: dict[str, Any] = {"label": s(sc.get("label"), 24) or f"Part {i}", "title": s(sc.get("title"), 120),
+                               "text": s(sc.get("text"), 2000), "chart": chart}
+        a = sc.get("aside")
+        if isinstance(a, dict) and s(a.get("text"), 800):
+            row["aside"] = {"title": s(a.get("title"), 60) or "Did you know?", "text": s(a.get("text"), 800)}
+        g = sc.get("guess")
+        if isinstance(g, dict):
+            opts = [s(o, 80) for o in (g.get("options") or [])[:4] if s(o, 80)]
+            ans = g.get("answer")
+            if len(opts) < 2 or not s(g.get("ask"), 240):
+                raise ValueError(f"lesson {n}: teach scene {i} guess needs an ask and 2-4 options")
+            if ans is not None and (not isinstance(ans, int) or isinstance(ans, bool) or not 0 <= ans < len(opts)):
+                raise ValueError(f"lesson {n}: teach scene {i} guess answer must be an option index or null")
+            row["guess"] = {"ask": s(g.get("ask"), 240), "options": opts, "answer": ans, "after": s(g.get("after"), 1000)}
+        scenes.append(row)
+    if not scenes:
+        raise ValueError(f"lesson {n}: teach has no scenes")
+    return {"style": T["style"], "name": TEACH_STYLES[T["style"]], "scenes": scenes, "brief": s(T.get("brief"), 1000)}
 
 
 def _clean_sources(src: Any) -> list[dict[str, str]]:
@@ -527,6 +567,10 @@ class Settings(BaseModel):
     hw_first: bool | None = None
     hw_free: list[int] | None = None   # levels whose questions open without the earlier homework
     open_extra: list[int] | None = None   # levels opened out of order (testing); [] closes them again
+
+
+class TeachVote(BaseModel):
+    score: int   # 1 = boring, 2 = OK, 3 = loved it
 
 
 class Reset(BaseModel):
@@ -894,6 +938,48 @@ def next_questions(mode: str = "smart", lesson: int = 0, n: int = 1, exclude: st
             rest = [q for q in qs if q not in wrong]
             pool = wrong + random.sample(rest, len(rest))
         return {"questions": [_public(q) for q in pool[:n]], "counts": _counts(lesson), "mode": mode, "practice": practice}
+
+
+def _teach_compare() -> list[dict[str, Any]]:
+    """The teaching-style test: per style the levels, the owner's votes and the first-try score of their checks."""
+    votes = S.kv.get("teach_votes") or {}
+    out = []
+    for style, name in TEACH_STYLES.items():
+        levels = sorted(n for n, L in S.lessons.items() if (L.get("teach") or {}).get("style") == style)
+        vs = [int(votes[str(n)]["score"]) for n in levels if str(n) in votes]
+        ids = [i for n in levels for i in _lesson_check_ids(n)]
+        seen = [i for i in ids if i in S.agg]
+        first = sum(1 for i in seen if S.agg[i].get("first_correct"))
+        out.append({"style": style, "name": name, "levels": levels, "votes": len(vs),
+                    "avg_vote": round(sum(vs) / len(vs), 2) if vs else None,
+                    "answered": len(seen), "first_try_pct": round(first / len(seen), 3) if seen else None})
+    return out
+
+
+@router.get("/teach")
+def teach_test() -> dict[str, Any]:
+    with _LOCK:
+        _db()
+        return {"styles": _teach_compare(), "votes": S.kv.get("teach_votes") or {}}
+
+
+@router.post("/teach/{n}/vote")
+def teach_vote(n: int, req: TeachVote) -> dict[str, Any]:
+    """'How was this way of teaching?' after a Story / Case mode lesson (1 boring, 2 OK, 3 loved it; last vote counts)."""
+    if req.score not in (1, 2, 3):
+        raise HTTPException(status_code=400, detail="score must be 1, 2 or 3")
+    with _LOCK:
+        _db()
+        L = S.lessons.get(n)
+        style = (L or {}).get("teach", {}).get("style") if L else None
+        if not style:
+            raise HTTPException(status_code=404, detail="this level has no teaching-style test")
+        if not _lesson_progress(n)["passed"] and not _is_open(n, _unlocked_upto()):
+            raise HTTPException(status_code=423, detail="lesson locked")
+        votes = dict(S.kv.get("teach_votes") or {})
+        votes[str(n)] = {"style": style, "score": req.score, "at": _iso(_now())}
+        _kv_set("teach_votes", votes)
+        return {"ok": True, "styles": _teach_compare()}
 
 
 @router.post("/answer")

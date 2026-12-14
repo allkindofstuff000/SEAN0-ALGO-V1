@@ -9,7 +9,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { clsx } from "clsx";
 import {
   AlertTriangle, ArrowLeft, ArrowRight, BookOpen, CalendarCheck, Check, ChevronLeft, ChevronRight, Flame, Headphones,
-  ListChecks, Lock, NotebookPen, RotateCcw, ShieldCheck, Star, Target, Trophy, X,
+  ListChecks, Lock, NotebookPen, RotateCcw, ShieldCheck, Star, Target, Trophy, X, Search, Clapperboard,
 } from "lucide-react";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { SeanBot, type BotMood } from "@/components/school/SeanBot";
@@ -18,6 +18,9 @@ import { QuizRunner, DataTable, Confetti } from "@/components/school/QuizRunner"
 import { LessonChart } from "@/components/school/LessonChart";
 import { LevelComplete } from "@/components/school/LevelComplete";
 import { LessonPlayer } from "@/components/school/LessonPlayer";
+import { GuessBox, AsideBox, TeachVote } from "@/components/school/TeachParts";
+import { BRIEF_LABEL } from "@/lib/lessonScript";
+import { sfx, beep, loadPrefs } from "@/lib/speech";
 import "@/components/school/school.css";
 import { SchoolApi, LINES, pick, WORLDS, worldOf, type LessonAward, type LessonContent, type SchoolPlayer, andList } from "@/lib/school";
 
@@ -131,6 +134,12 @@ export default function SchoolLesson() {
                     Level {L.lesson}{L.lesson % 10 === 0 ? " · boss" : ""}
                   </span>
                   <span className="px-2 py-1 rounded-md bg-white/[0.06] text-foreground/80">{L.minutes} min</span>
+                  {L.teach && (
+                    <span className="px-2 py-1 rounded-md bg-[#5B8DEF]/15 text-[#8FB2FF]"
+                      title="Levels 15-20 are taught as a story, 21-25 as detective cases. Rate each one at the end.">
+                      {L.teach.name}
+                    </span>
+                  )}
                   {L.status === "passed" && (
                     <span className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md bg-white/[0.06]" title={`${L.progress.stars} of 3 stars`}>
                       {[0, 1, 2].map((i) => (
@@ -469,6 +478,58 @@ function BackToMap({ ghost }: { ghost?: boolean }) {
 }
 
 // ── Read it myself: the goal, then every part as a numbered card ───────────────────────────────────────────────────
+/** Read mode of a Story / Case level: the same scenes as Listen mode, with the guesses to tap. */
+function TeachRead({ L }: { L: LessonContent }) {
+  const T = L.teach!;
+  const [picks, setPicks] = useState<Record<number, number>>({});
+  const choose = (i: number, x: number) => {
+    if (picks[i] !== undefined) return;
+    setPicks((p) => ({ ...p, [i]: x }));
+    const ans = T.scenes[i].guess?.answer;
+    const prefs = loadPrefs();
+    if (ans == null) {
+      if (prefs.beeps) beep("ding");
+    } else if (prefs.sfx) sfx(x === ans ? "right" : "wrong");
+  };
+  return (
+    <>
+      <div className="flex gap-2.5 rounded-lg border border-[#5B8DEF]/35 bg-[#5B8DEF]/[0.07] px-3.5 py-3 text-sm text-foreground/85">
+        {T.style === "case" ? <Search className="h-4 w-4 text-[#8FB2FF] shrink-0 mt-0.5" /> : <Clapperboard className="h-4 w-4 text-[#8FB2FF] shrink-0 mt-0.5" />}
+        {T.style === "case"
+          ? "This level is a detective case. Guess first, then read on to find out why."
+          : "This level is taught as a story. Watch what happens to Rafi, and learn it with him."}
+      </div>
+      {T.scenes.map((sc, i) => {
+        const shown = !sc.guess || picks[i] !== undefined;
+        return (
+          <div key={i} className="rounded-xl border border-white/[0.06] bg-[#0D1017] p-4 md:p-5 space-y-3">
+            <div className="flex items-center gap-2">
+              <span className="h-6 w-6 rounded-full bg-[#F7A600]/15 text-[#F7A600] text-[11px] font-bold flex items-center justify-center">{i + 1}</span>
+              <h3 className="text-sm font-semibold text-foreground">
+                <span className="text-muted-foreground">{sc.label} · </span>{sc.title}
+              </h3>
+            </div>
+            {sc.chart && (
+              <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
+                <LessonChart chart={sc.chart} reveal={shown ? sc.chart.reveal ?? null : null} height={680} />
+              </div>
+            )}
+            <RichText text={sc.text} />
+            {sc.aside && <AsideBox title={sc.aside.title}><RichText text={sc.aside.text} /></AsideBox>}
+            {sc.guess && (
+              <GuessBox ask={sc.guess.ask} options={sc.guess.options} answer={sc.guess.answer} picked={picks[i]} onChoose={(x) => choose(i, x)}>
+                {picks[i] !== undefined && (
+                  <div className="border-l-2 border-[#F7A600]/50 pl-3"><RichText text={sc.guess.after} /></div>
+                )}
+              </GuessBox>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 function ReadView({ L, done, onDone }: { L: LessonContent; done: boolean; onDone: () => void }) {
   const parts: { title: string; body: ReactNode }[] = [];
   if (L.intro) parts.push({ title: "Start", body: <RichText text={L.intro} /> });
@@ -521,6 +582,18 @@ function ReadView({ L, done, onDone }: { L: LessonContent; done: boolean; onDone
       ),
     });
   }
+  // a Story / Case level shows its scenes first; rules and words follow them, the textbook is folded at the end
+  const recapTitles = ["Rules to remember", "New words"];
+  const card = (p: { title: string; body: ReactNode }, pi: number) => (
+    <div key={`${p.title}-${pi}`} className="rounded-xl border border-white/[0.06] bg-[#0D1017] p-4 md:p-5 space-y-3">
+      <div className="flex items-center gap-2">
+        <span className="h-6 w-6 rounded-full bg-[#F7A600]/15 text-[#F7A600] text-[11px] font-bold flex items-center justify-center">{pi + 1}</span>
+        <h3 className="text-sm font-semibold text-foreground">{p.title}</h3>
+        {icons[p.title]}
+      </div>
+      {p.body}
+    </div>
+  );
   const icons: Record<string, ReactNode> = {
     "Rules to remember": <ListChecks className="h-4 w-4 text-[#0ECB81]" />,
     "Common mistakes": <AlertTriangle className="h-4 w-4 text-[#F6465D]" />,
@@ -534,20 +607,29 @@ function ReadView({ L, done, onDone }: { L: LessonContent; done: boolean; onDone
         <Target className="h-4 w-4 text-[#F7A600] shrink-0 mt-0.5" />
         {L.goal}
       </div>
-      {parts.map((p, pi) => (
-        <div key={pi} className="rounded-xl border border-white/[0.06] bg-[#0D1017] p-4 md:p-5 space-y-3">
-          <div className="flex items-center gap-2">
-            <span className="h-6 w-6 rounded-full bg-[#F7A600]/15 text-[#F7A600] text-[11px] font-bold flex items-center justify-center">{pi + 1}</span>
-            <h3 className="text-sm font-semibold text-foreground">{p.title}</h3>
-            {icons[p.title]}
-          </div>
-          {p.body}
-        </div>
-      ))}
+      {L.teach && <TeachRead L={L} />}
+      {(L.teach ? parts.filter((p) => recapTitles.includes(p.title)) : parts).map((p, pi) => card(p, pi + (L.teach ? L.teach.scenes.length : 0)))}
       {L.one_line && (
         <div className="inline-flex items-start gap-2 rounded-xl border border-[#0ECB81]/30 bg-[#0ECB81]/10 px-3.5 py-2 text-sm font-semibold text-[#0ECB81]">
           <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5" /> {L.one_line}
         </div>
+      )}
+      {L.teach?.brief && (
+        <AsideBox title={BRIEF_LABEL[L.teach.style] ?? "Before the challenge"} brief>
+          <RichText text={L.teach.brief} />
+        </AsideBox>
+      )}
+      {L.teach && <TeachVote lesson={L.lesson} teach={L.teach} />}
+      {L.teach && (
+        <details className="group rounded-xl border border-white/[0.06] bg-black/20 px-4 py-3">
+          <summary className="list-none cursor-pointer inline-flex items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground">
+            <BookOpen className="h-4 w-4" /> The classic textbook version of this level
+            <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
+          </summary>
+          <div className="mt-3 space-y-3">
+            {parts.filter((p) => !recapTitles.includes(p.title)).map((p, pi) => card(p, pi))}
+          </div>
+        </details>
       )}
       <button type="button" onClick={onDone} disabled={done}
         className="w-full h-10 rounded-xl border border-[#0ECB81]/40 text-sm font-semibold text-[#0ECB81] hover:bg-[#0ECB81]/10 disabled:opacity-60 cursor-pointer inline-flex items-center justify-center gap-2">

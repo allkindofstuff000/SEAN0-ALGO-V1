@@ -187,8 +187,27 @@ export type LessonContent = {
   words?: { word: string; means: string }[];
   /** web pages the lesson's facts were checked against */
   sources?: Source[];
+  /** teaching-style test (levels 15-25): Listen mode plays these scenes instead of the textbook sections */
+  teach?: Teach | null;
   prev?: number | null;
   next?: number | null;
+};
+
+export type TeachStyle = "story" | "case";
+export type TeachScene = {
+  label: string;
+  title: string;
+  text: string;
+  /** the chart's `reveal` (drawings + the next candles) is shown only after the guess */
+  chart?: (SchoolChart & { reveal?: ChartDrawings | null }) | null;
+  aside?: { title: string; text: string } | null;
+  /** not scored: the player waits for a tap, then shows the chart reveal and reads `after` */
+  guess?: { ask: string; options: string[]; answer: number | null; after: string } | null;
+};
+export type Teach = { style: TeachStyle; name: string; scenes: TeachScene[]; brief: string };
+export type TeachStyleStats = {
+  style: TeachStyle; name: string; levels: number[]; votes: number; avg_vote: number | null;
+  answered: number; first_try_pct: number | null;
 };
 
 export type SchoolPack = {
@@ -358,6 +377,10 @@ export const SchoolApi = {
     apiPost<HwSubmitResult>(`/api/school/homework/${n}/submit`, { answers }),
   hwSelfCheck: (n: number, sub_id: number, checks: Record<string, boolean[]>) =>
     apiPost<HwSelfCheckResult>(`/api/school/homework/${n}/selfcheck`, { sub_id, checks }),
+  teachVote: (n: number, score: 1 | 2 | 3) =>
+    apiPost<{ ok: boolean; styles: TeachStyleStats[] }>(`/api/school/teach/${n}/vote`, { score }),
+  teachTest: () =>
+    apiGet<{ styles: TeachStyleStats[]; votes: Record<string, { style: TeachStyle; score: number; at: string }> }>("/api/school/teach"),
   chat: (before = "", limit = 40) =>
     apiGet<{ items: ChatItem[]; more: boolean; player: SchoolPlayer }>("/api/school/chat?" + qs({ before, limit })),
 };
