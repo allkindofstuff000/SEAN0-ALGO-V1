@@ -134,6 +134,21 @@ export function useAutotrade(strategy: string) {
   });
 }
 
+// Live Bot page: prices of every traded symbol + the dollar index (server caches 15 s).
+export function useMarketWatch() {
+  return useQuery({ queryKey: ["market-watch"], queryFn: Api.marketWatch, refetchInterval: 10_000 });
+}
+
+// Server health: bot heartbeats, stalled bots, and the round trip time (latency_ms).
+export function useHealth() {
+  return useQuery({ queryKey: ["health"], queryFn: Api.health, refetchInterval: 10_000 });
+}
+
+// Every auto trade switch + the PC program (MT5 bridge) status in one call.
+export function useAutotradeAll() {
+  return useQuery({ queryKey: ["autotrade-all"], queryFn: Api.autotradeAll, refetchInterval: 5_000 });
+}
+
 export function useBacktestHistory() {
   return useQuery({
     queryKey: ["backtest-history"],

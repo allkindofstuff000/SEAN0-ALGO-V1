@@ -2269,6 +2269,122 @@ def _plans_load() -> dict[str, Any]:
         return {}
 
 
+# ── Market watch (Live Bot page, 2026-12-14) ─────────────────────────────────────────────────────────────────────
+# Every symbol a bot trades + a US dollar index worked out from 6 OANDA pairs (the ICE DXY formula; OANDA has no DXY).
+# OANDA: price = the forming H1 candle's mid, change vs the previous New York 17:00 daily close. Crypto: Coinbase spot,
+# change over 24 h. Cached (single-flight) so viewers never hit the sources more than every 15 s / 10 min.
+_MW_OANDA = [("XAUUSD", "Gold", "XAU_USD", 2), ("NAS100", "NASDAQ 100", "NAS100_USD", 1), ("USOIL", "WTI crude oil", "WTICO_USD", 2)]
+_MW_DXY = {"EUR_USD": -0.576, "USD_JPY": 0.136, "GBP_USD": -0.119, "USD_CAD": 0.091, "USD_SEK": 0.042, "USD_CHF": 0.036}
+_MW_ORDER = ["XAUUSD", "BTCUSD", "ETHUSD", "SOLUSD", "NAS100", "USOIL", "DXY"]
+
+
+def _mw_oanda_candles(inst: str, gran: str, count: int) -> list[dict[str, Any]]:
+    import requests as _rq  # noqa: PLC0415
+    from strategies.orb_cfd import engine as _orb  # noqa: PLC0415
+    params: dict[str, Any] = {"granularity": gran, "count": count, "price": "M"}
+    if gran == "D":
+        params.update({"dailyAlignment": 17, "alignmentTimezone": "America/New_York"})
+    r = _rq.get(f"{_orb._base_url()}/v3/instruments/{inst}/candles", headers=_orb._hdr(), timeout=10, params=params)
+    r.raise_for_status()
+    return r.json().get("candles", [])
+
+
+def _mw_prev_closes() -> dict[str, float]:
+    """Previous daily close (NY 17:00) per OANDA instrument; 10-minute cache."""
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    def one(inst: str) -> tuple[str, float | None]:
+        try:
+            cs = _mw_oanda_candles(inst, "D", 2)
+            return inst, float(cs[-2]["mid"]["c"]) if len(cs) >= 2 else None
+        except Exception:  # noqa: BLE001
+            return inst, None
+
+    insts = [i for _, _, i, _ in _MW_OANDA] + list(_MW_DXY)
+    with ThreadPoolExecutor(max_workers=len(insts)) as ex:
+        return {k: v for k, v in ex.map(one, insts) if v is not None}
+
+
+def _mw_dxy(vals: dict[str, float]) -> float | None:
+    if any(k not in vals for k in _MW_DXY):
+        return None
+    out = 50.14348112
+    for k, w in _MW_DXY.items():
+        out *= vals[k] ** w
+    return out
+
+
+def _mw_compute() -> list[dict[str, Any]]:
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    prev = _crypto_cached(("mw", "prev"), 600, _mw_prev_closes)
+    insts = [i for _, _, i, _ in _MW_OANDA] + list(_MW_DXY)
+
+    def h1(inst: str) -> tuple[str, list[dict[str, Any]]]:
+        try:
+            return inst, _mw_oanda_candles(inst, "H1", 25)
+        except Exception:  # noqa: BLE001
+            return inst, []
+
+    with ThreadPoolExecutor(max_workers=len(insts)) as ex:
+        bars = dict(ex.map(h1, insts))
+    items: dict[str, dict[str, Any]] = {}
+    for sym, name, inst, digits in _MW_OANDA:
+        cs = bars.get(inst) or []
+        if not cs:
+            continue
+        price = float(cs[-1]["mid"]["c"])
+        if sym == "XAUUSD":
+            try:
+                lp = api_live_price()
+                if lp.get("initialized") and lp.get("price"):
+                    price = float(lp["price"])
+            except Exception:  # noqa: BLE001
+                pass
+        pc = prev.get(inst)
+        items[sym] = {"symbol": sym, "name": name, "price": round(price, digits + 1), "digits": digits,
+                      "prev": pc, "change_pct": round((price / pc - 1) * 100, 3) if pc else None,
+                      "spark": [float(c["mid"]["c"]) for c in cs[-24:]], "source": "OANDA", "time": cs[-1]["time"]}
+    # Dollar index from the six pairs, bar by bar (bars matched on their open time).
+    series = {k: {c["time"]: float(c["mid"]["c"]) for c in (bars.get(k) or [])} for k in _MW_DXY}
+    times = sorted(set.intersection(*(set(v) for v in series.values()))) if all(series.values()) else []
+    spark = [v for v in (_mw_dxy({k: series[k][t] for k in _MW_DXY}) for t in times[-24:]) if v is not None]
+    now_vals = {k: float(bars[k][-1]["mid"]["c"]) for k in _MW_DXY if bars.get(k)}
+    dxy, dxy_prev = _mw_dxy(now_vals), _mw_dxy(prev)
+    if dxy is not None:
+        items["DXY"] = {"symbol": "DXY", "name": "US dollar index (calc.)", "price": round(dxy, 3), "digits": 3,
+                        "prev": round(dxy_prev, 3) if dxy_prev else None,
+                        "change_pct": round((dxy / dxy_prev - 1) * 100, 3) if dxy_prev else None,
+                        "spark": [round(v, 3) for v in spark], "source": "OANDA (6 pairs)",
+                        "time": bars["EUR_USD"][-1]["time"]}
+    for key, name in (("BTC", "Bitcoin"), ("ETH", "Ethereum"), ("SOL", "Solana")):
+        if key not in _crypto_fetchers:
+            continue
+        try:
+            snap = _crypto_spot_cached(key)
+            df = _crypto_cached(("mw", key, "h1"), 60, lambda k=key: _crypto_fetchers[k].fetch_display_candles("1h", 25))
+            closes = [float(x) for x in df["close"].tolist()] if df is not None and len(df) else []
+            price = float(snap["price"])
+            ref = closes[-25] if len(closes) >= 25 else (closes[0] if closes else None)
+            items[f"{key}USD"] = {"symbol": f"{key}USD", "name": name, "price": price, "digits": 2, "prev": ref,
+                                  "change_pct": round((price / ref - 1) * 100, 3) if ref else None,
+                                  "spark": closes[-24:] + [price], "source": "Coinbase", "time": snap.get("time"),
+                                  "change_basis": "24h"}
+        except Exception:  # noqa: BLE001
+            continue
+    return [items[k] for k in _MW_ORDER if k in items]
+
+
+@app.get("/api/market-watch", tags=["live"])
+def api_market_watch() -> dict[str, Any]:
+    try:
+        items = _crypto_cached(("mw", "all"), 15, _mw_compute)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("[MARKET WATCH] %s", exc)
+        items = []
+    return {"items": items, "time": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")}
+
+
 class PlansSync(BaseModel):
     plans: list[dict[str, Any]]
 
@@ -3466,6 +3582,14 @@ try:
     app.include_router(_news_router)
 except Exception as _news_exc:  # noqa: BLE001
     LOGGER.warning("[NEWS] news page not loaded: %s", _news_exc)
+
+# TRADE TRACKING (/api/tracking/*, page /trade-tracking): MT5 account journal synced by the SeanAlgoTracker EA.
+# Page endpoints need the dashboard login; /api/tracking/sync checks the per-account sync key.
+try:
+    from web.tracking import router as _tracking_router
+    app.include_router(_tracking_router)
+except Exception as _tracking_exc:  # noqa: BLE001
+    LOGGER.warning("[TRACKING] trade tracking not loaded: %s", _tracking_exc)
 
 # Dashboard LOGIN for the domain (/login, /logout, /api/auth/*). nginx gates https://seanalgo.tech with
 # auth_request -> /api/auth/check; if this router is missing that path 404s (see serve_spa), so the

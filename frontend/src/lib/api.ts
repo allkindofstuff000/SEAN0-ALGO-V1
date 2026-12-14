@@ -33,6 +33,7 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const apiGet = <T>(path: string) => http<T>(path);
+export const apiDelete = <T>(path: string) => http<T>(path, { method: "DELETE" });
 export const apiPost = <T>(path: string, body?: unknown) =>
   http<T>(path, { method: "POST", body: body ? JSON.stringify(body) : undefined });
 
@@ -350,7 +351,61 @@ export type OpenTradesResponse = {
   account: { account_type?: string; server?: string; balance?: number; equity?: number; currency?: string };
 };
 
+/** One row of the Live Bot market watch (GET /api/market-watch). */
+export type MarketWatchItem = {
+  symbol: string; name: string; price: number; digits: number; prev: number | null; change_pct: number | null;
+  spark: number[]; source: string; time: string | null; change_basis?: string;
+};
+/** GET /api/health (only the fields the Live Bot page reads). */
+export type HealthStatus = {
+  status: string; bot_heartbeats: Record<string, number>; bot_stalled: string[]; stopped_units: string[];
+  market_open: boolean; mongo_available: boolean; latency_ms?: number;
+};
+// Trade Tracking: MT5 account journal synced by the SeanAlgoTracker EA (/api/tracking/*, login only)
+export type TrackedAccount = {
+  id: number; name: string; broker: string; login: string; server: string; currency: string;
+  balance: number | null; equity: number | null; status: "online" | "offline" | "never";
+  tradeCount: number; lastSyncAt: string | null; createdAt: string;
+};
+export type TrackedTrade = {
+  id: string; accountId: number; ticket: string; symbol: string; side: "BUY" | "SELL"; lots: number | null;
+  openPrice: number | null; closePrice: number | null; openedAt: string | null; closedAt: string;
+  profit: number; commission: number; swap: number; magic?: number | null; comment?: string | null;
+};
+export type TrackedCashFlow = { accountId: number; kind: string; amount: number; at: string };
+export type TrackedPosition = {
+  accountId: number; ticket: string; symbol: string; side: "BUY" | "SELL"; lots: number; openPrice: number;
+  currentPrice: number | null; profit: number; openedAt: string | null; sl?: number | null; tp?: number | null;
+  magic?: number | null;
+};
+export type TrackingDashboard = {
+  accounts: TrackedAccount[]; trades: TrackedTrade[]; cashFlows: TrackedCashFlow[];
+  openPositions: TrackedPosition[]; startingBalance: number; lastSyncAt: string | null;
+};
+export type NewTrackedAccount = { name: string; broker: string; login: string; server: string; currency: string };
+
+export type AutotradeAll = { strategies: AutotradeState[]; placer: AutotradeState["placer"] & { version?: string } };
+
 export const Api = {
+  marketWatch: () => apiGet<{ items: MarketWatchItem[]; time: string }>("/api/market-watch"),
+  health: async () => {
+    const t0 = performance.now();
+    const h = await apiGet<HealthStatus>("/api/health");
+    return { ...h, latency_ms: Math.round(performance.now() - t0) };
+  },
+  autotradeAll: () => apiGet<AutotradeAll>("/api/autotrade"),
+  trackingDashboard: (p: { accountId?: number; from?: string }) => {
+    const q = new URLSearchParams();
+    if (p.accountId != null) q.set("accountId", String(p.accountId));
+    if (p.from) q.set("from", p.from);
+    const qs = q.toString();
+    return apiGet<TrackingDashboard>(qs ? `/api/tracking/dashboard?${qs}` : "/api/tracking/dashboard");
+  },
+  createTrackedAccount: (body: NewTrackedAccount) =>
+    apiPost<{ account: TrackedAccount; syncKey: string }>("/api/tracking/accounts", body),
+  rotateTrackedKey: (id: number) =>
+    apiPost<{ account: TrackedAccount; syncKey: string }>(`/api/tracking/accounts/${id}/key`),
+  deleteTrackedAccount: (id: number) => apiDelete<{ ok: boolean }>(`/api/tracking/accounts/${id}`),
   plans: (limit = 200) => apiGet<PlansResponse>(`/api/plans?limit=${limit}`),
   openTrades: () => apiGet<OpenTradesResponse>("/api/open-trades"),
   autotrade: (strategy: string) => apiGet<AutotradeState>(`/api/autotrade/${strategy}`),

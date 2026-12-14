@@ -22,6 +22,7 @@ const pages = {
   SchoolLesson: () => import("./pages/SchoolLesson"),
   SchoolHomework: () => import("./pages/SchoolHomework"),
   News: () => import("./pages/News"),
+  TradeTracking: () => import("./pages/TradeTracking"),
 };
 const LiveBot = lazy(pages.LiveBot);
 const RsiEma = lazy(pages.RsiEma);
@@ -37,6 +38,7 @@ const School = lazy(pages.School);
 const SchoolLesson = lazy(pages.SchoolLesson);
 const SchoolHomework = lazy(pages.SchoolHomework);
 const News = lazy(pages.News);
+const TradeTracking = lazy(pages.TradeTracking);
 
 // Once the first page is up, fetch the other pages' code in the background, so a navbar click shows the
 // page at once instead of a blank screen while its chunk downloads. Skipped when the phone asks to save data.
@@ -76,6 +78,7 @@ function Router() {
       <Route path="/smc-gold" component={SmcGold} />
       <Route path="/plans" component={Plans} />
       <Route path="/news" component={News} />
+      <Route path="/trade-tracking" component={TradeTracking} />
       <Route path="/school" component={School} />
       <Route path="/school/lesson/:n" component={SchoolLesson} />
       <Route path="/school/homework/:n" component={SchoolHomework} />

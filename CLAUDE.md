@@ -265,6 +265,40 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
     Replit's Video Quizzes tab is NOT copied (removed the same day). localStorage `school-tab` (old path / bos values map).
   - New dep `framer-motion` ^12. Missing Replit utilities are in `extra-utilities.css` block "SEAN School (Replit 2026-12-14)".
 
+## Live Bot page in the Replit design (step 1, 2026-12-14)
+- `pages/LiveBot.tsx` copied from the owner's Replit mock-up with real data only. It shows no $ and no balance (numbers in R).
+  - Header: auto trade pill, MT5 bridge and API dots, latency, heartbeat, and **Pause all**. Pause all (owner's choice) turns
+    every ON auto trade switch OFF (`POST /api/autotrade/{key}` `{enabled:false}`, no PIN needed for OFF). It asks first.
+  - KPI strip (today / open / 30-day win rate, PF, max DD / bots live) and the trading sessions timeline with our bot windows
+    (`components/livebot/TradingSessions.tsx`).
+  - Strategies table: 10 bots from `lib/livebot.ts` `BOTS`, status from `/api/bot/status` + heartbeats from `/api/health`,
+    30-day sparkline, Start / Stop (Stop asks first).
+  - Result curve in R, open trades (`/api/open-trades`), signal log of the last 7 days, auto trader panel, market watch.
+- `GET /api/market-watch` (web_server.py): gold / NAS100 / USOIL from OANDA, BTC / ETH / SOL from Coinbase, and DXY computed
+  from the 6 ICE pairs on OANDA. Change vs the previous daily close (crypto: 24 h). Cached 15 s, previous closes 10 min.
+- Step 2 (not built): bar-by-bar decision log + $ P&L (needs bot + PC program changes).
+
+## TRADE TRACKING (dashboard /trade-tracking, 2026-12-14)
+- A journal of any MT5 account, copied from the owner's Replit mock-up. Navbar link after News.
+  Files: `pages/TradeTracking.tsx`, `components/tracking/*`, `lib/tracking-stats.ts`; charts use `recharts` and the
+  dialogs `@radix-ui/react-dialog` (`components/ui/dialog.tsx`).
+- **How an account syncs:**
+  - The page "Add account" (name, login, server, currency) returns a sync key ONCE. Only its SHA-256 is stored.
+    "Issue new sync key" rotates it.
+  - The read-only EA `frontend/public/SeanAlgoTracker.mq5` (v1.01, compiles with 0 errors; download `GET /api/tracking/ea`)
+    posts balance, equity, open positions and closed deals to `POST /api/tracking/sync` with header `X-Sync-Key`.
+  - The EA syncs every 60 s and after each deal. The first run sends the whole history, later runs resend 2 days.
+- Backend `web/tracking.py` (router in web_server.py). Storage SQLite `/opt/sean0algo/tracking.db`: tables accounts and deals,
+  one row per closing deal / deposit / withdrawal, upserted on (account, ticket).
+  - `GET /api/tracking/dashboard?accountId=&from=` → accounts, trades, cashFlows, openPositions, startingBalance, lastSyncAt.
+  - `POST /api/tracking/accounts`, `POST /accounts/{id}/key`, `DELETE /accounts/{id}`.
+- **Security:**
+  - Every page endpoint needs the dashboard login cookie (`web.auth._session_user`), so the open :8080 API never shows the
+    balances or trades.
+  - `/api/tracking/sync` is open in the domain nginx (`location = /api/tracking/sync`) and checks the key instead. A login
+    mismatch answers 409; 20 wrong keys per IP in 15 min answers 429.
+  - Back up tracking.db with the rest of the state.
+
 ## CRT research (2026-12-07, rejected)
 - **What was tested:** `strategies/crt/engine.py` + `research/crt/` (see RESULTS.md). Candle Range Theory on 10 years of
   OANDA gold, H1 to W, with and against the trend. Plus a Daily-CRT bias with an M5 sweep->OB->FVG entry, and H4 CRT
@@ -400,7 +434,7 @@ $//'` before tarring; ship `core/__init__.py` so staged imports work; run import
   (Signal History reads this)
 
 ## Frontend layout
-Routes: `/` & `/live-bot` → `LiveBot`; `/rsi-ema` → `RsiEma`; `/vwap-st` → `VwapSt`; `/school` → `School` (quiz bot),
+Routes: `/` & `/live-bot` → `LiveBot`; `/trade-tracking` → `TradeTracking`; `/rsi-ema` → `RsiEma`; `/vwap-st` → `VwapSt`; `/school` → `School` (quiz bot),
 `/school/lesson/:n` → `SchoolLesson`, `/school/homework/:n` → `SchoolHomework`.
 **Navbar + My Plans + News (2026-12-14):** restyled to the owner's Replit mock-up (`...janeway.replit.dev`): TopNav =
 brand, My Plans (active count), News (countdown), Strategies dropdown (every strategy page), School pill (game level),

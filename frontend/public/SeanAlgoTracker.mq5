@@ -1,0 +1,232 @@
+//+------------------------------------------------------------------+
+//| SeanAlgoTracker.mq5                                              |
+//| Pushes this account's balance, open positions and closed trade   |
+//| history to SEAN ALGO Trade Tracking (https://seanalgo.tech).     |
+//| READ ONLY: it never opens, closes or changes any order.          |
+//|                                                                  |
+//| Setup:                                                           |
+//|  1. Tools > Options > Expert Advisors > tick "Allow WebRequest"  |
+//|     and add https://seanalgo.tech                                |
+//|  2. Attach this EA to any one chart of the account you added.    |
+//|  3. Paste the Sync URL and Sync key shown in Trade Tracking.     |
+//+------------------------------------------------------------------+
+#property copyright "SEAN ALGO"
+#property version   "1.01"
+#property strict
+
+input string SyncUrl      = "https://seanalgo.tech/api/tracking/sync"; // Sync URL (from Trade Tracking)
+input string SyncKey      = "";   // Sync key (from Trade Tracking)
+input int    IntervalSec  = 60;   // Sync every N seconds
+
+#define BATCH 1000
+#define EA_VERSION "1.01"
+
+datetime g_lastFullSync = 0;   // server time of last successful history push
+bool     g_blocked      = false; // wrong key / wrong account: stop until the inputs change
+
+//--- helpers ---------------------------------------------------------
+string Esc(string s)
+{
+   StringReplace(s, "\\", "\\\\");
+   StringReplace(s, "\"", "\\\"");
+   StringReplace(s, "\r", " ");
+   StringReplace(s, "\n", " ");
+   return s;
+}
+
+int ServerOffset()
+{
+   // seconds the trade server clock is ahead of UTC, rounded to 15 min
+   long diff = (long)TimeTradeServer() - (long)TimeGMT();
+   return (int)(MathRound(diff / 900.0) * 900);
+}
+
+string Iso(datetime serverTime)
+{
+   datetime utc = (datetime)((long)serverTime - ServerOffset());
+   MqlDateTime t; TimeToStruct(utc, t);
+   return StringFormat("%04d-%02d-%02dT%02d:%02d:%02dZ", t.year, t.mon, t.day, t.hour, t.min, t.sec);
+}
+
+string Num(double v, int digits = 5) { return DoubleToString(v, digits); }
+
+bool Post(string body)
+{
+   char data[]; char result[]; string resHeaders;
+   StringToCharArray(body, data, 0, StringLen(body), CP_UTF8);
+   string headers = "Content-Type: application/json\r\nX-Sync-Key: " + SyncKey + "\r\n";
+   ResetLastError();
+   int code = WebRequest("POST", SyncUrl, headers, 15000, data, result, resHeaders);
+   if(code == -1)
+   {
+      Print("SEAN ALGO Tracker: WebRequest failed (", GetLastError(),
+            "). Add https://seanalgo.tech to Tools > Options > Expert Advisors > Allow WebRequest.");
+      return false;
+   }
+   if(code == 401 || code == 409)
+   {
+      // wrong key, or the key belongs to another account: no point retrying every minute
+      g_blocked = true;
+      Print("SEAN ALGO Tracker: ", CharArrayToString(result, 0, -1, CP_UTF8),
+            " Fix the inputs (F7) to start syncing again.");
+      return false;
+   }
+   if(code != 200)
+   {
+      Print("SEAN ALGO Tracker: server answered ", code, " ", CharArrayToString(result, 0, -1, CP_UTF8));
+      return false;
+   }
+   return true;
+}
+
+string PositionsJson()
+{
+   string out = "[";
+   int n = PositionsTotal();
+   for(int i = 0; i < n; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      string side = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY ? "BUY" : "SELL";
+      if(StringLen(out) > 1) out += ",";
+      out += "{\"ticket\":\"" + IntegerToString((long)ticket) + "\""
+           + ",\"symbol\":\"" + Esc(PositionGetString(POSITION_SYMBOL)) + "\""
+           + ",\"side\":\"" + side + "\""
+           + ",\"lots\":" + Num(PositionGetDouble(POSITION_VOLUME), 2)
+           + ",\"openPrice\":" + Num(PositionGetDouble(POSITION_PRICE_OPEN))
+           + ",\"currentPrice\":" + Num(PositionGetDouble(POSITION_PRICE_CURRENT))
+           + ",\"sl\":" + Num(PositionGetDouble(POSITION_SL))
+           + ",\"tp\":" + Num(PositionGetDouble(POSITION_TP))
+           + ",\"magic\":" + IntegerToString(PositionGetInteger(POSITION_MAGIC))
+           + ",\"profit\":" + Num(PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP), 2)
+           + ",\"openedAt\":\"" + Iso((datetime)PositionGetInteger(POSITION_TIME)) + "\"}";
+   }
+   return out + "]";
+}
+
+string Head()
+{
+   return "{\"login\":\"" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "\""
+        + ",\"server\":\"" + Esc(AccountInfoString(ACCOUNT_SERVER)) + "\""
+        + ",\"currency\":\"" + Esc(AccountInfoString(ACCOUNT_CURRENCY)) + "\""
+        + ",\"eaVersion\":\"" + EA_VERSION + "\""
+        + ",\"balance\":" + Num(AccountInfoDouble(ACCOUNT_BALANCE), 2)
+        + ",\"equity\":" + Num(AccountInfoDouble(ACCOUNT_EQUITY), 2)
+        + ",\"positions\":" + PositionsJson();
+}
+
+//--- main sync -------------------------------------------------------
+void Sync()
+{
+   if(g_blocked) return;
+   if(SyncUrl == "" || SyncKey == "")
+   {
+      Print("SEAN ALGO Tracker: set SyncUrl and SyncKey in the EA inputs.");
+      return;
+   }
+
+   // First run sends the whole history; later runs resend the last 2 days.
+   datetime from = g_lastFullSync > 0 ? g_lastFullSync - 2 * 86400 : 0;
+   datetime now  = TimeTradeServer() + 86400;
+   if(!HistorySelect(0, now)) return;
+
+   int total = HistoryDealsTotal();
+
+   // Map position id -> entry deal (time, price, volume, commission)
+   ulong    posIds[];  datetime posTime[];  double posPrice[];  double posVol[];  double posComm[];
+   ArrayResize(posIds, 0); ArrayResize(posTime, 0); ArrayResize(posPrice, 0); ArrayResize(posVol, 0); ArrayResize(posComm, 0);
+   for(int i = 0; i < total; i++)
+   {
+      ulong d = HistoryDealGetTicket(i);
+      if(HistoryDealGetInteger(d, DEAL_ENTRY) != DEAL_ENTRY_IN) continue;
+      int k = ArraySize(posIds);
+      ArrayResize(posIds, k + 1); ArrayResize(posTime, k + 1); ArrayResize(posPrice, k + 1);
+      ArrayResize(posVol, k + 1); ArrayResize(posComm, k + 1);
+      posIds[k]   = (ulong)HistoryDealGetInteger(d, DEAL_POSITION_ID);
+      posTime[k]  = (datetime)HistoryDealGetInteger(d, DEAL_TIME);
+      posPrice[k] = HistoryDealGetDouble(d, DEAL_PRICE);
+      posVol[k]   = HistoryDealGetDouble(d, DEAL_VOLUME);
+      posComm[k]  = HistoryDealGetDouble(d, DEAL_COMMISSION);
+   }
+
+   string batch = ""; int inBatch = 0; bool ok = true;
+   for(int i = 0; i < total && !g_blocked; i++)
+   {
+      ulong d = HistoryDealGetTicket(i);
+      datetime t = (datetime)HistoryDealGetInteger(d, DEAL_TIME);
+      if(t < from) continue;
+      long type  = HistoryDealGetInteger(d, DEAL_TYPE);
+      long entry = HistoryDealGetInteger(d, DEAL_ENTRY);
+      string item = "";
+
+      if(type == DEAL_TYPE_BALANCE)
+      {
+         double amt = HistoryDealGetDouble(d, DEAL_PROFIT);
+         item = "{\"ticket\":\"" + IntegerToString((long)d) + "\""
+              + ",\"kind\":\"" + (amt >= 0 ? "deposit" : "withdrawal") + "\""
+              + ",\"closedAt\":\"" + Iso(t) + "\""
+              + ",\"profit\":" + Num(amt, 2) + "}";
+      }
+      else if((type == DEAL_TYPE_BUY || type == DEAL_TYPE_SELL) &&
+              (entry == DEAL_ENTRY_OUT || entry == DEAL_ENTRY_OUT_BY || entry == DEAL_ENTRY_INOUT))
+      {
+         ulong pid = (ulong)HistoryDealGetInteger(d, DEAL_POSITION_ID);
+         double vol = HistoryDealGetDouble(d, DEAL_VOLUME);
+         string openedAt = "null"; string openPrice = "null"; double entryComm = 0;
+         for(int k = 0; k < ArraySize(posIds); k++)
+            if(posIds[k] == pid)
+            {
+               openedAt = "\"" + Iso(posTime[k]) + "\"";
+               openPrice = Num(posPrice[k]);
+               // a partial close carries only its share of the entry commission
+               entryComm = posVol[k] > 0 ? posComm[k] * MathMin(1.0, vol / posVol[k]) : posComm[k];
+               break;
+            }
+         // closing deal direction is opposite to the position direction
+         string side = type == DEAL_TYPE_SELL ? "BUY" : "SELL";
+         item = "{\"ticket\":\"" + IntegerToString((long)d) + "\""
+              + ",\"kind\":\"trade\""
+              + ",\"symbol\":\"" + Esc(HistoryDealGetString(d, DEAL_SYMBOL)) + "\""
+              + ",\"side\":\"" + side + "\""
+              + ",\"lots\":" + Num(vol, 2)
+              + ",\"openPrice\":" + openPrice
+              + ",\"closePrice\":" + Num(HistoryDealGetDouble(d, DEAL_PRICE))
+              + ",\"openedAt\":" + openedAt
+              + ",\"closedAt\":\"" + Iso(t) + "\""
+              + ",\"profit\":" + Num(HistoryDealGetDouble(d, DEAL_PROFIT), 2)
+              + ",\"commission\":" + Num(HistoryDealGetDouble(d, DEAL_COMMISSION) + entryComm, 2)
+              + ",\"swap\":" + Num(HistoryDealGetDouble(d, DEAL_SWAP), 2)
+              + ",\"magic\":" + IntegerToString(HistoryDealGetInteger(d, DEAL_MAGIC))
+              + ",\"comment\":\"" + Esc(HistoryDealGetString(d, DEAL_COMMENT)) + "\"}";
+      }
+      if(item == "") continue;
+
+      batch += (inBatch > 0 ? "," : "") + item;
+      inBatch++;
+      if(inBatch >= BATCH)
+      {
+         ok = ok && Post(Head() + ",\"deals\":[" + batch + "]}");
+         batch = ""; inBatch = 0;
+      }
+   }
+   if(g_blocked) return;
+   ok = ok && Post(Head() + ",\"deals\":[" + batch + "]}");
+   if(ok) g_lastFullSync = TimeTradeServer();
+}
+
+int OnInit()
+{
+   g_blocked = false;
+   EventSetTimer(MathMax(15, IntervalSec));
+   Sync();
+   return INIT_SUCCEEDED;
+}
+
+void OnDeinit(const int reason) { EventKillTimer(); }
+
+void OnTimer() { Sync(); }
+
+void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &req, const MqlTradeResult &res)
+{
+   if(trans.type == TRADE_TRANSACTION_DEAL_ADD) Sync();
+}
