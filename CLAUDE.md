@@ -137,8 +137,7 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
 - Learning game for the owner: a little SEAN bot (`components/school/SeanBot.tsx`, SVG, moods idle/think/happy/sad/
   party/sleep) with XP, 30 levels + funny titles, combo, Dhaka day streak and spaced review of wrong answers.
   `pages/School.tsx` = tabs **Lesson path** (10 stages x 10 lessons, locked until the previous check is passed),
-  **Practice** (modes + level + lesson filter, only unlocked lessons) and **Video quizzes** (packs from YouTube videos,
-  never locked). `pages/SchoolLesson.tsx` (`/school/lesson/:n`) = the lesson reader (sections, real gold chart example,
+  **Practice** (modes + level + lesson filter, only unlocked lessons) and (until 2026-12-14) **Video quizzes**. `pages/SchoolLesson.tsx` (`/school/lesson/:n`) = the lesson reader (sections, real gold chart example,
   rules, mistakes, words) + the **lesson check** (`components/school/QuizRunner.tsx`, check mode): pass = every check
   question answered and >= 80% right now; stars from the first try (>= 95% = 3, >= 80% = 2, else 1); bonus XP.
   `components/school/LessonChart.tsx` draws real OANDA gold candles (lightweight-charts v4, Dhaka time) with A-D labels,
@@ -160,8 +159,8 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
 - Content is WRITTEN in `C:\Users\ALGO\Desktop\SEAN-SCHOOL` (own Claude session, its CLAUDE.md §4d/§4e/§7):
   course `course/syllabus.json` + `course/lessons/L001-L100.json` (format `course/FORMAT.md`, candles `course/data/`),
   tools `tools/course_build.py status|check|show|png|push|unlock`, `tools/quizbot.py check|push|state|next|answer|pull|
-  retire|purge|reset`, video packs via skill `video-quiz` + `tools/yt_quiz.py` (yt-dlp subtitles only; transcripts stay
-  on the PC). Key in `SEAN-SCHOOL/.quizbot_key` (never print it). Any session can play in chat:
+  retire|purge|reset`. **Video quizzes REMOVED 2026-12-14** (owner's call: 1 pack, 24 questions, 0 answered): tab gone,
+  the 24 `VMypSrcfiqtM-*` questions retired, skill moved to `.claude/skills_retired/video-quiz` (+ the SEAN-SCHOOL copy). Key in `SEAN-SCHOOL/.quizbot_key` (never print it). Any session can play in chat:
   `python ../SEAN-SCHOOL/tools/quizbot.py next`, then `... answer <id> <letter>` (source "chat", same XP).
   The page is public like the rest of the dashboard; only Bookmap/CME photos are banned from it.
 - **v3 = the 100-level game (2026-12-07):** lessons are shown as **Levels 1-100 in 10 worlds** (`WORLDS` in
@@ -172,8 +171,8 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   level / new world). `ChatView.tsx` = **SEAN chat** tab: the full answer history from the server (`GET /api/school/chat
   ?before=<cursor>&limit=40` → `{items, more, player}`, items kind `answer` | `pass`, paged by `cursor`) + live
   questions as chat bubbles. `/state` and `/path` players carry `game: {level, total, done}` (level = first open,
-  unpassed lesson). Hero shows game level ring + XP **Rank** (the 30 titles). Tabs: Level map, SEAN chat, Practice,
-  Video quizzes. Styles at the end of `school.css` (`gm-*`, `lc-*`, `ch-*`, all with reduced-motion fallbacks).
+  unpassed lesson). Hero shows game level ring + XP **Rank** (the 30 titles). Tabs now: Level map, Homework, SEAN chat, Practice,
+  Buy or Sell?. Styles at the end of `school.css` (`gm-*`, `lc-*`, `ch-*`, all with reduced-motion fallbacks).
 - **v4 Listen mode (2026-12-07):** the lesson page opens in "Listen with SEAN" (toggle "Read it myself", saved in
   localStorage `school-lesson-mode`). `components/school/LessonPlayer.tsx` turns any lesson JSON into parts (title+goal+
   intro, each section, example with its chart + step cards, rules, mistakes, word flashcards, one line, challenge) and the
@@ -252,7 +251,7 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
     zones}], `reveal.trade` = {side, order market|limit, entry, stop, target, rr, fill_t, exit_t, result, r, label}
     (replayed by `course_build.py` with the course rules). `_clean_chart` validates both; reveal is only sent with the answer.
   - Server: `_is_drill` keeps them out of Practice, `/state` lessons and the counts; `/next?pack=bos-*` = prefix match
-    (`_pack_ok`); `/packs` kind `bos` (the Video quizzes tab hides them).
+    (`_pack_ok`); `/packs` kind `bos` (the old Video quizzes tab hid them).
   - Content in SEAN-SCHOOL `course/drills/<pack>.json`, rules `course/DRILLS.md`, `course_build.py drill-check|drill-png|
     drill-push`, then `voice_build.py quiz` (now also records the story lines).
 

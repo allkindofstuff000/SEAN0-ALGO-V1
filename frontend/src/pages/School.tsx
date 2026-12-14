@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import {
-  Map as MapIcon, Dumbbell, PlayCircle, Sparkles, RotateCcw, Shuffle, Inbox, Check, X, ArrowRight, ExternalLink, MessageCircle, Play,
+  Map as MapIcon, Dumbbell, Sparkles, RotateCcw, Shuffle, Inbox, Check, X, MessageCircle, Play,
   NotebookPen, Lock, Star, Clock, MessageSquareQuote, CandlestickChart, Flame,
 } from "lucide-react";
 import { PageLayout } from "@/components/layout/PageLayout";
@@ -14,10 +14,11 @@ import { ChatView } from "@/components/school/ChatView";
 import { BuySellShort } from "@/components/school/BuySellShort";
 import { useQueryClient } from "@tanstack/react-query";
 import "@/components/school/school.css";
-import { SchoolApi, LINES, pick, WORLDS, worldOf, type SchoolMode, type SchoolPack, type HwItem, type SchoolQuestion, andList } from "@/lib/school";
+import { SchoolApi, LINES, pick, WORLDS, worldOf, type SchoolMode, type HwItem, type SchoolQuestion, andList } from "@/lib/school";
 import { fmtLocal } from "@/lib/tz";
 
-type Tab = "path" | "homework" | "chat" | "practice" | "bos" | "videos";
+type Tab = "path" | "homework" | "chat" | "practice" | "bos";
+const TABS: Tab[] = ["path", "homework", "chat", "practice", "bos"];
 const MODES: { key: SchoolMode; label: string; icon: typeof Sparkles }[] = [
   { key: "smart", label: "Smart mix", icon: Sparkles },
   { key: "new", label: "New", icon: Inbox },
@@ -27,7 +28,10 @@ const MODES: { key: SchoolMode; label: string; icon: typeof Sparkles }[] = [
 const LEVELS = ["", "easy", "medium", "hard", "expert"];
 
 export default function School() {
-  const [tab, setTab] = useState<Tab>(() => (localStorage.getItem("school-tab") as Tab) || "path");
+  const [tab, setTab] = useState<Tab>(() => {
+    const saved = localStorage.getItem("school-tab") as Tab;
+    return TABS.includes(saved) ? saved : "path";
+  });
   const [mood, setMood] = useState<BotMood>("idle");
   const [line, setLine] = useState(() => pick(LINES.path));
   const { data: st, isError: stateError } = useQuery({ queryKey: ["school-state"], queryFn: () => SchoolApi.state(), refetchInterval: 30_000 });
@@ -56,7 +60,6 @@ export default function School() {
             <TabBtn on={tab === "practice"} onClick={() => setTab("practice")} icon={<Dumbbell className="h-4 w-4" />} label="Practice"
               badge={st?.counts ? String(st.counts.new + st.counts.review) : undefined} />
             <TabBtn on={tab === "bos"} onClick={() => setTab("bos")} icon={<CandlestickChart className="h-4 w-4" />} label="Buy or Sell?" />
-            <TabBtn on={tab === "videos"} onClick={() => setTab("videos")} icon={<PlayCircle className="h-4 w-4" />} label="Video quizzes" />
           </div>
 
           {stateError && !st ? (
@@ -74,10 +77,8 @@ export default function School() {
             <ChatView onBot={bot} />
           ) : tab === "practice" ? (
             <PracticeView onBot={bot} lessons={st?.lessons ?? []} />
-          ) : tab === "bos" ? (
-            <BuyOrSellView onBot={bot} />
           ) : (
-            <VideosView onBot={bot} />
+            <BuyOrSellView onBot={bot} />
           )}
         </div>
 
@@ -392,59 +393,5 @@ function BuyOrSellView({ onBot }: { onBot: (m: BotMood, l: string) => void }) {
         </div>
       )}
     </>
-  );
-}
-
-// ── video quizzes (made from YouTube videos by the SEAN SCHOOL teacher) ─────────
-function VideosView({ onBot }: { onBot: (m: BotMood, l: string) => void }) {
-  const { data } = useQuery({ queryKey: ["school-packs"], queryFn: () => SchoolApi.packs(), refetchInterval: 60_000 });
-  const [pack, setPack] = useState<SchoolPack | null>(null);
-  const packs = (data?.packs ?? []).filter((p) => p.kind !== "bos");
-  if (pack) {
-    return (
-      <>
-        <div className="sq-controls">
-          <button type="button" className="sq-chip" onClick={() => setPack(null)}>← All packs</button>
-          <span className="sq-muted" style={{ fontSize: 13 }}>{pack.title}</span>
-        </div>
-        <QuizRunner source={{ kind: "practice", mode: "smart", pack: pack.pack }} onBot={onBot} />
-      </>
-    );
-  }
-  return (
-    <div className="sq-card">
-      {packs.length === 0 ? (
-        <div className="sq-empty">
-          <SeanBot mood="sleep" size={100} />
-          <p>
-            No video quizzes yet. In the SEAN SCHOOL chat, paste a YouTube link and type <code>VIDEO QUIZ</code>: the teacher
-            turns the video into questions, easy to very hard, and sends them here.
-          </p>
-        </div>
-      ) : (
-        <div className="sq-packs">
-          {packs.map((p) => (
-            <div className="sq-pack" key={p.pack}>
-              <div className="sq-pack-top">
-                <span className="sq-pill">{p.kind === "video" ? "Video" : `Lesson ${p.lesson ?? ""} pack`}</span>
-                <span className="sq-muted" style={{ fontSize: 12 }}>{p.answered}/{p.total} answered{p.answered ? ` · ${Math.round((p.correct / p.answered) * 100)}% right` : ""}</span>
-              </div>
-              <div className="sq-pack-title">{p.title}</div>
-              <div className="sq-pack-levels">
-                {Object.entries(p.levels).map(([lv, n]) => <span key={lv} className={`sq-pill lv-${lv}`}>{n} {lv}</span>)}
-              </div>
-              <div className="sq-actions" style={{ marginTop: 10 }}>
-                <button type="button" className="sq-btn" onClick={() => setPack(p)}>Play <ArrowRight className="h-4 w-4" /></button>
-                {p.url && (
-                  <a className="sq-link" href={p.url} target="_blank" rel="noopener noreferrer">
-                    Watch the video <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
   );
 }
