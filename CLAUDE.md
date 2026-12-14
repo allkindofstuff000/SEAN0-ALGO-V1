@@ -448,7 +448,8 @@ $//'` before tarring; ship `core/__init__.py` so staged imports work; run import
   Auto trader **v2.38** (owner restarts it): refuses an order when the live stop distance is under `min_stop_frac` (0.5) of
   the signal's or under 3 x spread; saves `handled` before ordering (no double order after a crash). Live RSI EMA / VWAP+ST
   have NO time exit while their backtests close after 12 M5 bars and hold one trade: owner chose "re-test without the
-  limit" first (`research/hold_test/run.py`: A 12 bars / B no exit / C no exit + overlapping = live), no live change.
+  limit" first (`research/hold_test/RESULTS.md`): the 1 h exit barely matters; overlapping live trades cost BTC ~15R
+  (PF 1.34 -> 1.20) and ETH ~5R; gold and VWAP+ST unchanged. SOL RSI EMA loses in every version (PF ~0.57, -282R) -> owner's call.
 - **Still open:** gold loss-streak guard is never fed. :8080 still shows the MT5 balance (kept by the owner's choice).
   Restarting signal-resolver re-sends the daily check message.
 

@@ -1,0 +1,181 @@
+{
+  "start": "2026-01-01 00:00:00+00:00",
+  "end": "2026-12-13 00:00:00+00:00",
+  "strategies": {
+    "gold-rsi": {
+      "A 12 bars, one at a time": {
+        "trades": 278,
+        "win_pct": 52.9,
+        "total_R": 16.2,
+        "avg_R": 0.058,
+        "pf": 1.13,
+        "max_dd_R": -10.8,
+        "avg_bars": 5.1,
+        "over_12_bars_pct": 0.0,
+        "secs": 117
+      },
+      "B no time exit, one at a time": {
+        "trades": 277,
+        "win_pct": 52.7,
+        "total_R": 14.8,
+        "avg_R": 0.053,
+        "pf": 1.11,
+        "max_dd_R": -12.0,
+        "avg_bars": 6.6,
+        "over_12_bars_pct": 10.5,
+        "secs": 107
+      },
+      "C no time exit, overlapping (live)": {
+        "trades": 288,
+        "win_pct": 52.8,
+        "total_R": 15.7,
+        "avg_R": 0.055,
+        "pf": 1.12,
+        "max_dd_R": -12.0,
+        "avg_bars": 6.4,
+        "over_12_bars_pct": 9.4,
+        "secs": 108
+      }
+    },
+    "vwap-st": {
+      "A 12 bars, one at a time": {
+        "trades": 377,
+        "win_pct": 43.0,
+        "total_R": 37.6,
+        "avg_R": 0.1,
+        "pf": 1.2,
+        "max_dd_R": -24.1,
+        "avg_bars": 7.2,
+        "over_12_bars_pct": 0.0,
+        "secs": 44
+      },
+      "B no time exit, one at a time": {
+        "trades": 364,
+        "win_pct": 37.1,
+        "total_R": 39.8,
+        "avg_R": 0.109,
+        "pf": 1.17,
+        "max_dd_R": -26.1,
+        "avg_bars": 14.4,
+        "over_12_bars_pct": 29.7,
+        "secs": 40
+      },
+      "C no time exit, overlapping (live)": {
+        "trades": 383,
+        "win_pct": 36.8,
+        "total_R": 38.8,
+        "avg_R": 0.101,
+        "pf": 1.16,
+        "max_dd_R": -29.1,
+        "avg_bars": 14.2,
+        "over_12_bars_pct": 29.2,
+        "secs": 41
+      }
+    },
+    "btc-rsi": {
+      "A 12 bars, one at a time": {
+        "trades": 530,
+        "win_pct": 56.8,
+        "total_R": 72.1,
+        "avg_R": 0.136,
+        "pf": 1.34,
+        "max_dd_R": -21.1,
+        "avg_bars": 4.2,
+        "over_12_bars_pct": 0.0,
+        "secs": 132
+      },
+      "B no time exit, one at a time": {
+        "trades": 530,
+        "win_pct": 56.8,
+        "total_R": 71.4,
+        "avg_R": 0.135,
+        "pf": 1.31,
+        "max_dd_R": -23.0,
+        "avg_bars": 5.2,
+        "over_12_bars_pct": 7.9,
+        "secs": 133
+      },
+      "C no time exit, overlapping (live)": {
+        "trades": 636,
+        "win_pct": 54.6,
+        "total_R": 57.3,
+        "avg_R": 0.09,
+        "pf": 1.2,
+        "max_dd_R": -24.1,
+        "avg_bars": 5.4,
+        "over_12_bars_pct": 8.6,
+        "secs": 139
+      }
+    },
+    "eth-rsi": {
+      "A 12 bars, one at a time": {
+        "trades": 517,
+        "win_pct": 55.5,
+        "total_R": 62.1,
+        "avg_R": 0.12,
+        "pf": 1.29,
+        "max_dd_R": -11.1,
+        "avg_bars": 4.6,
+        "over_12_bars_pct": 0.0,
+        "secs": 134
+      },
+      "B no time exit, one at a time": {
+        "trades": 517,
+        "win_pct": 56.5,
+        "total_R": 62.0,
+        "avg_R": 0.12,
+        "pf": 1.27,
+        "max_dd_R": -14.4,
+        "avg_bars": 5.3,
+        "over_12_bars_pct": 8.9,
+        "secs": 136
+      },
+      "C no time exit, overlapping (live)": {
+        "trades": 528,
+        "win_pct": 55.9,
+        "total_R": 56.9,
+        "avg_R": 0.108,
+        "pf": 1.24,
+        "max_dd_R": -16.4,
+        "avg_bars": 5.6,
+        "over_12_bars_pct": 9.1,
+        "secs": 141
+      }
+    },
+    "sol-rsi": {
+      "A 12 bars, one at a time": {
+        "trades": 1049,
+        "win_pct": 42.5,
+        "total_R": -281.9,
+        "avg_R": -0.269,
+        "pf": 0.57,
+        "max_dd_R": -287.3,
+        "avg_bars": 4.5,
+        "over_12_bars_pct": 0.0,
+        "secs": 133
+      },
+      "B no time exit, one at a time": {
+        "trades": 1044,
+        "win_pct": 43.6,
+        "total_R": -286.1,
+        "avg_R": -0.274,
+        "pf": 0.58,
+        "max_dd_R": -293.1,
+        "avg_bars": 5.8,
+        "over_12_bars_pct": 8.5,
+        "secs": 131
+      },
+      "C no time exit, overlapping (live)": {
+        "trades": 1206,
+        "win_pct": 42.8,
+        "total_R": -348.3,
+        "avg_R": -0.289,
+        "pf": 0.56,
+        "max_dd_R": -355.0,
+        "avg_bars": 5.8,
+        "over_12_bars_pct": 9.4,
+        "secs": 135
+      }
+    }
+  }
+}
