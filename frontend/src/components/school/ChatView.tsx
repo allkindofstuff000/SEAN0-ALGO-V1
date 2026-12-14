@@ -44,8 +44,12 @@ export function ChatView({ onBot }: { onBot: (m: BotMood, l: string) => void }) 
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [burst, setBurst] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const restore = useRef<number | null>(null);
+  /** when WE last scrolled (to the bottom): scroll events in the next moment are ours, not the user's */
+  const autoAt = useRef(0);
+  const placed = useRef(false);
   const shownAt = useRef(Date.now());
   const lastId = useRef<string | null>(null);
   const bot = useRef(onBot);
@@ -83,6 +87,13 @@ export function ChatView({ onBot }: { onBot: (m: BotMood, l: string) => void }) 
       void e;
     }
   }, []);
+
+  // the chat box is taller than what is left of the screen under the hero: bring all of it into view once
+  // (again once the history is in: the page under the chat is only full height by then)
+  useEffect(() => {
+    const id = window.setTimeout(() => box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), loaded ? 350 : 120);
+    return () => window.clearTimeout(id);
+  }, [loaded]);
 
   // first load: history, a hello, the first question
   useEffect(() => {
@@ -175,6 +186,12 @@ export function ChatView({ onBot }: { onBot: (m: BotMood, l: string) => void }) 
   }, [openQ, waitingNext, answer, nextQ]);
 
   // scrolling: stay at the bottom for new messages, keep the place when older ones load at the top
+  const toBottom = useCallback((smooth: boolean) => {
+    const el = scroller.current;
+    if (!el) return;
+    autoAt.current = Date.now();
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+  }, []);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -183,8 +200,23 @@ export function ChatView({ onBot }: { onBot: (m: BotMood, l: string) => void }) 
       restore.current = null;
       return;
     }
-    if (stick.current) el.scrollTo({ top: el.scrollHeight, behavior: loaded ? "smooth" : "auto" });
-  }, [hist, live, loaded]);
+    if (!stick.current) return;
+    // the first time (history just arrived) jump straight down; after that new messages glide in
+    toBottom(placed.current);
+    if (loaded) placed.current = true;
+  }, [hist, live, loaded, toBottom]);
+  // a message that grows after it is drawn (chart, photo, fonts) must not push the newest one out of view
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (!stick.current || restore.current != null) return;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight <= 2) return;
+      toBottom(placed.current && Date.now() - autoAt.current < 900);   // still gliding: glide on to the new bottom
+    });
+    for (const child of Array.from(el.children)) ro.observe(child);
+    return () => ro.disconnect();
+  }, [hist, live, toBottom]);
 
   const loadOlder = useCallback(async () => {
     if (!more || loadingOld || !hist.length) return;
@@ -203,8 +235,12 @@ export function ChatView({ onBot }: { onBot: (m: BotMood, l: string) => void }) 
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
-    if (el.scrollTop < 60) loadOlder();
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+    // our own scroll to the bottom passes through the middle (and the top): that is not the user scrolling up
+    const ours = Date.now() - autoAt.current < 900;
+    if (atBottom) stick.current = true;
+    else if (!ours) stick.current = false;
+    if (el.scrollTop < 60 && !ours && placed.current) loadOlder();
   };
 
   // history with day separators
@@ -222,7 +258,7 @@ export function ChatView({ onBot }: { onBot: (m: BotMood, l: string) => void }) 
   if (live.length && lastDay !== today) rows.push(<DaySep key="dlive" label="Today" />);
 
   return (
-    <div className="ch">
+    <div className="ch" ref={box}>
       <div className="ch-head">
         <SeanBot mood="happy" size={34} />
         <div>
