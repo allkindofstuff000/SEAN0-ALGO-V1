@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-// Trade Tracking (owner's Replit mock-up, 2026-12-14): every MT5 account in one journal, synced by the read-only
-// SeanAlgoTracker EA. Backend web/tracking.py (login only; the EA posts with its own sync key).
+// Trade Tracking (owner's Replit mock-up, 2026-12-14): every MT5 account in one journal. Two ways in: login + server +
+// INVESTOR password (the VPS worker tracking_mt5_worker.py logs in read-only) or the read-only SeanAlgoTracker EA.
+// Backend web/tracking.py (dashboard login only; the EA posts with its own sync key).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Api, type TrackedAccount, type TrackingDashboard } from "@/lib/api";
-import { MoreHorizontal, Plus, RefreshCw, KeyRound, Trash2, Link2 } from "lucide-react";
+import { MoreHorizontal, Plus, RefreshCw, KeyRound, Trash2, Link2, Lock } from "lucide-react";
 import { clsx } from "clsx";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { UP, DOWN, fmtUsd } from "@/components/livebot/Panels";
@@ -14,7 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
-import { AddAccountDialog, SetupDialog } from "@/components/tracking/AccountDialogs";
+import { AddAccountDialog, PasswordDialog, SetupDialog } from "@/components/tracking/AccountDialogs";
 import { PnlCalendar } from "@/components/tracking/PnlCalendar";
 import {
   BalanceChart,
@@ -37,6 +38,20 @@ const STATUS_DOT: Record<TrackedAccount["status"], string> = {
   never: "rgba(255,255,255,0.25)",
 };
 
+const ERR = "#F6465D";
+
+function dotColor(a: TrackedAccount) {
+  return a.mode === "password" && a.syncError ? ERR : STATUS_DOT[a.status];
+}
+
+/** Short card label for a password account's last sync problem (the full text is the tooltip). */
+function errorLabel(text: string) {
+  if (/MAIN/.test(text)) return "Main password deleted: add the investor one";
+  if (/refused the login|could not be read/.test(text)) return "Login refused: update password";
+  if (/reach the broker/.test(text)) return "Can't reach the server, retrying";
+  return "Sync problem, retrying";
+}
+
 function ago(iso: string | null) {
   if (!iso) return "never";
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -51,6 +66,9 @@ export default function TradeTracking() {
   const [accountId, setAccountId] = useState<number | undefined>(undefined);
   const [addOpen, setAddOpen] = useState(false);
   const [setup, setSetup] = useState<{ account: TrackedAccount; key: string } | null>(null);
+  const [pwFor, setPwFor] = useState<TrackedAccount | null>(null);
+  const [fastUntil, setFastUntil] = useState(0);   // poll every 8 s while a password sync is on its way
+  const goFast = () => setFastUntil(Date.now() + 150_000);
   const [tab, setTab] = useState<"trades" | "open">("trades");
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -59,8 +77,9 @@ export default function TradeTracking() {
   const { data, isLoading, isFetching, refetch, isError } = useQuery({
     queryKey: ["tracking-dashboard", params.accountId ?? "all", params.from ?? "all"],
     queryFn: () => Api.trackingDashboard(params),
-    refetchInterval: 60_000,
+    refetchInterval: () => (Date.now() < fastUntil ? 8_000 : 60_000),
   });
+  const syncNow = useMutation({ mutationFn: ({ accountId: id }: { accountId: number }) => Api.syncTrackedAccount(id) });
   const rotate = useMutation({ mutationFn: ({ accountId: id }: { accountId: number }) => Api.rotateTrackedKey(id) });
   const remove = useMutation({ mutationFn: ({ accountId: id }: { accountId: number }) => Api.deleteTrackedAccount(id) });
 
@@ -78,6 +97,18 @@ export default function TradeTracking() {
       {
         onSuccess: (res) => setSetup({ account: res.account, key: res.syncKey }),
         onError: () => toast({ title: "Could not issue a new key", variant: "destructive" }),
+      }
+    );
+  };
+  const sync = (a: TrackedAccount) => {
+    syncNow.mutate(
+      { accountId: a.id },
+      {
+        onSuccess: () => {
+          goFast();
+          toast({ title: `Syncing ${a.name}`, description: "Takes about a minute." });
+        },
+        onError: (e) => toast({ title: "Could not sync", description: String((e as Error)?.message || e), variant: "destructive" }),
       }
     );
   };
@@ -148,7 +179,7 @@ export default function TradeTracking() {
                   </DropdownMenuItem>
                   {accounts.map((a) => (
                     <DropdownMenuItem key={a.id} className="text-xs cursor-pointer" onClick={() => setAccountId(a.id)}>
-                      <span className="h-1.5 w-1.5 rounded-full mr-2" style={{ background: STATUS_DOT[a.status] }} />
+                      <span className="h-1.5 w-1.5 rounded-full mr-2" style={{ background: dotColor(a) }} />
                       {a.name}
                       <span className="ml-auto pl-3 font-mono text-muted-foreground">{a.login}</span>
                     </DropdownMenuItem>
@@ -181,7 +212,7 @@ export default function TradeTracking() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ background: STATUS_DOT[a.status] }} />
+                      <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ background: dotColor(a) }} />
                       <span className="text-xs font-medium text-foreground truncate">{a.name}</span>
                     </div>
                     <DropdownMenu>
@@ -191,10 +222,30 @@ export default function TradeTracking() {
                         </button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="bg-[#161B26] border-white/[0.1]" onClick={(e) => e.stopPropagation()}>
-                        <DropdownMenuItem className="text-xs cursor-pointer" onClick={() => issueKey(a)}>
-                          {a.status === "never" ? <Link2 className="h-3.5 w-3.5 mr-2" /> : <KeyRound className="h-3.5 w-3.5 mr-2" />}
-                          {a.status === "never" ? "Connect MT5" : "Issue new sync key"}
-                        </DropdownMenuItem>
+                        {a.mode === "password" ? (
+                          <>
+                            <DropdownMenuItem
+                              className="text-xs cursor-pointer"
+                              disabled={!a.hasPassword || /refused|MAIN|could not be read/.test(a.syncError ?? "")}
+                              onClick={() => sync(a)}
+                            >
+                              <RefreshCw className="h-3.5 w-3.5 mr-2" /> Sync now
+                            </DropdownMenuItem>
+                            <DropdownMenuItem className="text-xs cursor-pointer" onClick={() => setPwFor(a)}>
+                              <KeyRound className="h-3.5 w-3.5 mr-2" /> Update password
+                            </DropdownMenuItem>
+                          </>
+                        ) : (
+                          <>
+                            <DropdownMenuItem className="text-xs cursor-pointer" onClick={() => issueKey(a)}>
+                              {a.status === "never" ? <Link2 className="h-3.5 w-3.5 mr-2" /> : <KeyRound className="h-3.5 w-3.5 mr-2" />}
+                              {a.status === "never" ? "Connect with the EA" : "Issue new sync key"}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem className="text-xs cursor-pointer" onClick={() => setPwFor(a)}>
+                              <Lock className="h-3.5 w-3.5 mr-2" /> Connect with password
+                            </DropdownMenuItem>
+                          </>
+                        )}
                         <DropdownMenuItem className="text-xs cursor-pointer text-[#F6465D] focus:text-[#F6465D]" onClick={() => del(a)}>
                           <Trash2 className="h-3.5 w-3.5 mr-2" /> Remove account
                         </DropdownMenuItem>
@@ -209,9 +260,17 @@ export default function TradeTracking() {
                       {a.balance === null ? "—" : `${fmtUsd(a.balance, false)}`}
                       <span className="ml-1 text-[10px] font-normal text-muted-foreground">{a.currency}</span>
                     </span>
-                    <span className="text-[10px] font-mono text-muted-foreground pl-3">
-                      {a.status === "never" ? "Waiting for EA" : `${a.tradeCount} trades · ${ago(a.lastSyncAt)}`}
-                    </span>
+                    {a.mode === "password" && a.syncError ? (
+                      <span className="text-[10px] font-mono pl-3 text-right" style={{ color: ERR }} title={a.syncError}>
+                        {errorLabel(a.syncError)}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-mono text-muted-foreground pl-3">
+                        {a.status === "never"
+                          ? a.mode === "password" ? "Connecting…" : "Waiting for EA"
+                          : `${a.tradeCount} trades · ${ago(a.lastSyncAt)}`}
+                      </span>
+                    )}
                   </div>
                 </div>
               ))}
@@ -235,7 +294,18 @@ export default function TradeTracking() {
         onOpenChange={setAddOpen}
         onCreated={(account, key) => {
           setAddOpen(false);
-          setSetup({ account, key });
+          if (key) setSetup({ account, key });
+          else {
+            goFast();
+            toast({ title: `Connecting ${account.name}`, description: "The first sync takes about a minute." });
+          }
+        }}
+      />
+      <PasswordDialog
+        account={pwFor}
+        onClose={() => {
+          if (pwFor) goFast();
+          setPwFor(null);
         }}
       />
       <SetupDialog account={setup?.account ?? null} syncKey={setup?.key ?? null} onClose={() => setSetup(null)} />
@@ -245,8 +315,8 @@ export default function TradeTracking() {
 
 function Onboarding({ onAdd }: { onAdd: () => void }) {
   const steps = [
-    ["Add account", "Enter the login and server of each MT5 account you trade."],
-    ["Attach the EA", "Download SeanAlgoTracker.mq5 and attach it to one chart on that account."],
+    ["Add account", "Enter the login (account number) and server of each MT5 account you trade."],
+    ["Connect it", "Use the investor (read-only) password, or attach the SeanAlgoTracker EA to one chart in MT5."],
     ["Track everything", "Your full history syncs, then every closed trade arrives within a minute."],
   ];
   return (

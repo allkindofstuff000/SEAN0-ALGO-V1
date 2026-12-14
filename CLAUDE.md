@@ -310,6 +310,23 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   - `/api/tracking/sync` is open in the domain nginx (`location = /api/tracking/sync`) and checks the key instead. A login
     mismatch answers 409; 20 wrong keys per IP in 15 min answers 429.
   - Back up tracking.db with the rest of the state.
+- **Login + password (TradeZella style, 2026-12-14, owner's choice "Our own VPS"):** "Add account" has a mode toggle
+  **Login + password** (default: login, server, INVESTOR password) | **EA in MT5**. Account menu: Sync now / Update password
+  (password accounts), "Connect with password" (EA accounts).
+  - Password = Fernet-encrypted in tracking.db (`secret`), key `/opt/sean0algo/tracking_secret.key` (600). Columns `mode`,
+    `sync_error`, `sync_hold`, `sync_tried_at`, `sync_requested_at`. API `POST /accounts/{id}/password`, `/accounts/{id}/sync`;
+    shared `ingest()` stores EA and worker syncs the same way.
+  - Worker `tracking_mt5_worker.py` = service **`tracking-mt5`** (root, log `/var/log/tracking-mt5.log`), each password account
+    every 3 min. It starts the OFFICIAL MT5 terminal under **WineHQ wine-devel 12.0~rc2 (apt-held)** as user `seanmt5`
+    (`/opt/sean-mt5/prefix`, Windows 11, Xvfb `:97`) with a RAM-only start config `R:\acc.ini` (= `/dev/shm/sean-mt5`, deleted
+    once the terminal logged in) that runs the read-only script `deploy/tracking_mt5/SeanTrackerDump.mq5` (.ex5 in MQL5\Scripts)
+    → `MQL5\Files\sean_dump.json` → `ingest()`. Ubuntu's wine 10.0 fails (MT5 anti-tamper "A debugger has been found");
+    the MetaTrader5 Python package does not work under Wine (IPC timeout), so it is not used.
+  - Safety: "authorization ... failed" in the MT5 journal = hold (never auto-retried until a new password); trading allowed =
+    MAIN password → read nothing, wipe it, ask for the investor one; network / terminal errors retry after 10 min. The
+    broker must be in `Config\servers.dat` (copied from the owner's MT5). Rebuild: `deploy/tracking_mt5/setup_vps.sh`.
+  - Tested only with a fake login (refused → held). No real account is connected by password yet: the owner types the
+    investor password on the page; Claude never types or sees it.
 
 ## CRT research (2026-12-07, rejected)
 - **What was tested:** `strategies/crt/engine.py` + `research/crt/` (see RESULTS.md). Candle Range Theory on 10 years of

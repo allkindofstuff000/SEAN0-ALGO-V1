@@ -366,6 +366,8 @@ export type TrackedAccount = {
   id: number; name: string; broker: string; login: string; server: string; currency: string;
   balance: number | null; equity: number | null; status: "online" | "offline" | "never";
   tradeCount: number; lastSyncAt: string | null; createdAt: string;
+  // "ea" = the SeanAlgoTracker EA posts; "password" = the server logs in with the investor password
+  mode: "ea" | "password"; syncError: string | null; lastTryAt: string | null; hasPassword: boolean;
 };
 export type TrackedTrade = {
   id: string; accountId: number; ticket: string; symbol: string; side: "BUY" | "SELL"; lots: number | null;
@@ -382,7 +384,10 @@ export type TrackingDashboard = {
   accounts: TrackedAccount[]; trades: TrackedTrade[]; cashFlows: TrackedCashFlow[];
   openPositions: TrackedPosition[]; startingBalance: number; lastSyncAt: string | null;
 };
-export type NewTrackedAccount = { name: string; broker: string; login: string; server: string; currency: string };
+export type NewTrackedAccount = {
+  name: string; broker: string; login: string; server: string; currency: string;
+  mode?: "ea" | "password"; password?: string;
+};
 
 export type AutotradeAll = { strategies: AutotradeState[]; placer: AutotradeState["placer"] & { version?: string } };
 
@@ -402,7 +407,10 @@ export const Api = {
     return apiGet<TrackingDashboard>(qs ? `/api/tracking/dashboard?${qs}` : "/api/tracking/dashboard");
   },
   createTrackedAccount: (body: NewTrackedAccount) =>
-    apiPost<{ account: TrackedAccount; syncKey: string }>("/api/tracking/accounts", body),
+    apiPost<{ account: TrackedAccount; syncKey: string | null }>("/api/tracking/accounts", body),
+  setTrackedPassword: (id: number, password: string) =>
+    apiPost<{ account: TrackedAccount }>(`/api/tracking/accounts/${id}/password`, { password }),
+  syncTrackedAccount: (id: number) => apiPost<{ ok: boolean }>(`/api/tracking/accounts/${id}/sync`),
   rotateTrackedKey: (id: number) =>
     apiPost<{ account: TrackedAccount; syncKey: string }>(`/api/tracking/accounts/${id}/key`),
   deleteTrackedAccount: (id: number) => apiDelete<{ ok: boolean }>(`/api/tracking/accounts/${id}`),

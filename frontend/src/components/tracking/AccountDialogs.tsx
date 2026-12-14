@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Api, type NewTrackedAccount, type TrackedAccount } from "@/lib/api";
-import { Check, Copy, Download, Loader2 } from "lucide-react";
+import { Check, Copy, Download, Loader2, ShieldCheck } from "lucide-react";
+import { clsx } from "clsx";
 import {
   Dialog,
   DialogContent,
@@ -18,6 +19,9 @@ export function syncUrl() {
   return `${window.location.origin}/api/tracking/sync`;
 }
 
+type Mode = "password" | "ea";
+const EMPTY = { name: "", broker: "", login: "", server: "", currency: "USD", password: "" };
+
 export function AddAccountDialog({
   open,
   onOpenChange,
@@ -25,68 +29,206 @@ export function AddAccountDialog({
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  onCreated: (account: TrackedAccount, key: string) => void;
+  onCreated: (account: TrackedAccount, key: string | null) => void;
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
   const create = useMutation({ mutationFn: (body: NewTrackedAccount) => Api.createTrackedAccount(body) });
-  const [form, setForm] = useState({ name: "", broker: "", login: "", server: "", currency: "USD" });
+  const [mode, setMode] = useState<Mode>("password");
+  const [form, setForm] = useState(EMPTY);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
-  const valid = form.name.trim() && form.login.trim() && form.server.trim() && form.currency.trim();
+  const valid =
+    form.name.trim() && form.login.trim() && form.server.trim() &&
+    (mode === "password" ? form.password.length > 0 : form.currency.trim());
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!valid) return;
-    create.mutate(
-      form,
-      {
-        onSuccess: (res) => {
-          qc.invalidateQueries({ queryKey: ["tracking-dashboard"] });
-          setForm({ name: "", broker: "", login: "", server: "", currency: "USD" });
-          onCreated(res.account, res.syncKey);
-        },
-        onError: (e) =>
-          toast({ title: "Could not add account", description: String((e as Error)?.message || e), variant: "destructive" }),
-      }
-    );
+    const body: NewTrackedAccount = {
+      name: form.name, broker: form.broker, login: form.login, server: form.server,
+      currency: mode === "password" ? form.currency.trim() || "USD" : form.currency, mode,
+      ...(mode === "password" ? { password: form.password } : {}),
+    };
+    create.mutate(body, {
+      onSuccess: (res) => {
+        qc.invalidateQueries({ queryKey: ["tracking-dashboard"] });
+        setForm(EMPTY);
+        onCreated(res.account, res.syncKey);
+      },
+      onError: (e) =>
+        toast({ title: "Could not add account", description: String((e as Error)?.message || e), variant: "destructive" }),
+    });
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(v) => {
+        if (!v) setForm((f) => ({ ...f, password: "" }));
+        onOpenChange(v);
+      }}
+    >
       <DialogContent className="bg-[#131722] border-white/[0.1] sm:max-w-[440px]">
         <DialogHeader>
           <DialogTitle className="text-base">Add MT5 account</DialogTitle>
           <DialogDescription className="text-xs">
-            Enter the account details as shown in your MT5 terminal. No password is needed. The account
-            syncs through a small EA you attach in MT5.
+            {mode === "password"
+              ? "Connect with the account number, server and investor (read-only) password. Nothing to install in MT5."
+              : "No password needed. The account syncs through a small EA you attach in MT5."}
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="space-y-3">
+        <div className="flex items-center rounded-md border border-white/[0.08] p-0.5">
+          {([
+            ["password", "Login + password"],
+            ["ea", "EA in MT5"],
+          ] as const).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setMode(k)}
+              className={clsx(
+                "flex-1 px-2.5 py-1 rounded text-[11px] font-mono transition-colors cursor-pointer",
+                mode === k ? "bg-white/[0.08] text-foreground" : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <form onSubmit={submit} className="space-y-3" autoComplete="off">
           <Field label="Account name">
             <input className={inputCls} value={form.name} onChange={set("name")} placeholder="e.g. Gold scalping live" maxLength={60} autoFocus />
           </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Login">
-              <input className={inputCls} value={form.login} onChange={set("login")} placeholder="Account number" inputMode="numeric" maxLength={32} />
+          <div className={clsx("grid gap-3", mode === "ea" ? "grid-cols-2" : "grid-cols-1")}>
+            <Field label="Login (account number)">
+              <input className={inputCls} value={form.login} onChange={set("login")} placeholder="e.g. 201787105" inputMode="numeric" maxLength={32} />
             </Field>
-            <Field label="Currency">
-              <input className={inputCls} value={form.currency} onChange={set("currency")} maxLength={8} />
-            </Field>
+            {mode === "ea" && (
+              <Field label="Currency">
+                <input className={inputCls} value={form.currency} onChange={set("currency")} maxLength={8} />
+              </Field>
+            )}
           </div>
           <Field label="Server">
-            <input className={inputCls} value={form.server} onChange={set("server")} placeholder="e.g. Exness-MT5Real8" maxLength={100} />
+            <input className={inputCls} value={form.server} onChange={set("server")} placeholder="e.g. Exness-MT5Real18" maxLength={100} />
           </Field>
-          <Field label="Broker (optional)">
-            <input className={inputCls} value={form.broker} onChange={set("broker")} maxLength={60} />
-          </Field>
+          {mode === "password" ? (
+            <>
+              <Field label="Investor password (read-only)">
+                <input
+                  className={inputCls}
+                  type="password"
+                  value={form.password}
+                  onChange={set("password")}
+                  autoComplete="new-password"
+                  maxLength={128}
+                />
+              </Field>
+              <PasswordNote />
+            </>
+          ) : (
+            <Field label="Broker (optional)">
+              <input className={inputCls} value={form.broker} onChange={set("broker")} maxLength={60} />
+            </Field>
+          )}
           <button
             type="submit"
             disabled={!valid || create.isPending}
             className="w-full h-9 rounded-md bg-[#F7A600] text-black text-sm font-semibold hover:bg-[#F7A600]/90 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             {create.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-            Add account
+            {mode === "password" ? "Connect account" : "Add account"}
+          </button>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PasswordNote() {
+  return (
+    <div className="rounded-md border border-white/[0.07] bg-white/[0.02] p-3 text-[11px] text-muted-foreground space-y-1.5">
+      <div className="flex items-center gap-1.5 text-foreground font-medium">
+        <ShieldCheck className="h-3.5 w-3.5 text-[#0ECB81]" /> Investor password only
+      </div>
+      <p>
+        It can only read the account, never trade. If you enter the main (trading) password, the server sees it can
+        trade, deletes it at once and asks for the investor password.
+      </p>
+      <p>
+        Set one in MT5: <span className="text-foreground">Navigator › Accounts › right-click the account › Change password ›
+        Change investor (read only) password</span>.
+      </p>
+      <p>Stored encrypted on our server. The first sync takes about a minute, then every few minutes.</p>
+    </div>
+  );
+}
+
+export function PasswordDialog({
+  account,
+  onClose,
+}: {
+  account: TrackedAccount | null;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const [password, setPassword] = useState("");
+  const save = useMutation({ mutationFn: (v: { id: number; password: string }) => Api.setTrackedPassword(v.id, v.password) });
+  const close = () => {
+    setPassword("");
+    onClose();
+  };
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!account || !password) return;
+    save.mutate(
+      { id: account.id, password },
+      {
+        onSuccess: () => {
+          qc.invalidateQueries({ queryKey: ["tracking-dashboard"] });
+          toast({ title: `Connecting ${account.name}`, description: "The first sync takes about a minute." });
+          close();
+        },
+        onError: (e) =>
+          toast({ title: "Could not save the password", description: String((e as Error)?.message || e), variant: "destructive" }),
+      }
+    );
+  };
+  return (
+    <Dialog open={!!account} onOpenChange={(v) => !v && close()}>
+      <DialogContent className="bg-[#131722] border-white/[0.1] sm:max-w-[440px]">
+        <DialogHeader>
+          <DialogTitle className="text-base">
+            {account?.mode === "password" ? "Update password" : "Connect with password"} · {account?.name}
+          </DialogTitle>
+          <DialogDescription className="text-xs">
+            Account <span className="font-mono text-foreground">{account?.login}</span> on{" "}
+            <span className="font-mono text-foreground">{account?.server}</span>
+            {account?.mode === "ea" && ". The server will sync it instead of the EA."}
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-3" autoComplete="off">
+          <Field label="Investor password (read-only)">
+            <input
+              className={inputCls}
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="new-password"
+              maxLength={128}
+              autoFocus
+            />
+          </Field>
+          <PasswordNote />
+          <button
+            type="submit"
+            disabled={!password || save.isPending}
+            className="w-full h-9 rounded-md bg-[#F7A600] text-black text-sm font-semibold hover:bg-[#F7A600]/90 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
+            Save and sync
           </button>
         </form>
       </DialogContent>

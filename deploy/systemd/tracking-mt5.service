@@ -1,0 +1,19 @@
+[Unit]
+Description=SEAN ALGO - Trade Tracking password sync (MT5 under Wine, read-only, never trades)
+After=network-online.target sean0algo.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/sean0algo
+Environment=PYTHONPATH=/opt/sean0algo
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/sean0algo/.venv/bin/python /opt/sean0algo/tracking_mt5_worker.py
+Restart=always
+RestartSec=20
+StandardOutput=append:/var/log/tracking-mt5.log
+StandardError=append:/var/log/tracking-mt5.log
+
+[Install]
+WantedBy=multi-user.target
