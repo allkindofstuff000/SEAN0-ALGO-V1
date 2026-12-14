@@ -14,7 +14,7 @@
 //|     (...\MetaQuotes\Terminal\Common\Files).                      |
 //+------------------------------------------------------------------+
 #property copyright "SEAN ALGO"
-#property version   "1.03"
+#property version   "1.04"
 #property strict
 
 input string SyncUrl      = "https://seanalgo.tech/api/tracking/sync"; // Sync URL (from Trade Tracking)
@@ -22,13 +22,18 @@ input string SyncKey      = "";   // Sync key (empty = read the key file SeanAlg
 input int    IntervalSec  = 60;   // Sync every N seconds
 
 #define BATCH 1000
-#define EA_VERSION "1.03"
+#define EA_VERSION "1.04"
+#define LIVE_SEC   3      // v1.04: open positions + equity are pushed within 3 s of a change
 #define KEY_FILE   "SeanAlgoTracker.key"
 
 datetime g_lastFullSync = 0;   // server time of the last successful FULL history push
 bool     g_blocked      = false; // wrong key / wrong account: stop until the inputs (or the key file) change
 bool     g_wasOffline   = true;  // MT5 was not connected at the last tick: next push is a full one
 string   g_key          = "";    // the sync key in use (input, or the key file)
+datetime g_lastSync     = 0;     // local time of the last history sync (every IntervalSec)
+string   g_lastLive     = "";    // positions + equity last sent (a live push only goes out when it changes)
+datetime g_liveWait     = 0;     // after a failed live push, wait until this local time
+datetime g_lastPing     = 0;     // last "MT5 is logged out" notice (at most one a minute)
 
 //--- helpers ---------------------------------------------------------
 string Esc(string s)
@@ -140,9 +145,24 @@ string Head()
         + ",\"positions\":" + PositionsJson();
 }
 
+// v1.04: MT5 is not connected to the broker (logged out, wrong password, no internet to the broker).
+// Its history and positions are a frozen copy then, so send nothing from them: only tell the server,
+// once a minute, so Trade Tracking can say "MT5 logged out" instead of looking up to date.
+void OfflinePing()
+{
+   g_lastLive = "";   // push the live state again as soon as MT5 is back
+   if(g_blocked || g_key == "" || SyncUrl == "" || AccountInfoInteger(ACCOUNT_LOGIN) <= 0) return;
+   if(TimeLocal() - g_lastPing < 60) return;
+   g_lastPing = TimeLocal();
+   Post("{\"login\":\"" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "\""
+        + ",\"server\":\"" + Esc(AccountInfoString(ACCOUNT_SERVER)) + "\""
+        + ",\"eaVersion\":\"" + EA_VERSION + "\",\"connected\":false,\"positions\":[],\"deals\":[]}");
+}
+
 //--- main sync -------------------------------------------------------
 void Sync()
 {
+   g_lastSync = TimeLocal();
    if(g_blocked)
    {
       // a new key saved in the key file (after "Issue new sync key") unblocks without touching MT5
@@ -162,6 +182,7 @@ void Sync()
    if(!TerminalInfoInteger(TERMINAL_CONNECTED) || AccountInfoInteger(ACCOUNT_LOGIN) <= 0)
    {
       g_wasOffline = true;
+      OfflinePing();
       return;
    }
 
@@ -253,6 +274,7 @@ void Sync()
    }
    if(g_blocked) return;
    ok = ok && Post(Head() + ",\"deals\":[" + batch + "]}");
+   if(ok) g_lastLive = LiveSig();
    if(ok && full)
    {
       g_lastFullSync = TimeTradeServer();
@@ -271,14 +293,40 @@ int OnInit()
       g_key = ReadKeyFile();
       if(g_key != "") Print("SEAN ALGO Tracker: using the sync key from Common\\Files\\", KEY_FILE);
    }
-   EventSetTimer(MathMax(15, IntervalSec));
+   EventSetTimer(LIVE_SEC);
    Sync();
    return INIT_SUCCEEDED;
 }
 
+// v1.04: what the dashboard shows live (open positions with their current price and P&L, equity).
+string LiveSig()
+{
+   return PositionsJson() + "|" + Num(AccountInfoDouble(ACCOUNT_EQUITY), 2) + "|" + Num(AccountInfoDouble(ACCOUNT_BALANCE), 2);
+}
+
+// Push only the live part (no history) when it changed since the last push.
+void LivePush()
+{
+   if(g_blocked || g_key == "" || SyncUrl == "" || TimeLocal() < g_liveWait) return;
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED) || AccountInfoInteger(ACCOUNT_LOGIN) <= 0)
+   {
+      g_wasOffline = true;
+      OfflinePing();
+      return;
+   }
+   string sig = LiveSig();
+   if(sig == g_lastLive) return;
+   if(Post(Head() + ",\"deals\":[]}")) g_lastLive = sig;
+   else g_liveWait = TimeLocal() + 30;
+}
+
 void OnDeinit(const int reason) { EventKillTimer(); }
 
-void OnTimer() { Sync(); }
+void OnTimer()
+{
+   if(TimeLocal() - g_lastSync >= MathMax(15, IntervalSec)) Sync();
+   else LivePush();
+}
 
 void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &req, const MqlTradeResult &res)
 {

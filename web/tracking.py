@@ -43,6 +43,7 @@ SECRET_FILE = Path(os.getenv("TRACKING_SECRET_FILE") or (ROOT / "tracking_secret
 EA_FILE = Path(__file__).resolve().parent / "static" / "SeanAlgoTracker.mq5"
 ONLINE_S = 180            # the EA syncs every 60 s; 3 missed syncs = offline
 PW_ONLINE_S = 900         # the password worker syncs every few minutes
+EA_LOGGED_OUT = "MT5 is logged out of the broker"
 MAX_ACCOUNTS = 50
 MAX_DEALS = 5000          # per sync request (the EA sends batches of 1000)
 MAX_POSITIONS = 500
@@ -394,6 +395,7 @@ class SyncBody(BaseModel):
     currency: str | None = Field(default=None, max_length=8)
     server: str | None = Field(default=None, max_length=100)
     eaVersion: str | None = Field(default=None, max_length=16)
+    connected: bool | None = None   # EA v1.04: False = MT5 is logged out (its data is a frozen copy)
     positions: list[SyncPosition] = Field(default_factory=list)
     deals: list[SyncDeal] = Field(default_factory=list)
 
@@ -459,7 +461,20 @@ def sync(body: SyncBody, request: Request) -> dict[str, Any]:
         if body.login.strip() != acc["login"]:
             raise HTTPException(status_code=409, detail=f"This key belongs to account {acc['login']}, "
                                                         f"but the EA runs on account {body.login.strip()}.")
+        if body.connected is False:
+            # MT5 is not connected to the broker: keep the last good data, flag the account, keep the first time
+            if acc["mode"] == "password":
+                return {"ok": True, "stored": 0, "positions": 0, "loggedOut": True}
+            old = acc["sync_error"] or ""
+            if not old.startswith(EA_LOGGED_OUT):
+                old = f"{EA_LOGGED_OUT} since {_now_iso()[11:16]} UTC. Log in again in MT5 (File > Login to Trade Account)."
+            with _tx(db):
+                db.execute("UPDATE accounts SET sync_error=?, sync_tried_at=? WHERE id=?", (old, _now_iso(), acc["id"]))
+            return {"ok": True, "stored": 0, "positions": 0, "loggedOut": True}
         stored = ingest(db, acc["id"], [d.model_dump() for d in body.deals], [p.model_dump() for p in body.positions],
                         body.balance, body.equity,
                         {"via": "ea", "version": body.eaVersion, "ip": ip, "server": body.server, "currency": body.currency})
+        if acc["mode"] != "password" and acc["sync_error"]:
+            with _tx(db):
+                db.execute("UPDATE accounts SET sync_error=NULL WHERE id=?", (acc["id"],))
     return {"ok": True, "stored": stored, "positions": len(body.positions)}

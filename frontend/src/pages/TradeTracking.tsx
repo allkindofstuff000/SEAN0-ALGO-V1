@@ -41,11 +41,12 @@ const STATUS_DOT: Record<TrackedAccount["status"], string> = {
 const ERR = "#F6465D";
 
 function dotColor(a: TrackedAccount) {
-  return a.mode === "password" && a.syncError ? ERR : STATUS_DOT[a.status];
+  return a.syncError ? ERR : STATUS_DOT[a.status];
 }
 
 /** Short card label for a password account's last sync problem (the full text is the tooltip). */
 function errorLabel(text: string) {
+  if (/logged out/.test(text)) return "MT5 logged out: log in again";
   if (/MAIN/.test(text)) return "Main password deleted: add the investor one";
   if (/refused the login|could not be read/.test(text)) return "Login refused: update password";
   if (/reach the broker/.test(text)) return "Can't reach the server, retrying";
@@ -77,7 +78,8 @@ export default function TradeTracking() {
   const { data, isLoading, isFetching, refetch, isError } = useQuery({
     queryKey: ["tracking-dashboard", params.accountId ?? "all", params.from ?? "all"],
     queryFn: () => Api.trackingDashboard(params),
-    refetchInterval: () => (Date.now() < fastUntil ? 8_000 : 60_000),
+    // live: the EA pushes open positions within ~3 s of a change, so poll every 5 s while the page is open
+    refetchInterval: () => (Date.now() < fastUntil ? 4_000 : 5_000),
   });
   const syncNow = useMutation({ mutationFn: ({ accountId: id }: { accountId: number }) => Api.syncTrackedAccount(id) });
   const rotate = useMutation({ mutationFn: ({ accountId: id }: { accountId: number }) => Api.rotateTrackedKey(id) });
@@ -260,9 +262,14 @@ export default function TradeTracking() {
                       {a.balance === null ? "—" : `${fmtUsd(a.balance, false)}`}
                       <span className="ml-1 text-[10px] font-normal text-muted-foreground">{a.currency}</span>
                     </span>
-                    {a.mode === "password" && a.syncError ? (
+                    {a.syncError ? (
                       <span className="text-[10px] font-mono pl-3 text-right" style={{ color: ERR }} title={a.syncError}>
                         {errorLabel(a.syncError)}
+                      </span>
+                    ) : a.mode !== "password" && a.status === "offline" ? (
+                      <span className="text-[10px] font-mono pl-3 text-right" style={{ color: "#F7A600" }}
+                        title="No sync from the EA for 3+ minutes. Check that MT5 is open, logged in, and the SeanAlgoTracker EA is on a chart.">
+                        EA silent {ago(a.lastSyncAt)}: check MT5
                       </span>
                     ) : (
                       <span className="text-[10px] font-mono text-muted-foreground pl-3">
