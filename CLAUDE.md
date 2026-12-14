@@ -297,6 +297,9 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   - The read-only EA `frontend/public/SeanAlgoTracker.mq5` (v1.01, compiles with 0 errors; download `GET /api/tracking/ea`)
     posts balance, equity, open positions and closed deals to `POST /api/tracking/sync` with header `X-Sync-Key`.
   - The EA syncs every 60 s and after each deal. The first run sends the whole history, later runs resend 2 days.
+  - EA v1.02: an empty Sync key input = read the key from `...\MetaQuotes\Terminal\Common\Files\SeanAlgoTracker.key`
+    (so Claude can install it without typing a key). Account 1 = the owner's Exness real 201787105 (keyed 2026-12-14,
+    key file written by scp from the server, never shown). MT5 is view-only for Claude's computer use: the owner clicks.
 - Backend `web/tracking.py` (router in web_server.py). Storage SQLite `/opt/sean0algo/tracking.db`: tables accounts and deals,
   one row per closing deal / deposit / withdrawal, upserted on (account, ticket).
   - `GET /api/tracking/dashboard?accountId=&from=` → accounts, trades, cashFlows, openPositions, startingBalance, lastSyncAt.
