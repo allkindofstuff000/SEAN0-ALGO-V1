@@ -1,8 +1,10 @@
 // "Buy or Sell?" drill, shorts style: a real gold chart builds up, a 10 second countdown runs and you hit BUY / SELL
 // (or WAIT). Then SEAN tells the answer step by step on the chart (narrator voice), and the candles that came next
-// play out under the trade box until the target or the stop is hit.
+// play out under the trade box until the target or the stop is hit. Card look copied from the owner's Replit mock-up
+// (2026-12-14): decision header with the countdown ring, prompt + ANSWER pill, chart, BUY / SELL / WAIT row.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play, RotateCcw, SkipForward, Volume2, VolumeX, Bell, BellOff, ArrowRight, Check, X } from "lucide-react";
+import { Pause, Play, RotateCcw, SkipForward, Volume2, VolumeX, Bell, BellOff, ArrowRight, CheckCircle2, XCircle, Flame } from "lucide-react";
+import { clsx } from "clsx";
 import { ReplayChart, type ReplayView } from "@/components/school/ReplayChart";
 import { LineSpeaker, beep, buildLine, canSpeak, estimateMs, loadPrefs, savePrefs, sfx, sortVoices, warmSfx } from "@/lib/speech";
 import { narratorKey } from "@/lib/sha1";
@@ -12,7 +14,6 @@ type Phase = "intro" | "ask" | "answering" | "stamp" | "story" | "play" | "done"
 const THINK_S = 10;
 const VOICE_KEY = "school-bos-voice";
 
-const btnKind = (o: string) => (/^BUY/.test(o) ? "is-buy" : /^SELL/.test(o) ? "is-sell" : "is-wait");
 
 /** A trade shown on a WAIT drill ("IF YOU BOUGHT"): the side you should NOT have taken, replayed to show why. */
 const isWhatIf = (tr: ChartDrawings["trade"], ans: string) => !!tr && !ans.toUpperCase().startsWith(tr.side.toUpperCase());
@@ -56,12 +57,15 @@ function resultText(r: SchoolAnswerResult | null, ans: string): { head: string; 
   return { head: `STILL OPEN ${tr.r != null && tr.r >= 0 ? "+" : ""}${tr.r ?? 0}R`, tone: tr.r != null && tr.r > 0 ? "win" : "flat" };
 }
 
+export type BuySellStats = { played: number; total: number; pct: number; streak: number };
+
 export function BuySellShort({
-  q, onAnswer, onNext,
+  q, onAnswer, onNext, stats,
 }: {
   q: SchoolQuestion;
   onAnswer: (choice: number, ms: number) => Promise<SchoolAnswerResult>;
   onNext: () => void;
+  stats?: BuySellStats;
 }) {
   const chart = q.chart!;
   const nPast = chart.bars.length;
@@ -266,98 +270,205 @@ export function BuySellShort({
       : phase === "done" && res ? verdict(res, ansTxt ?? "")
       : q.question;
 
+  const asking = phase === "intro" || phase === "ask";
+  const ringC = 2 * Math.PI * 14;
+  const btnStyle = (o: string) =>
+    /^BUY/.test(o)
+      ? "border-[#0ECB81]/35 bg-[#0ECB81]/10 hover:bg-[#0ECB81]/20 text-[#0ECB81]"
+      : /^SELL/.test(o)
+        ? "border-[#F6465D]/35 bg-[#F6465D]/10 hover:bg-[#F6465D]/20 text-[#F6465D]"
+        : "border-white/[0.14] bg-white/[0.04] hover:bg-white/[0.09] text-foreground";
+
   return (
-    <div className="bs-card">
-      <div className="bs-top">
-        <span className={`bs-level is-${q.level}`}>{q.level}</span>
-        <span className="bs-topic">{q.topic}</span>
-        <span className="bs-spacer" />
-        <button type="button" className={`bs-icon${voiceOn ? "" : " is-off"}`} title={voiceOn ? "Voice on" : "Voice off"}
-          onClick={() => {
-            const on = !voiceOn;
-            setVoiceOn(on);
-            localStorage.setItem(VOICE_KEY, on ? "1" : "0");
-            if (!on) sp.current?.stop();
-          }}>
-          {voiceOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-        </button>
-        <button type="button" className={`bs-icon${soundOn ? "" : " is-off"}`} title={soundOn ? "Sounds on" : "Sounds off"}
-          onClick={() => {
-            const on = !soundOn;
-            setSoundOn(on);
-            savePrefs({ ...loadPrefs(), sfx: on });
-          }}>
-          {soundOn ? <Bell className="h-4 w-4" /> : <BellOff className="h-4 w-4" />}
-        </button>
-        {(phase === "ask" || phase === "intro") && (
-          <span className={`bs-clock${left <= 30 ? " is-hot" : ""}`} aria-label={`${secs} seconds`}>
-            <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" className="bs-clock-bg" />
-              <circle cx="18" cy="18" r="15" className="bs-clock-fg" style={{ strokeDashoffset: `${94.2 * (1 - left / (THINK_S * 10))}` }} /></svg>
-            <b>{left > 0 ? secs : "!"}</b>
+    <section className="rounded-lg bg-[#131722] border border-white/[0.08] overflow-hidden">
+      {/* Compact Decision Header */}
+      <div className="px-4 py-3 border-b border-white/[0.07] bg-black/20 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 text-[11px] font-mono min-w-0">
+          <span className="text-foreground font-semibold shrink-0" title={chart.caption || undefined}>
+            {chart.symbol} · {chart.tf}
           </span>
-        )}
-      </div>
-
-      <p key={`${phase}-${step}`} className={`bs-caption${phase === "story" ? " is-story" : ""}`}>{caption}</p>
-
-      <div className="bs-answer-row">
-        <span className={`bs-pill${res ? " is-right" : ""}`}>
-          ANSWER: {ansTxt ?? "???"} {res ? <Check className="h-3.5 w-3.5" /> : null}
-        </span>
-        {res && (
-          <span className={`bs-you ${res.correct ? "is-right" : "is-wrong"}`}>
-            {res.correct ? <Check className="h-3.5 w-3.5" /> : <X className="h-3.5 w-3.5" />}
-            you said {q.options[choice ?? 0]} · +{res.xp} XP
+          <span className="text-white/20">·</span>
+          <span className="px-1.5 py-0.5 rounded bg-[#F7A600]/10 border border-[#F7A600]/25 text-[#F7A600] text-[10px] font-semibold uppercase shrink-0">
+            {q.level}
           </span>
-        )}
-      </div>
+          <span className="text-muted-foreground truncate">{q.topic}</span>
+        </div>
 
-      <div className="bs-stage">
-        <ReplayChart chart={chart} view={view} height={340} />
-        {phase === "ask" && left > 0 && left <= 30 && <div key={secs} className="bs-count">{secs}</div>}
-        {phase === "ask" && left <= 0 && <div className="bs-count is-time">TIME!</div>}
-        {phase === "stamp" && res && (
-          <div className={`bs-stamp ${res.correct ? "is-right" : "is-wrong"}`}>{res.correct ? "RIGHT!" : "NOT THIS TIME"}</div>
-        )}
-        {outcome && <div className={`bs-result is-${outcome.tone}`}>{outcome.head}</div>}
-      </div>
-      <p className="bs-meta">{chart.caption || `${chart.symbol} ${chart.tf}`} · Dhaka time</p>
+        <div className="flex items-center gap-3">
+          {stats && (
+            <div className="text-[11px] font-mono tabular-nums text-muted-foreground">
+              <span className="text-foreground font-medium">{stats.played}</span>/{stats.total} played
+              <span className="mx-1.5 text-white/20">·</span>
+              <span className="text-foreground font-medium">{stats.pct}%</span> right
+              {stats.streak >= 2 && (
+                <span className="ml-1.5 inline-flex items-center gap-0.5 text-[#F7A600]">
+                  <Flame className="h-3 w-3" />
+                  {stats.streak}
+                </span>
+              )}
+            </div>
+          )}
 
-      {(phase === "intro" || phase === "ask" || phase === "answering") && (
-        <div className={`bs-buttons n${q.options.length}`}>
-          {q.options.map((o, i) => (
-            <button key={o} type="button" className={`bs-btn ${btnKind(o)}${choice === i ? " is-picked" : ""}`}
-              disabled={phase === "answering"} onClick={() => void pick(i)}>
-              {o}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                const on = !voiceOn;
+                setVoiceOn(on);
+                localStorage.setItem(VOICE_KEY, on ? "1" : "0");
+                if (!on) sp.current?.stop();
+              }}
+              title={voiceOn ? "Voice on" : "Voice off"}
+              className="p-1.5 rounded bg-white/[0.04] hover:bg-white/[0.08] text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              {voiceOn ? <Volume2 className="h-3.5 w-3.5 text-foreground" /> : <VolumeX className="h-3.5 w-3.5" />}
             </button>
-          ))}
-        </div>
-      )}
-      {err && <p className="bs-err">{err}</p>}
-      {q.hint && phase === "ask" && left <= 50 && <p className="bs-hint">Hint: {q.hint}</p>}
-
-      {(phase === "story" || phase === "play") && (
-        <div className="bs-controls">
-          <button type="button" className="bs-ctl" onClick={() => { setPaused((p) => !p); if (!paused) sp.current?.stop(); }}>
-            {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />} {paused ? "Play" : "Pause"}
-          </button>
-          <button type="button" className="bs-ctl" onClick={skip}><SkipForward className="h-4 w-4" /> Skip</button>
-          {phase === "story" && <span className="bs-steps">{step + 1} / {story.length}</span>}
-        </div>
-      )}
-
-      {phase === "done" && res && (
-        <div className="bs-done">
-          <div className="bs-why">
-            <h4>Why</h4>
-            <p>{res.explain}</p>
+            <button
+              type="button"
+              onClick={() => {
+                const on = !soundOn;
+                setSoundOn(on);
+                savePrefs({ ...loadPrefs(), sfx: on });
+              }}
+              title={soundOn ? "Sounds on" : "Sounds off"}
+              className="p-1.5 rounded bg-white/[0.04] hover:bg-white/[0.08] text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              {soundOn ? <Bell className="h-3.5 w-3.5 text-foreground" /> : <BellOff className="h-3.5 w-3.5" />}
+            </button>
           </div>
-          <div className="bs-done-row">
-            <button type="button" className="bs-ctl" onClick={replay}><RotateCcw className="h-4 w-4" /> Replay</button>
-            <button type="button" className="bs-next" onClick={onNext}>Next chart <ArrowRight className="h-4 w-4" /></button>
+
+          {/* 10-Second Countdown Ring */}
+          <div className="relative h-9 w-9 flex items-center justify-center shrink-0" aria-label={asking ? `${secs} seconds` : "answered"}>
+            <svg className="h-9 w-9 -rotate-90" viewBox="0 0 36 36">
+              <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="2.5" />
+              <circle
+                cx="18"
+                cy="18"
+                r="14"
+                fill="none"
+                stroke={left <= 30 ? "#F6465D" : "#F7A600"}
+                strokeWidth="2.5"
+                strokeDasharray={ringC}
+                strokeDashoffset={ringC * (1 - left / (THINK_S * 10))}
+                strokeLinecap="round"
+                className="transition-all duration-1000 linear"
+              />
+            </svg>
+            <span className="absolute font-mono text-[11px] font-semibold tabular-nums text-foreground">{left > 0 ? secs : "!"}</span>
           </div>
         </div>
-      )}
-    </div>
+      </div>
+
+      {/* Prompt + Chart + Action Bar */}
+      <div className="p-4 space-y-3.5">
+        <div className="flex items-start justify-between gap-3">
+          <h2 key={`${phase}-${step}`} className={clsx("text-sm sm:text-base font-semibold leading-snug", phase === "story" ? "text-[#FFD166]" : "text-foreground")}>
+            {caption}
+          </h2>
+          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white/[0.05] border border-white/[0.08] text-muted-foreground shrink-0">
+            ANSWER: {ansTxt ?? "???"}
+          </span>
+        </div>
+
+        <div className="bs-stage">
+            <ReplayChart chart={chart} view={view} height={300} />
+            {phase === "ask" && left > 0 && left <= 30 && <div key={secs} className="bs-count">{secs}</div>}
+            {phase === "ask" && left <= 0 && <div className="bs-count is-time">TIME!</div>}
+            {phase === "stamp" && res && (
+              <div className={`bs-stamp ${res.correct ? "is-right" : "is-wrong"}`}>{res.correct ? "RIGHT!" : "NOT THIS TIME"}</div>
+            )}
+            {outcome && <div className={`bs-result is-${outcome.tone}`}>{outcome.head}</div>}
+        </div>
+
+        {/* BUY / SELL / WAIT Decision Controls */}
+        <div className={clsx("grid gap-2.5", q.options.length === 2 ? "grid-cols-2" : "grid-cols-3")}>
+          {q.options.map((o, i) => {
+            const revealed = res != null;
+            const isCorrect = revealed && i === res!.answer;
+            const isSelected = choice === i;
+            return (
+              <button
+                key={o}
+                type="button"
+                disabled={!asking}
+                onClick={() => void pick(i)}
+                className={clsx(
+                  "py-2.5 rounded-md border font-mono text-xs font-bold tracking-wider transition-all flex items-center justify-center gap-1.5",
+                  asking && `${btnStyle(o)} cursor-pointer`,
+                  phase === "answering" && (isSelected ? btnStyle(o) : "border-white/[0.06] bg-white/[0.02] text-muted-foreground opacity-45"),
+                  revealed && isCorrect && "border-[#0ECB81] bg-[#0ECB81]/20 text-[#0ECB81]",
+                  revealed && isSelected && !isCorrect && "border-[#F6465D] bg-[#F6465D]/20 text-[#F6465D]",
+                  revealed && !isCorrect && !isSelected && "border-white/[0.06] bg-white/[0.02] text-muted-foreground opacity-45",
+                )}
+              >
+                {revealed && isCorrect && <CheckCircle2 className="h-3.5 w-3.5" />}
+                {revealed && isSelected && !isCorrect && <XCircle className="h-3.5 w-3.5" />}
+                <span>{o}</span>
+              </button>
+            );
+          })}
+        </div>
+        {err && <p className="text-[11px] text-[#F6465D]">{err}</p>}
+        {q.hint && phase === "ask" && left <= 50 && <p className="text-[11px] text-muted-foreground">Hint: {q.hint}</p>}
+
+        {(phase === "story" || phase === "play") && (
+          <div className="flex items-center gap-2 text-[11px] font-mono text-muted-foreground">
+            <button
+              type="button"
+              onClick={() => {
+                setPaused((p) => !p);
+                if (!paused) sp.current?.stop();
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-white/[0.08] text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />} {paused ? "Play" : "Pause"}
+            </button>
+            <button
+              type="button"
+              onClick={skip}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-white/[0.08] text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              <SkipForward className="h-3.5 w-3.5" /> Skip
+            </button>
+            {phase === "story" && (
+              <span>
+                SEAN explains · {step + 1} / {story.length}
+              </span>
+            )}
+            {phase === "play" && <span>Next candles playing…</span>}
+          </div>
+        )}
+
+        {/* Post-Decision Explanation + Next Chart */}
+        {phase === "done" && res && (
+          <div className="rounded-md bg-black/30 border border-white/[0.07] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              <span className={clsx("font-semibold mr-1.5", res.correct ? "text-[#0ECB81]" : "text-[#F6465D]")}>
+                {res.correct ? `Spot on (+${res.xp} XP):` : `It was ${ansTxt} (+${res.xp} XP):`}
+              </span>
+              {res.explain}
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={replay}
+                className="p-2 rounded-md border border-white/[0.08] text-muted-foreground hover:text-foreground cursor-pointer"
+                title="Replay this chart"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onNext}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-foreground text-background hover:bg-foreground/90 text-xs font-semibold cursor-pointer"
+              >
+                <span>Next Chart</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
   );
 }

@@ -1,10 +1,11 @@
 // One question at a time: loads from the school API (free practice or a lesson check), answers, explains,
-// shows the reveal on chart questions, pops XP and confetti. The page around it drives the big bot.
+// shows the reveal on chart questions, pops XP and confetti. Card look copied from the owner's Replit mock-up (2026-12-14).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, X, ArrowRight, Image as ImageIcon, CandlestickChart, Table2, PlayCircle, Bell, BellOff } from "lucide-react";
+import { CheckCircle2, XCircle, ArrowRight, Bell, BellOff } from "lucide-react";
+import { clsx } from "clsx";
 import { loadPrefs, savePrefs, sfx, warmSfx } from "@/lib/speech";
-import { SeanBot, type BotMood } from "@/components/school/SeanBot";
+import type { BotMood } from "@/components/school/SeanBot";
 import { LessonChart } from "@/components/school/LessonChart";
 import { SpeakButton } from "@/components/school/SpeakButton";
 import {
@@ -20,9 +21,11 @@ type Props = {
   /** check mode: called when the round has no more questions (or the lesson was just passed) */
   renderDone?: (p: { progress?: LessonProgress; award?: LessonAward | null; retry: () => void }) => ReactNode;
   empty?: ReactNode;
+  /** left side of the toolbar above the card (Practice: mode / difficulty / lesson pickers) */
+  controls?: ReactNode;
 };
 
-export function QuizRunner({ source, onBot, renderDone, empty }: Props) {
+export function QuizRunner({ source, onBot, renderDone, empty, controls }: Props) {
   const qc = useQueryClient();
   const [q, setQ] = useState<SchoolQuestion | null>(null);
   const [practice, setPractice] = useState(false);
@@ -193,145 +196,198 @@ export function QuizRunner({ source, onBot, renderDone, empty }: Props) {
 
   if (done && renderDone) return <>{renderDone({ ...done, retry })}</>;
 
+  const soundBtn = (
+    <button
+      type="button"
+      onClick={() => {
+        const on = !sound;
+        setSound(on);
+        savePrefs({ ...loadPrefs(), sfx: on });
+        if (on) sfx("right");
+      }}
+      title={sound ? "Mute answer sounds" : "Enable answer sounds"}
+      className={clsx(
+        "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs cursor-pointer transition-colors",
+        sound ? "bg-[#131722] border-white/[0.08] text-foreground" : "bg-transparent border-white/[0.06] text-muted-foreground",
+      )}
+    >
+      {sound ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
+      <span className="hidden sm:inline">{sound ? "Sounds On" : "Muted"}</span>
+    </button>
+  );
+  const toolbar = (
+    <div className="flex flex-wrap items-center justify-between gap-2.5">
+      {controls ?? <span />}
+      <div className="flex items-center gap-1.5">
+        {q && (
+          <SpeakButton
+            text={`${q.question} ${q.options.map((o, i) => `${LETTERS[i]}: ${o}.`).join(" ")}`}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#131722] border border-white/[0.08] text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+          />
+        )}
+        {soundBtn}
+      </div>
+    </div>
+  );
+
   if (loading && !q) {
     return (
-      <div className="sq-card">
-        <div className="sq-empty">
-          <SeanBot mood="think" size={96} />
-          <p>Finding you a good question…</p>
-        </div>
+      <div className="space-y-4">
+        {toolbar}
+        <section className="rounded-lg bg-[#131722] border border-white/[0.08] px-6 py-12 text-center text-xs text-muted-foreground">
+          Finding you a good question…
+        </section>
       </div>
     );
   }
   if (!q) {
     return (
-      <div className="sq-card">
-        {empty ?? (
-          <div className="sq-empty">
-            <SeanBot mood={total ? "party" : "sleep"} size={110} />
-            <p>{total ? "Every question here is answered. Pick Random to practise, or open your next lesson." : "No questions here yet."}</p>
-          </div>
-        )}
-        {error && <p className="sq-muted" style={{ marginTop: 10, color: "hsl(var(--destructive))" }}>{error}</p>}
+      <div className="space-y-4">
+        {toolbar}
+        <section className="rounded-lg bg-[#131722] border border-white/[0.08] px-6 py-12 text-center text-xs text-muted-foreground">
+          {empty ?? (total ? "Every question here is answered. Pick Random to practise, or open your next level." : "No questions here yet.")}
+          {error && <p className="mt-2 text-[#F6465D]">{error}</p>}
+        </section>
       </div>
     );
   }
 
   const checkProgress = source.kind === "check" ? result?.progress : undefined;
+  const diffCls =
+    q.level === "easy"
+      ? "text-[#0ECB81] bg-[#0ECB81]/10 border-[#0ECB81]/25"
+      : q.level === "medium"
+        ? "text-[#F7A600] bg-[#F7A600]/10 border-[#F7A600]/25"
+        : "text-[#F6465D] bg-[#F6465D]/10 border-[#F6465D]/25";
+  const pos = Math.min(total || 1, seen.current.length + (result ? 0 : 1));
   return (
-    <>
-    <div className="sq-card" key={q.id}>
-      <div className="sq-meta">
-        {source.kind === "check" ? <span className="sq-pill is-check">Level {q.lesson} challenge</span>
-          : <span className="sq-pill">{q.pack?.startsWith("video") ? "Video" : q.lesson ? `Level ${q.lesson}` : "Bonus"}</span>}
-        {q.topic && <span className="sq-pill">{q.topic}</span>}
-        <span className={`sq-pill lv-${q.level}`}>{q.level}</span>
-        {q.chart && <span className="sq-pill"><CandlestickChart className="sq-inline-ic" /> real chart</span>}
-        {q.photo && <span className="sq-pill"><ImageIcon className="sq-inline-ic" /> photo</span>}
-        {q.table && <span className="sq-pill"><Table2 className="sq-inline-ic" /> numbers</span>}
-        {q.was_wrong && <span className="sq-pill is-review">rematch</span>}
-        {practice && !q.was_wrong && <span className="sq-pill">practice</span>}
-        <SpeakButton text={`${q.question} ${q.options.map((o, i) => `${LETTERS[i]}: ${o}.`).join(" ")}`} />
-        <button type="button" className={`sq-speak sq-sfx${sound ? "" : " is-off"}`}
-          onClick={() => {
-            const on = !sound;
-            setSound(on);
-            savePrefs({ ...loadPrefs(), sfx: on });
-            if (on) sfx("right");
-          }}
-          aria-label={sound ? "Answer sounds on (click to turn off)" : "Answer sounds off (click to turn on)"}
-          title={sound ? "Answer sounds on" : "Answer sounds off"}>
-          {sound ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
-          <span>{sound ? "Sounds" : "Muted"}</span>
-        </button>
-      </div>
-
-      <div className="sq-question">{q.question}</div>
-
-      {q.pack?.startsWith("video") && q.pack_title && (
-        <div className="sq-source">
-          <PlayCircle className="sq-inline-ic" /> From the video: {q.source_url
-            ? <a href={q.source_url} target="_blank" rel="noopener noreferrer">{q.pack_title}</a>
-            : q.pack_title}
-        </div>
-      )}
-
-      {q.chart && <LessonChart chart={q.chart} reveal={result?.reveal ?? null} height={280} />}
-      {q.table && <DataTable table={q.table} />}
-      {q.photo && (
-        <img
-          className="sq-photo"
-          src={photoUrl(q.photo)}
-          alt="Chart for this question (click to zoom)"
-          onClick={() => setLightbox(photoUrl(q.photo!))}
-        />
-      )}
-
-      {q.hint && !result && (
-        <div className="sq-hint">
-          {showHint ? <>Hint: {q.hint}</> : <button type="button" onClick={() => setShowHint(true)}>Need a hint?</button>}
-        </div>
-      )}
-
-      <div className="sq-options" role="group" aria-label="Answers">
-        {q.options.map((opt, i) => {
-          const isRight = result && i === result.answer;
-          const isWrong = result && i === chosen && !result.correct;
-          const cls = isRight ? " is-right" : isWrong ? " is-wrong" : result ? " is-dim" : "";
-          return (
-            <button key={i} type="button" className={`sq-opt${cls}`} onClick={() => answer(i)} disabled={Boolean(result) || busy}>
-              <span className="sq-letter">{LETTERS[i]}</span>
-              <span>{opt}</span>
-              {isRight && <Check className="sq-mark sq-good" />}
-              {isWrong && <X className="sq-mark" style={{ color: "hsl(var(--destructive))" }} />}
-            </button>
-          );
-        })}
-      </div>
-
-      {result && (
-        <>
-          <div className={`sq-explain${result.correct ? "" : " is-wrong"}`}>
-            <span className="sq-explain-head" style={{ color: result.correct ? "hsl(var(--accent))" : "hsl(var(--destructive))" }}>
-              {result.correct ? "Correct" : `Not quite. The answer is ${LETTERS[result.answer]}`}
-              {result.repeat ? " · repeat (half XP)" : ""}
+    <div className="space-y-4">
+      {toolbar}
+      <section className="relative rounded-lg bg-[#131722] border border-white/[0.08] p-5 space-y-4" key={q.id}>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono uppercase tracking-wider">
+            <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-foreground">
+              {q.lesson ? `Level ${q.lesson}` : "Bonus"}
+              {source.kind === "check" ? " check" : ""}
             </span>
-            {result.explain || "No explanation was given for this one."}
+            {q.topic && <span className="text-muted-foreground">{q.topic}</span>}
+            <span className={clsx("px-1.5 py-0.5 rounded border font-semibold", diffCls)}>{q.level}</span>
+            {q.was_wrong && <span className="text-[#F7A600]">rematch</span>}
+            {practice && !q.was_wrong && <span className="text-muted-foreground">practice</span>}
           </div>
-          {result.answer_photo && (
-            <img
-              className="sq-photo"
-              style={{ marginTop: 14 }}
-              src={photoUrl(result.answer_photo)}
-              alt="Answer chart (click to zoom)"
-              onClick={() => setLightbox(photoUrl(result.answer_photo!))}
-            />
+          {total > 0 && (
+            <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
+              {Math.max(1, pos)} / {total}
+            </span>
           )}
-          <div className="sq-actions">
-            <button type="button" className="sq-btn" onClick={next} autoFocus>
-              {award && source.kind === "check" ? "See my result" : "Next question"} <ArrowRight className="h-4 w-4" />
-            </button>
-            <span className="sq-keys">Enter = next</span>
-            {checkProgress && (
-              <span className="sq-keys" style={{ marginLeft: "auto" }}>
-                Level challenge: {checkProgress.answered}/{checkProgress.total} answered · {Math.round(checkProgress.pct * 100)}% right (need 80%)
-              </span>
+        </div>
+
+        <h2 className="text-base font-semibold text-foreground leading-snug">{q.question}</h2>
+
+        {q.chart && <LessonChart chart={q.chart} reveal={result?.reveal ?? null} height={280} />}
+        {q.table && <DataTable table={q.table} />}
+        {q.photo && (
+          <img
+            className="sq-photo"
+            src={photoUrl(q.photo)}
+            alt="Chart for this question (click to zoom)"
+            onClick={() => setLightbox(photoUrl(q.photo!))}
+          />
+        )}
+
+        {q.hint && !result && (
+          <div className="text-[11px] text-muted-foreground">
+            {showHint ? (
+              <>Hint: {q.hint}</>
+            ) : (
+              <button type="button" className="text-[#F7A600] hover:underline cursor-pointer" onClick={() => setShowHint(true)}>
+                Need a hint?
+              </button>
             )}
           </div>
-        </>
-      )}
-      {!result && <div className="sq-actions"><span className="sq-keys">Keys: 1-4 or A-D to answer</span></div>}
+        )}
 
-      {pop && result && <span key={pop.k} className={`sq-xp-pop${result.correct ? "" : " is-small"}`}>+{pop.xp} XP</span>}
-      {burst > 0 && <Confetti key={burst} />}
-      {error && <p className="sq-muted" style={{ marginTop: 10, color: "hsl(var(--destructive))" }}>{error}</p>}
+        <div className="space-y-2" role="group" aria-label="Answers">
+          {q.options.map((opt, i) => {
+            const revealed = Boolean(result);
+            const isRight = result != null && i === result.answer;
+            const isChosen = chosen === i;
+            const isWrong = result != null && isChosen && !result.correct;
+            return (
+              <button
+                key={i}
+                type="button"
+                disabled={revealed || busy}
+                onClick={() => answer(i)}
+                className={clsx(
+                  "w-full text-left px-3.5 py-2.5 rounded-md border text-xs transition-colors flex items-center justify-between gap-3",
+                  !revealed && "bg-background/60 border-white/[0.08] hover:border-white/25 hover:bg-white/[0.04] text-foreground cursor-pointer",
+                  !revealed && busy && isChosen && "border-white/25",
+                  isRight && "bg-[#0ECB81]/10 border-[#0ECB81]/40 text-foreground",
+                  isWrong && "bg-[#F6465D]/10 border-[#F6465D]/40 text-foreground",
+                  revealed && !isRight && !isWrong && "bg-background/30 border-white/[0.05] text-muted-foreground opacity-55",
+                )}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="h-5 w-5 rounded bg-white/[0.06] font-mono text-[10px] font-semibold flex items-center justify-center shrink-0 text-muted-foreground">
+                    {LETTERS[i]}
+                  </span>
+                  <span className="leading-snug">{opt}</span>
+                </div>
+                {isRight && <CheckCircle2 className="h-4 w-4 text-[#0ECB81] shrink-0" />}
+                {isWrong && <XCircle className="h-4 w-4 text-[#F6465D] shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+
+        {result && (
+          <div className="rounded-md bg-black/30 border border-white/[0.07] p-3.5 text-xs text-muted-foreground leading-relaxed">
+            <span className={clsx("font-semibold mr-1.5", result.correct ? "text-[#0ECB81]" : "text-[#F6465D]")}>
+              {result.correct ? `Correct (+${result.xp} XP):` : `Answer ${LETTERS[result.answer]} (+${result.xp} XP):`}
+            </span>
+            {result.explain || "No explanation was given for this one."}
+            {result.repeat ? <span className="text-muted-foreground/70"> (repeat: half XP)</span> : null}
+          </div>
+        )}
+        {result?.answer_photo && (
+          <img
+            className="sq-photo"
+            src={photoUrl(result.answer_photo)}
+            alt="Answer chart (click to zoom)"
+            onClick={() => setLightbox(photoUrl(result.answer_photo!))}
+          />
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-muted-foreground">
+          <span className="font-mono">
+            {checkProgress
+              ? `Level check: ${checkProgress.answered}/${checkProgress.total} answered · ${Math.round(checkProgress.pct * 100)}% right (need 80%)`
+              : "Shortcuts: 1–4 / A–D to answer · Enter for next"}
+          </span>
+          {result && (
+            <button
+              type="button"
+              onClick={next}
+              autoFocus
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-foreground text-background hover:bg-foreground/90 text-xs font-semibold cursor-pointer"
+            >
+              <span>{award && source.kind === "check" ? "See My Result" : "Next Question"}</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {pop && result && <span key={pop.k} className={`sq-xp-pop${result.correct ? "" : " is-small"}`}>+{pop.xp} XP</span>}
+        {burst > 0 && <Confetti key={burst} />}
+        {error && <p className="text-[11px] text-[#F6465D]">{error}</p>}
+      </section>
+      {lightbox && (
+        <div className="sq-lightbox" onClick={() => setLightbox(null)} role="dialog" aria-label="Zoomed chart">
+          <img src={lightbox} alt="Zoomed chart" />
+        </div>
+      )}
     </div>
-    {lightbox && (
-      <div className="sq-lightbox" onClick={() => setLightbox(null)} role="dialog" aria-label="Zoomed chart">
-        <img src={lightbox} alt="Zoomed chart" />
-      </div>
-    )}
-    </>
   );
 }
 

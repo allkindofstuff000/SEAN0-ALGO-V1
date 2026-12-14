@@ -1,9 +1,12 @@
 // Chat with the SEAN bot: the whole history of what you answered (saved on the server, from the dashboard and from
-// the SEAN SCHOOL chat), then live questions as chat messages with tap-to-answer buttons.
+// the SEAN SCHOOL chat), then live questions with tap-to-answer buttons. Look copied from the owner's Replit
+// mock-up (2026-12-14): "SEAN Quiz Stream", one feedback bubble per answer (Why? opens the question + explanation),
+// the next question comes straight after an answer.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Trophy, Star, ArrowRight, RotateCcw, Shuffle, Sparkles, CandlestickChart, Check, X } from "lucide-react";
-import { SeanBot, type BotMood } from "./SeanBot";
+import { Trophy, Star, ArrowRight, CheckCircle2, XCircle, ChevronDown, ChevronUp } from "lucide-react";
+import { clsx } from "clsx";
+import type { BotMood } from "./SeanBot";
 import { LessonChart } from "./LessonChart";
 import { DataTable, Confetti } from "./QuizRunner";
 import {
@@ -32,7 +35,7 @@ type Live =
 let seq = 0;
 const key = () => `l${++seq}`;
 
-export function ChatView({ onBot }: { onBot: (m: BotMood, l: string) => void }) {
+export function ChatView({ onBot }: { onBot?: (m: BotMood, l: string) => void }) {
   const qc = useQueryClient();
   const [hist, setHist] = useState<ChatItem[]>([]);
   const [more, setMore] = useState(false);
@@ -40,6 +43,10 @@ export function ChatView({ onBot }: { onBot: (m: BotMood, l: string) => void }) 
   const [loadingOld, setLoadingOld] = useState(false);
   const [live, setLive] = useState<Live[]>([]);
   const [mode, setMode] = useState<SchoolMode>("smart");
+  const modeRef = useRef<SchoolMode>("smart");
+  modeRef.current = mode;
+  const liveRef = useRef<Live[]>([]);
+  liveRef.current = live;
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [burst, setBurst] = useState(0);
@@ -52,8 +59,8 @@ export function ChatView({ onBot }: { onBot: (m: BotMood, l: string) => void }) 
   const placed = useRef(false);
   const shownAt = useRef(Date.now());
   const lastId = useRef<string | null>(null);
-  const bot = useRef(onBot);
-  bot.current = onBot;
+  const bot = useRef(onBot ?? (() => {}));
+  bot.current = onBot ?? (() => {});
 
   const ask = useCallback(async (m: SchoolMode) => {
     const tk = key();
@@ -146,13 +153,18 @@ export function ChatView({ onBot }: { onBot: (m: BotMood, l: string) => void }) 
         old && typeof old === "object" ? { ...(old as object), player: r.player, counts: r.counts } : old);
       qc.invalidateQueries({ queryKey: ["school-state"] });
       qc.invalidateQueries({ queryKey: ["school-path"] });
+      window.setTimeout(() => {
+        // only if nothing new came meanwhile (Enter / a mode switch already asked)
+        const last = liveRef.current[liveRef.current.length - 1];
+        if (last && (last.k === cur.k || last.type === "pass")) ask(modeRef.current);
+      }, r.lesson_passed ? 1400 : 700);
     } catch {
       setLive((l) => l.map((x) => (x.k === cur.k ? { ...x, chosen: undefined } : x)));
       bot.current("sad", "That answer didn't reach the server. Tap it again.");
     } finally {
       setBusy(false);
     }
-  }, [live, busy, qc]);
+  }, [live, busy, qc, ask]);
 
   const lastLive = live[live.length - 1];
   const waitingNext = lastLive && ((lastLive.type === "q" && lastLive.result) || lastLive.type === "pass" || lastLive.type === "bot");
@@ -162,6 +174,13 @@ export function ChatView({ onBot }: { onBot: (m: BotMood, l: string) => void }) 
     if (m !== mode) setMode(m);
     ask(m);
   }, [ask, mode]);
+  const switchMode = useCallback((m: SchoolMode) => {
+    if (m === mode || busy) return;
+    setMode(m);
+    modeRef.current = m;
+    setLive((l) => l.filter((x) => !(x.type === "q" && x.chosen == null && !x.result) && x.type !== "typing"));
+    ask(m);
+  }, [mode, busy, ask]);
 
   // keys: 1-4 / A-D answer, Enter = next question
   useEffect(() => {
@@ -243,206 +262,264 @@ export function ChatView({ onBot }: { onBot: (m: BotMood, l: string) => void }) 
     if (el.scrollTop < 60 && !ours && placed.current) loadOlder();
   };
 
-  // history with day separators
-  const rows: ReactNode[] = [];
-  let lastDay = "";
-  for (const it of hist) {
-    const d = dayKey(it.at);
-    if (d !== lastDay) {
-      rows.push(<DaySep key={`d${d}`} label={dayLabel(d)} />);
-      lastDay = d;
-    }
-    rows.push(<HistItem key={it.cursor} it={it} open={Boolean(open[it.cursor])} onWhy={() => setOpen((o) => ({ ...o, [it.cursor]: !o[it.cursor] }))} />);
-  }
-  const today = dayKey(new Date().toISOString());
-  if (live.length && lastDay !== today) rows.push(<DaySep key="dlive" label="Today" />);
+  const rows: ReactNode[] = hist.map((it) => (
+    <HistItem key={it.cursor} it={it} open={Boolean(open[it.cursor])} onWhy={() => setOpen((o) => ({ ...o, [it.cursor]: !o[it.cursor] }))} />
+  ));
 
   return (
-    <div className="ch" ref={box}>
-      <div className="ch-head">
-        <SeanBot mood="happy" size={34} />
-        <div>
-          <div className="ch-head-name">SEAN bot</div>
-          <div className="ch-head-sub"><span className="ch-dot" /> online · quiz chat · everything is saved</div>
+    <section ref={box} className="rounded-lg bg-[#131722] border border-white/[0.08] overflow-hidden flex flex-col">
+      {/* Compact Header with Mode Selector */}
+      <div className="px-4 py-3 border-b border-white/[0.07] bg-black/20 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <span className="h-2 w-2 rounded-full bg-[#0ECB81]" />
+          <span className="text-xs font-semibold text-foreground">SEAN Quiz Stream</span>
+          <span className="text-[11px] text-muted-foreground">online · answer-only · saved</span>
         </div>
-        <div className="ch-modes">
-          {([["smart", "Smart mix", Sparkles], ["review", "Mistakes", RotateCcw], ["random", "Random", Shuffle]] as const).map(([m, label, Icon]) => (
-            <button key={m} type="button" className={`sq-chip${mode === m ? " is-on" : ""}`} onClick={() => setMode(m)} aria-pressed={mode === m}>
-              <Icon className="h-3.5 w-3.5" /> {label}
+
+        <div className="inline-flex items-center p-0.5 rounded-md bg-background border border-white/[0.08]">
+          {(
+            [
+              { id: "smart", label: "Smart Mix" },
+              { id: "review", label: "Mistakes" },
+              { id: "random", label: "Random" },
+            ] as const
+          ).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => switchMode(m.id)}
+              className={clsx(
+                "px-2.5 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer",
+                mode === m.id ? "bg-white/[0.12] text-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {m.label}
             </button>
           ))}
         </div>
       </div>
 
-      <div className="ch-scroll" ref={scroller} onScroll={onScroll} aria-live="polite">
+      {/* Saved History Bubbles + Active Inline Question Card */}
+      <div ref={scroller} onScroll={onScroll} aria-live="polite" className="relative p-4 space-y-3 max-h-[540px] overflow-y-auto">
         {more ? (
-          <button type="button" className="ch-older" onClick={loadOlder} disabled={loadingOld}>
-            {loadingOld ? "Loading…" : "Load older messages"}
+          <button
+            type="button"
+            onClick={loadOlder}
+            disabled={loadingOld}
+            className="block mx-auto text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+          >
+            {loadingOld ? "Loading…" : "Load older answers"}
           </button>
         ) : loaded && hist.length > 0 ? (
-          <div className="ch-start">This is the start of your chat with SEAN bot.</div>
+          <SystemBubble>This is the start of your chat with SEAN.</SystemBubble>
         ) : null}
-        {!loaded && <div className="ch-start">Loading your chat history…</div>}
+        {!loaded && <SystemBubble>Loading your chat history…</SystemBubble>}
         {rows}
-        {live.map((m) => <LiveItem key={m.k} m={m} busy={busy} onAnswer={answer} />)}
+        {live.map((m) => (
+          <LiveItem key={m.k} m={m} busy={busy} onAnswer={answer} open={Boolean(open[m.k])} onWhy={() => setOpen((o) => ({ ...o, [m.k]: !o[m.k] }))} />
+        ))}
         {burst > 0 && <div className="ch-burst"><Confetti key={burst} /></div>}
       </div>
 
-      <div className="ch-replies">
+      {/* Footer Shortcut Hint (Answer-Only Mode) */}
+      <div className="px-4 py-2.5 border-t border-white/[0.07] bg-black/20 flex items-center justify-between gap-3 text-[11px] font-mono text-muted-foreground">
         {openQ ? (
-          <span className="sq-keys">Tap an answer above, or press 1-4 / A-D</span>
+          <span>Tap an answer above, or press 1–4 / A–D</span>
         ) : waitingNext ? (
-          <>
-            <button type="button" className="sq-btn" onClick={() => nextQ()} autoFocus>Next question <ArrowRight className="h-4 w-4" /></button>
-            {mode !== "review" && <button type="button" className="sq-chip" onClick={() => nextQ("review")}><RotateCcw className="h-3.5 w-3.5" /> My mistakes</button>}
-            {mode !== "random" && <button type="button" className="sq-chip" onClick={() => nextQ("random")}><Shuffle className="h-3.5 w-3.5" /> Surprise me</button>}
-            {mode !== "smart" && <button type="button" className="sq-chip" onClick={() => nextQ("smart")}><Sparkles className="h-3.5 w-3.5" /> Smart mix</button>}
-            <span className="sq-keys">Enter = next</span>
-          </>
+          <button type="button" onClick={() => nextQ()} className="inline-flex items-center gap-1 text-[#F7A600] hover:underline cursor-pointer">
+            Next question <ArrowRight className="h-3 w-3" />
+          </button>
         ) : (
-          <span className="sq-keys">SEAN is thinking…</span>
+          <span>SEAN is thinking…</span>
         )}
+        <span>All answers saved</span>
       </div>
-    </div>
+    </section>
   );
 }
 
-function DaySep({ label }: { label: string }) {
-  return <div className="ch-day"><span>{label}</span></div>;
-}
+const fmtStamp = (iso: string) => (dayKey(iso) === dayKey(new Date().toISOString()) ? fmtTime(iso) : `${dayLabel(dayKey(iso))} ${fmtTime(iso)}`);
 
-function BotMsg({ children, at, tone, wide }: { children: ReactNode; at?: string; tone?: "good" | "bad"; wide?: boolean }) {
+function SystemBubble({ children, at }: { children: ReactNode; at?: string }) {
   return (
-    <div className="ch-row is-bot">
-      <div className="ch-ava"><SeanBot mood={tone === "bad" ? "sad" : tone === "good" ? "happy" : "idle"} size={28} /></div>
-      <div className={`ch-msg${tone ? ` is-${tone}` : ""}${wide ? " is-wide" : ""}`}>
-        {children}
-        {at && <span className="ch-time">{fmtTime(at)}</span>}
-      </div>
+    <div className="rounded-md border px-3.5 py-2.5 text-xs flex items-start justify-between gap-3 max-w-[90%] bg-white/[0.025] border-white/[0.07] text-muted-foreground">
+      <span className="leading-snug">{children}</span>
+      {at && <span className="font-mono text-[10px] text-muted-foreground/70 shrink-0">{fmtStamp(at)}</span>}
     </div>
   );
 }
 
-function UserMsg({ children, at, tone }: { children: ReactNode; at?: string; tone?: "good" | "bad" }) {
+/** one answer: "Correct (+xp XP) · B: ..." or "Not quite. It was C: ...", Why? opens the question and the explanation */
+function Feedback({
+  correct, summary, at, open, onWhy, children,
+}: {
+  correct: boolean;
+  summary: ReactNode;
+  at?: string;
+  open: boolean;
+  onWhy: () => void;
+  children: ReactNode;
+}) {
   return (
-    <div className="ch-row is-me">
-      <div className={`ch-msg is-me${tone ? ` is-${tone}` : ""}`}>
-        {children}
-        {at && <span className="ch-time">{fmtTime(at)}</span>}
+    <div
+      className={clsx(
+        "rounded-md border px-3.5 py-2.5 text-xs flex flex-col gap-1.5 max-w-[90%]",
+        correct ? "bg-[#0ECB81]/[0.07] border-[#0ECB81]/25 text-foreground" : "bg-[#F6465D]/[0.07] border-[#F6465D]/25 text-foreground",
+      )}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start gap-2 min-w-0">
+          {correct ? (
+            <CheckCircle2 className="h-3.5 w-3.5 text-[#0ECB81] shrink-0 mt-0.5" />
+          ) : (
+            <XCircle className="h-3.5 w-3.5 text-[#F6465D] shrink-0 mt-0.5" />
+          )}
+          <span className="leading-snug">{summary}</span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onWhy}
+            className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#F7A600] hover:underline cursor-pointer"
+          >
+            <span>Why?</span>
+            {open ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+          </button>
+          {at && <span className="font-mono text-[10px] text-muted-foreground/70">{fmtStamp(at)}</span>}
+        </div>
       </div>
+      {open && <div className="text-[11px] text-muted-foreground leading-relaxed pt-1.5 border-t border-white/[0.06] space-y-1.5">{children}</div>}
     </div>
   );
 }
 
-function PassCard({ lesson, title, stars, xp }: { lesson: number; title?: string | null; stars: number; xp: number }) {
+function PassBubble({ lesson, title, stars, xp, at }: { lesson: number; title?: string | null; stars: number; xp: number; at?: string }) {
   const w = WORLDS[worldOf(lesson)];
   return (
-    <div className="ch-pass" style={{ ["--wh" as string]: String(w?.hue ?? 39) }}>
-      <Trophy className="h-5 w-5" />
-      <div>
-        <div className="ch-pass-title">Level {lesson} complete!</div>
-        <div className="ch-pass-sub">{title ? `${title} · ` : ""}World {worldOf(lesson)} · {w?.name}</div>
+    <div className="rounded-md border px-3.5 py-2.5 text-xs flex items-center justify-between gap-3 max-w-[90%] bg-[#F7A600]/[0.07] border-[#F7A600]/25 text-foreground">
+      <div className="flex items-center gap-2 min-w-0">
+        <Trophy className="h-3.5 w-3.5 text-[#F7A600] shrink-0" />
+        <span className="leading-snug">
+          <span className="font-semibold">Level {lesson} complete!</span>{" "}
+          <span className="text-muted-foreground">
+            {title ? `${title} · ` : ""}World {worldOf(lesson)} · {w?.name}
+          </span>
+        </span>
       </div>
-      <span className="ch-pass-stars">{[1, 2, 3].map((i) => <Star key={i} className={i <= stars ? "on" : ""} />)}</span>
-      <span className="ch-pass-xp">+{xp} XP</span>
-    </div>
-  );
-}
-
-function Meta({ lesson, level, chart, check, pack }: { lesson?: number | null; level?: string; chart?: boolean; check?: boolean; pack?: string | null }) {
-  return (
-    <div className="ch-meta">
-      {pack ? <span className="sq-pill">Video</span> : lesson ? <span className="sq-pill">Level {lesson}</span> : null}
-      {check && <span className="sq-pill">check</span>}
-      {level && <span className={`sq-pill lv-${level}`}>{level}</span>}
-      {chart && <span className="sq-pill"><CandlestickChart className="sq-inline-ic" /> chart</span>}
+      <div className="flex items-center gap-2 shrink-0">
+        <span className="flex items-center gap-0.5">
+          {[1, 2, 3].map((i) => (
+            <Star key={i} className={clsx("h-3 w-3", i <= stars ? "text-[#F7A600] fill-[#F7A600]" : "text-white/15")} />
+          ))}
+        </span>
+        <span className="font-mono text-[11px] text-[#0ECB81]">+{xp} XP</span>
+        {at && <span className="font-mono text-[10px] text-muted-foreground/70">{fmtStamp(at)}</span>}
+      </div>
     </div>
   );
 }
 
 function HistItem({ it, open, onWhy }: { it: ChatItem; open: boolean; onWhy: () => void }) {
-  if (it.kind === "pass") return <PassCard lesson={it.lesson} title={it.title} stars={it.stars} xp={it.xp} />;
-  const tone = it.correct ? "good" : "bad";
-  return (
+  if (it.kind === "pass") return <PassBubble lesson={it.lesson} title={it.title} stars={it.stars} xp={it.xp} at={it.at} />;
+  const summary = it.correct ? (
     <>
-      <BotMsg at={it.at}>
-        <Meta lesson={it.lesson} level={it.level} chart={it.chart} check={it.check} pack={it.pack_title} />
-        <div className="ch-q">{it.question}</div>
-      </BotMsg>
-      <UserMsg tone={tone}>
-        <b>{LETTERS[it.choice] ?? "?"}</b> · {it.options[it.choice] ?? ""}
-        {it.source === "chat" && <span className="ch-src">from the school chat</span>}
-      </UserMsg>
-      <BotMsg tone={tone}>
-        {it.correct ? (
-          <><Check className="sq-inline-ic" /> Correct! <b>+{it.xp} XP</b>{it.repeat ? " (repeat)" : ""}</>
-        ) : (
-          <><X className="sq-inline-ic" /> Not quite. It was <b>{LETTERS[it.answer]}</b>: {it.options[it.answer]}</>
-        )}
-        {it.explain && (
-          <button type="button" className="ch-why" onClick={onWhy}>{open ? "Hide why" : "Why?"}</button>
-        )}
-        {open && <div className="ch-explain">{it.explain}</div>}
-      </BotMsg>
+      Correct (+{it.xp} XP){it.repeat ? " (repeat)" : ""} · {LETTERS[it.choice] ?? "?"}: {it.options[it.choice] ?? ""}
     </>
+  ) : (
+    <>
+      Not quite. It was {LETTERS[it.answer]}: {it.options[it.answer]}
+    </>
+  );
+  return (
+    <Feedback correct={it.correct} summary={summary} at={it.at} open={open} onWhy={onWhy}>
+      <p className="text-foreground/90">
+        {it.lesson ? `Level ${it.lesson} · ` : ""}
+        {it.question}
+      </p>
+      {!it.correct && (
+        <p>
+          You said {LETTERS[it.choice] ?? "?"}: {it.options[it.choice] ?? ""}
+        </p>
+      )}
+      {it.explain && <p>{it.explain}</p>}
+      {it.source === "chat" && <p className="text-muted-foreground/70">Answered in the school chat.</p>}
+    </Feedback>
   );
 }
 
-function LiveItem({ m, busy, onAnswer }: { m: Live; busy: boolean; onAnswer: (i: number) => void }) {
+function LiveItem({ m, busy, onAnswer, open, onWhy }: { m: Live; busy: boolean; onAnswer: (i: number) => void; open: boolean; onWhy: () => void }) {
   if (m.type === "typing") {
-    return (
-      <div className="ch-row is-bot">
-        <div className="ch-ava"><SeanBot mood="think" size={28} /></div>
-        <div className="ch-msg ch-typing" aria-label={m.text}><i /><i /><i /><span>{m.text}</span></div>
-      </div>
-    );
+    return <SystemBubble>{m.text}</SystemBubble>;
   }
-  if (m.type === "bot") return <BotMsg at={m.at} tone={m.mood}>{m.text}</BotMsg>;
+  if (m.type === "bot") return <SystemBubble at={m.at}>{m.text}</SystemBubble>;
   if (m.type === "pass") {
-    return <PassCard lesson={m.award.lesson} stars={m.award.stars} xp={m.award.bonus_xp} />;
+    return <PassBubble lesson={m.award.lesson} stars={m.award.stars} xp={m.award.bonus_xp} at={m.at} />;
   }
   const { q, result, chosen } = m;
-  const tone = result ? (result.correct ? "good" : "bad") : undefined;
+  if (result) {
+    const summary = result.correct ? (
+      <>
+        Correct (+{result.xp} XP) · {LETTERS[chosen ?? result.answer]}: {q.options[chosen ?? result.answer]}
+        {result.player.combo >= 3 ? ` · combo x${result.player.combo}` : ""}
+      </>
+    ) : (
+      <>
+        Not quite. It was {LETTERS[result.answer]}: {q.options[result.answer]}
+      </>
+    );
+    return (
+      <Feedback correct={result.correct} summary={summary} at={m.at} open={open} onWhy={onWhy}>
+        <p className="text-foreground/90">
+          {q.lesson ? `Level ${q.lesson} · ` : ""}
+          {q.question}
+        </p>
+        {q.chart && <LessonChart chart={q.chart} reveal={result.reveal ?? null} height={220} />}
+        <p>{result.explain || "No explanation was given for this one."}</p>
+      </Feedback>
+    );
+  }
+  const diff =
+    q.level === "easy" ? "text-[#0ECB81]" : q.level === "medium" ? "text-[#F7A600]" : "text-[#F6465D]";
   return (
-    <>
-      <BotMsg at={m.at} wide={Boolean(q.chart || q.table || q.photo)}>
-        <Meta lesson={q.lesson} level={q.level} chart={Boolean(q.chart)} check={q.check} pack={q.pack?.startsWith("video") ? q.pack_title : null} />
-        <div className="ch-q">{q.question}</div>
-        {q.pack?.startsWith("video") && q.source_url && (
-          <a className="ch-link" href={q.source_url} target="_blank" rel="noopener noreferrer">From the video: {q.pack_title}</a>
-        )}
-        {q.chart && <LessonChart chart={q.chart} reveal={result?.reveal ?? null} height={240} />}
-        {q.table && <DataTable table={q.table} />}
-        {q.photo && <img className="sq-photo" src={photoUrl(q.photo)} alt="Chart for this question" />}
-        {q.hint && !result && <details className="ch-hint"><summary>Need a hint?</summary>{q.hint}</details>}
-        <div className="ch-opts" role="group" aria-label="Answers">
-          {q.options.map((o, i) => {
-            const isRight = result && i === result.answer;
-            const isWrong = result && i === chosen && !result.correct;
-            const cls = isRight ? " is-right" : isWrong ? " is-wrong" : result || (chosen != null && chosen !== i) ? " is-dim" : "";
-            return (
-              <button key={i} type="button" className={`ch-opt${cls}${chosen === i && !result ? " is-sent" : ""}`}
-                onClick={() => onAnswer(i)} disabled={Boolean(result) || busy || chosen != null}>
-                <span className="sq-letter">{LETTERS[i]}</span>
-                <span>{o}</span>
-              </button>
-            );
-          })}
-        </div>
-      </BotMsg>
-      {chosen != null && (
-        <UserMsg tone={tone}><b>{LETTERS[chosen]}</b> · {q.options[chosen]}</UserMsg>
+    <div className="rounded-lg bg-background/70 border border-white/[0.1] p-4 space-y-3">
+      <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-wider">
+        <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-foreground">{q.lesson ? `Level ${q.lesson}` : "Bonus"}</span>
+        <span className="text-muted-foreground">{q.check ? "Check" : q.topic || "Practice"}</span>
+        <span className={clsx("font-semibold", diff)}>{q.level}</span>
+        {q.was_wrong && <span className="text-[#F7A600]">rematch</span>}
+      </div>
+
+      <p className="text-sm font-medium text-foreground leading-snug">{q.question}</p>
+      {q.chart && <LessonChart chart={q.chart} reveal={null} height={240} />}
+      {q.table && <DataTable table={q.table} />}
+      {q.photo && <img className="sq-photo" src={photoUrl(q.photo)} alt="Chart for this question" />}
+      {q.hint && (
+        <details className="text-[11px] text-muted-foreground">
+          <summary className="cursor-pointer text-[#F7A600]">Need a hint?</summary>
+          {q.hint}
+        </details>
       )}
-      {result && (
-        <BotMsg tone={tone} at={new Date().toISOString()}>
-          <div className="ch-verdict">
-            {result.correct ? <><Check className="sq-inline-ic" /> Correct! <b>+{result.xp} XP</b></>
-              : <><X className="sq-inline-ic" /> Not quite. It was <b>{LETTERS[result.answer]}</b>.</>}
-            {result.player.combo >= 3 && result.correct && <span className="ch-combo">combo x{result.player.combo}</span>}
-          </div>
-          <div className="ch-explain">{result.explain || "No explanation was given for this one."}</div>
-        </BotMsg>
-      )}
-    </>
+
+      <div className="space-y-1.5" role="group" aria-label="Answers">
+        {q.options.map((opt, idx) => (
+          <button
+            key={idx}
+            type="button"
+            onClick={() => onAnswer(idx)}
+            disabled={busy || chosen != null}
+            className={clsx(
+              "w-full text-left px-3 py-2 rounded-md bg-[#131722] border hover:border-white/25 hover:bg-white/[0.04] text-xs text-foreground transition-colors flex items-center gap-2.5 cursor-pointer",
+              chosen === idx ? "border-white/25" : "border-white/[0.08]",
+              chosen != null && chosen !== idx && "opacity-55",
+            )}
+          >
+            <span className="h-5 w-5 rounded bg-white/[0.06] font-mono text-[10px] font-semibold flex items-center justify-center shrink-0 text-muted-foreground">
+              {LETTERS[idx]}
+            </span>
+            <span className="leading-snug">{opt}</span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }

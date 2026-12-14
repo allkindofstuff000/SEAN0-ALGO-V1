@@ -255,6 +255,16 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   - Content in SEAN-SCHOOL `course/drills/<pack>.json`, rules `course/DRILLS.md`, `course_build.py drill-check|drill-png|
     drill-push`, then `voice_build.py quiz` (now also records the story lines).
 
+- **v10 Replit layout (2026-12-14).** The owner restyled the school in Replit and asked to copy it:
+  - `pages/School.tsx` = header (Rank pill, module line, XP bar, Completed / Stars / Accuracy / Streak) + underline tabs
+    **Curriculum** (Next Level card, module card with prev / next, Map (`CurriculumMap.tsx` + `MiniBot.tsx`, framer-motion)
+    or List), **Homework** (book strip + cards per world), **Practice** (QuizRunner with Replit card, modes, difficulty
+    and lesson pickers), **Buy or Sell?** (`BuySellShort` restyled, `stats` prop) and **SEAN Chat** (`ChatView` = "SEAN
+    Quiz Stream" bubbles, auto-asks the next question). Right rail: Modules list + Recent answers.
+  - Real data only: Play / map nodes / list rows open the real `/school/lesson/N`, homework cards `/school/homework/N`.
+    Replit's Video Quizzes tab is NOT copied (removed the same day). localStorage `school-tab` (old path / bos values map).
+  - New dep `framer-motion` ^12. Missing Replit utilities are in `extra-utilities.css` block "SEAN School (Replit 2026-12-14)".
+
 ## CRT research (2026-12-07, rejected)
 - **What was tested:** `strategies/crt/engine.py` + `research/crt/` (see RESULTS.md). Candle Range Theory on 10 years of
   OANDA gold, H1 to W, with and against the trend. Plus a Daily-CRT bias with an M5 sweep->OB->FVG entry, and H4 CRT

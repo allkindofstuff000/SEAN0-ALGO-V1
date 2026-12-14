@@ -6,7 +6,7 @@ import { LineSpeaker, buildLine, canSpeak, estimateMs, loadPrefs, sortVoices } f
 import { narratorKey } from "@/lib/sha1";
 import { voiceUrl } from "@/lib/school";
 
-export function SpeakButton({ text, label = "Read it to me" }: { text: string; label?: string }) {
+export function SpeakButton({ text, label = "Read it to me", className }: { text: string; label?: string; className?: string }) {
   const [on, setOn] = useState(false);
   const [msg, setMsg] = useState("");
   const sp = useRef<LineSpeaker | null>(null);
@@ -37,7 +37,7 @@ export function SpeakButton({ text, label = "Read it to me" }: { text: string; l
     });
   };
   return (
-    <button type="button" className={`sq-speak${on ? " is-on" : ""}${msg ? " is-mute" : ""}`} onClick={click}
+    <button type="button" className={className ? `${className}${on ? " text-foreground" : ""}` : `sq-speak${on ? " is-on" : ""}${msg ? " is-mute" : ""}`} onClick={click}
       aria-label={on ? "Stop reading" : label} title={msg || (on ? "Stop" : label)}>
       {on ? <Square className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
       <span>{on ? (msg ? "No sound" : "Stop") : "Listen"}</span>
