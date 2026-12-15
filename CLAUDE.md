@@ -220,7 +220,7 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
       homework), keyed `POST /api/school/settings {hw_first, hw_free}`. Now (2026-12-11): rule OFF at the owner's request; `hw_free` = [4] (the owner's
       one-time pass for level 4, kept for when the rule goes back on).
     - **`open_extra` (2026-12-15):** levels opened out of order for testing (`POST /settings {open_extra}`, `[]` closes them).
-      Passing one does not raise `unlocked_upto` (levels before it stay locked). Now [15-25, 90, 91, 92]: 90-92 at the owner's request, 15-25 (2026-12-15) so the owner can try the Story / Case teaching styles now.
+      Passing one does not raise `unlocked_upto` (levels before it stay locked). Now [15-25, 90, 91, 92]: 90-92 at the owner's request, 15-25 (2026-12-15) opened for the Story / Case test (rolled back; still open until the owner says close).
     - API: `/path` lessons carry `hw_needed`, plus a top-level `hw_missing`; `/lesson/{n}` and the `/state` path carry `hw_needed`.
     - Frontend: a "Homework first" bar on the lesson page, a card on the Level map and a note in Practice.
   - **Quiz sounds:** answers play Web Audio sounds (`sfx` in `lib/speech.ts`: right / wrong / combo / win). A "Sounds"
@@ -275,7 +275,10 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   Replit's sample world-1 texts, drawings and browser-voice hook are NOT copied (our lessons are the real course).
   CSS in `extra-utilities.css` block "SEAN School lesson page ... (LessonView, 2026-12-14)".
 
-- **v12 teaching-style A/B test (2026-12-15).** The owner found Listen mode boring and asked to compare two other ways of
+- **v12 teaching-style A/B test (2026-12-15) - ROLLED BACK the same day:** the owner tried it and said "restore all the same
+  teaching method, latest one is not good". Levels 15-25 are the original lessons again (no `teach` block anywhere; the
+  story / case files are kept in SEAN-SCHOOL `_backup/lessons_story_case_2026-12-15/`). The code below stays but is dormant
+  (it only runs for a lesson with a `teach` block). Do not write teach blocks again unless the owner asks. Original notes: The owner found Listen mode boring and asked to compare two other ways of
   teaching: **levels 15-20 = Story mode** ("Rafi's desk": a Dhaka trader + SEAN coach live one real gold day; cricket /
   bazaar comparisons, a plot twist = the common mistake, "Did you know?" asides) and **levels 21-25 = Case mode** ("SEAN's
   case files": the chart is cut at a mystery, the student guesses FIRST, the real next candles are revealed, clues explain why).
