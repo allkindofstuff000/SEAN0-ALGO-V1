@@ -382,6 +382,13 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   - Tested only with a fake login (refused → held). No real account is connected by password yet: the owner types the
     investor password on the page; Claude never types or sees it.
 
+## Gold plan docs (tools/gold_plans, 2026-12-16)
+- Manual gold plans (3 per read, buy + sell) follow `tools/gold_plans/METHOD.md`: liquidity map, sweep -> order block -> gap,
+  grade A/B/C, Bookmap walls (stacked / pulled / eaten), CVD and bubble checks, fixed plan format.
+- Word doc: plans as JSON (template `example_plans.json`; real ones in `reports/gold_plans/`, git-excluded) ->
+  `node tools/gold_plans/make_plan_doc.js <json>` -> `.venv-mt5/Scripts/python.exe tools/gold_plans/check_pages.py <docx>`
+  (must be 4 pages). Never commit Bookmap lot counts or screenshots (CME data stays private).
+
 ## CRT research (2026-12-07, rejected)
 - **What was tested:** `strategies/crt/engine.py` + `research/crt/` (see RESULTS.md). Candle Range Theory on 10 years of
   OANDA gold, H1 to W, with and against the trend. Plus a Daily-CRT bias with an M5 sweep->OB->FVG entry, and H4 CRT

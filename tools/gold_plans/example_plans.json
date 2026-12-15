@@ -1,0 +1,134 @@
+{
+ "title": "Gold (GC1!): 3 plans with CVD + bubble checks (HH:MM UTC)",
+ "intro": "Read at HH:MM UTC (HH:MM Dhaka), <day date>. GC <price> (MT5 about <price>). MT5 is about <gap> lower (checked live). <status of plans>",
+ "sections": [
+  {
+   "heading": "CVD in plain words",
+   "items": [
+    [
+     "What it is:",
+     "a running score of market orders. Buyers hitting the ask = CVD up. Sellers hitting the bid = CVD down."
+    ],
+    [
+     "Same way:",
+     "price and CVD move together = the move is real."
+    ],
+    [
+     "Opposite way:",
+     "CVD falls but price holds = buyers soak up the selling (bounce sign). CVD rises but price stalls = a sell wall soaks up the buying (drop sign)."
+    ],
+    [
+     "Today:",
+     "<CVD path with times, e.g. -776 after the news, +207 at the top, -55 on the dip>"
+    ]
+   ]
+  },
+  {
+   "heading": "Bubbles in plain words",
+   "items": [
+    [
+     "Green bubble:",
+     "buyers hit at market. Red bubble: sellers hit at market. Bigger bubble = more lots."
+    ],
+    [
+     "THROUGH a wall:",
+     "bubbles trade at the wall and the wall shrinks to nothing = the wall is EATEN, price breaks that way."
+    ],
+    [
+     "AT a wall that refills:",
+     "bubbles keep hitting but the wall stays or grows and price doesn't move = ABSORPTION, the wall side wins."
+    ],
+    [
+     "Wall gone, no bubbles:",
+     "it was PULLED (cancelled), not eaten. The move can be fast but often snaps back."
+    ]
+   ]
+  },
+  {
+   "heading": "Order book (Bookmap GCG7, HH:MM Dhaka)",
+   "items": [
+    [
+     "Sellers:",
+     "<price (lots)>, ..."
+    ],
+    [
+     "Buyers:",
+     "<price (lots)>, ..."
+    ]
+   ]
+  },
+  {
+   "heading": "Liquidity map",
+   "items": [
+    [
+     "Above:",
+     "<today's high · H1 EMA200 · Friday's high · Monday's high ... (swept or not)>"
+    ],
+    [
+     "Inside:",
+     "<5m/15m gaps · base / order block · range 50%>"
+    ],
+    [
+     "Below:",
+     "<base lows · swing lows · news low · equal lows ... (swept or not)>"
+    ],
+    [
+     "Game plan:",
+     "<one or two lines: where to buy, where to sell, where to do nothing>"
+    ]
+   ]
+  }
+ ],
+ "plans": [
+  {
+   "title": "PLAN A: BUY <idea> <zone> (grade B-)",
+   "rows": [
+    [
+     "Wait for:",
+     "<the sweep / dip / break + the confirmation candle (which close, which timeframe)>"
+    ],
+    [
+     "Entry:",
+     "<zone>"
+    ],
+    [
+     "SL:",
+     "<price> (<why: beyond the pool that protects the idea>)"
+    ],
+    [
+     "TP:",
+     "TP1 <price> · TP2 <price> · TP3 <price>. TP3 is about <x>R. Half off at TP1, SL to entry."
+    ],
+    [
+     "MT5 (-<gap>):",
+     "entry <zone> · SL <price> · TP <p1> / <p2> / <p3>"
+    ],
+    [
+     "Cancel:",
+     "<15-min close beyond X> · <time limit / news window> · <gold break 04:00 Dhaka>"
+    ],
+    [
+     "Orders:",
+     "<walls with lots + time read>. If they stay or stack ... If they get PULLED ..."
+    ],
+    [
+     "CVD check:",
+     "now <value>. HOLD / SETUP: ... CAREFUL: ... GET OUT / SKIP: ..."
+    ],
+    [
+     "Bubbles:",
+     "green THROUGH <sell wall> = ... · green AT <wall> that refills = ... · red THROUGH <bids> = ... · red AT <bids> that refill = ..."
+    ],
+    [
+     "Pros:",
+     "<3-4 short points>"
+    ],
+    [
+     "Cons:",
+     "<3-4 short points>"
+    ]
+   ]
+  }
+ ],
+ "footer": "GC1! prices unless marked MT5. Chart read, not financial advice. I'm not a licensed advisor."
+}
