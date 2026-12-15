@@ -1985,5 +1985,6 @@
 /* hand-written (not in the Replit build) */
 .max-w-full { max-width: 100%; }
 .max-h-\[360px\] { max-height: 360px; }
+.h-\[520px\] { height: 520px; } /* Gold RSI EMA chart tab */
 .bg-\[\#F6465D\]\/\[0\.05\] { background-color: color-mix(in oklab, #F6465D 5%, transparent); }
 .border-\[\#F6465D\]\/20 { border-color: color-mix(in oklab, #F6465D 20%, transparent); }

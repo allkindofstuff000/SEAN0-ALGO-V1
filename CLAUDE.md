@@ -310,17 +310,27 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   from the 6 ICE pairs on OANDA. Change vs the previous daily close (crypto: 24 h). Cached 15 s, previous closes 10 min.
 - Step 2 (not built): bar-by-bar decision log + $ P&L (needs bot + PC program changes).
 
-## VWAP + ST page in the Replit design (2026-12-15)
-- `pages/VwapSt.tsx` copied from the owner's Replit mock-up (`/vwap-st`) with real data only:
-  - sticky sub-tabs Overview / Backtest / Signal History (localStorage `vwap-st-tab`), market / session pills and the Dhaka clock;
-  - header card = live price + LIVE/STOPPED + MT5 auto trading strip. ON asks in an AlertDialog with a PIN box; OFF needs no PIN;
-  - "Live Signal Performance": 5 cards with a 7D / 30D / 90D / ALL filter. Stats count WIN + LOSS only; "$" = R x $20 ("@ $20 risk");
+## Strategy pages in the Replit design (VWAP + ST first, then all of them, 2026-12-15)
+- Copied from the owner's Replit mock-up (`/vwap-st`), real data only. Every strategy page (RSI EMA, VWAP + ST, Gold MACD,
+  Gold SMC, BTC / ETH / SOL RSI EMA, ETH NY Range, NASDAQ / Oil Range) is ONE shared page
+  `components/strategy/StrategyPage.tsx` + a spec in `lib/strategy-specs.ts`; the files in `pages/` are thin wrappers.
+  - sticky sub-tabs Overview / Backtest / Signal History (+ Chart on Gold RSI EMA), localStorage `<tag>-tab`; pills = market
+    (crypto 24/7), the bot's own window in Dhaka time (DST aware, same hours as the Live Bot timeline) and the Dhaka clock;
+  - header card = live price (OANDA gold, Coinbase crypto, `/api/market-watch` for NAS100 / USOIL), LIVE / STOPPED, RSI / EMA /
+    ATR chips (RSI EMA, crypto, MACD), Start / Stop only on ORB + SMC (asks before Stop), then the MT5 auto trading strip:
+    ON asks in an AlertDialog with a PIN box; OFF needs no PIN. Alerts-only pages (Gold SMC) show a note instead;
+  - "Live Signal Performance": 5 cards with 7D / 30D / 90D / ALL. Stats count WIN + LOSS only; "$" = R x $20 ("@ $20 risk");
   - Overview = Signal History (7 cols) + compact backtest panel (5 cols).
-- Code: `components/vwap/VwapSignalHistory.tsx` (filters, recent W/L strip, expandable rows, cumulative R + Dhaka-hour charts),
-  `components/vwap/VwapBacktestPanel.tsx` (real `POST /api/vwap-st/backtest`, walk-forward = train 60% / test 40%,
-  report card + recharts equity, "All trades" opens the old `BacktestResults`, saved runs from `/backtest/history`),
-  `lib/vwap-st-live.ts` (signal mapping, stats, config <-> API params).
-- Replit's sample signals, simulated backtest and fake "stability %" are NOT copied. The other strategy pages still use the old layout.
+- Code: `components/strategy/SignalHistoryCard.tsx` (filters, recent W/L strip, expandable rows with limit fill / flat time,
+  outcome pills TP Hit / SL Hit / Time exit / Not filled / Waiting, cumulative R + Dhaka-hour charts),
+  `components/strategy/BacktestPanel.tsx` (settings from the spec: sliders / choices / on-off, keyed by the API parameter name;
+  walk-forward = train 60% / test 40% on every page; report card + recharts equity, Gold SMC extras, "All trades" opens the old
+  `BacktestResults`; saved runs from `/backtest/history`), `lib/strategy-live.ts` (signal mapping, stats, summaries).
+- A spec holds: signal tag, report filter, price source, digits, window, status key, autotrade key, backtest `run`, defaults
+  (= the old pages' defaults = the live bots), fields, `extraParams` (e.g. sl_candles / tp_candles), target R/R, notes.
+  Backtest payloads were checked to match the old pages exactly.
+- Replit's sample signals, simulated backtest and fake "stability %" are NOT copied. AutoTradeCard / SignalDetail / SessionPill
+  were deleted (no users left).
 - Class-diff gotcha: check tokens with UPPERCASE hex too (`bg-[#0F131C]` was missed once); Chrome's cssText drops
   `in oklab` from color-mix, so write `color-mix(in oklab, #HEX N%, transparent)` by hand.
 
@@ -544,9 +554,8 @@ Live Bot; on phones the links scroll sideways. Radix dropdown-menu / switch / po
 The Replit rules the pages needed were copied verbatim into `extra-utilities.css` (block "My Plans / News / navbar").
 **Styling gotcha:** there is NO Tailwind compiler in `frontend/` (vite.config.ts has only the React plugin). `src/index.css` is a frozen, pre-built Tailwind v4 file from the Replit era, so a class that is not already in it does nothing. New utilities go hand-written into `src/extra-utilities.css` (imported in main.tsx); check with the class diff before relying on a class. The page shell scrolls (`main` is `overflow-y-auto`) and each strategy page's tab area has `min-h-[480px]`.
 
-Both strategy pages share the same shape: a **Backtest** tab (config sliders +
-results + a nested Backtest History table) and a **Signal History** tab (fired
-signals with win/loss summary, P&L per row, click-to-expand detail). Timezone
+Every strategy page is the shared `StrategyPage` (see "Strategy pages in the Replit design"): Overview /
+Backtest / Signal History tabs, settings + report + saved runs, fired signals with click-to-expand detail. Timezone
 display helper: `frontend/src/lib/tz.ts` (`toUtcDate` / `fmtLocal`, UTC+6).
 
 ## Deployment

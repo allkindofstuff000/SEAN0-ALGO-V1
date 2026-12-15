@@ -1,18 +1,20 @@
-// Real data for the VWAP + Supertrend page (layout copied from the owner's Replit mock-up, 2026-12-15).
-// Replit's lib/vwap-st-data.ts ran on sample signals and a fake backtest; here every row comes from
-// /signals (Mongo live_signals, tag "vwap-st") and every backtest from POST /api/vwap-st/backtest.
+// Real data for the strategy pages in the owner's Replit design (VWAP + ST first, 2026-12-15; every
+// strategy page since). Rows come from /signals (Mongo live_signals, one strategy tag per page) and every
+// backtest from that strategy's own backtest endpoint. Nothing here is sample data.
 import type { LiveSignal, RsiBacktestResult, RsiMetrics } from "@/lib/api";
 import { signalR } from "@/lib/strategy-stats";
 import { toUtcDate } from "@/lib/tz";
 
 export type SignalSide = "BUY" | "SELL";
-export type SignalOutcome = "TP Hit" | "SL Hit" | "Expired" | "Open";
+/** WIN / LOSS / EXPIRED from the resolver; NOT_FILLED = a limit idea that never filled (Gold SMC);
+ *  PENDING = a limit still waiting for its price; OPEN = a live trade. */
+export type OutcomeKind = "WIN" | "LOSS" | "EXPIRED" | "NOT_FILLED" | "PENDING" | "OPEN";
 export type TimeframeFilter = "7D" | "30D" | "90D" | "ALL";
 
 /** Dollars per 1R used for the P&L column and the Profit Factor card ("@ $20 risk"). */
 export const RISK_USD = 20;
 
-export interface VwapSignal {
+export interface StratSignal {
   id: string;
   /** ISO time (UTC) the signal was sent */
   timestamp: string;
@@ -27,7 +29,9 @@ export interface VwapSignal {
   realizedR: number | null;
   /** Price points won or lost */
   points: number | null;
-  outcome: SignalOutcome;
+  outcome: OutcomeKind;
+  /** Pill text: TP Hit, SL Hit, Time exit, Expired, Not filled, Waiting, Open */
+  outcomeLabel: string;
   /** R x RISK_USD */
   pnlUsd: number | null;
   atr: number | null;
@@ -40,10 +44,12 @@ export interface VwapSignal {
 
 export interface SignalStats {
   total: number;
+  /** Live trades + limits still waiting */
   openCount: number;
   closedCount: number;
   wins: number;
   losses: number;
+  /** EXPIRED + NOT_FILLED (never in the win rate) */
   expired: number;
   winRatePct: number | null;
   avgWinR: number | null;
@@ -64,25 +70,50 @@ const REASONS: Record<string, string> = {
   vwap_supertrend_flip: "Supertrend flip confirmed by the daily VWAP",
 };
 
+const NOTE_TIME = /\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/;
+
 function exitTimeFromNote(note?: string | null): Date | null {
-  const m = /(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2})/.exec(note || "");
-  return m ? toUtcDate(m[1]) : null;
+  const m = NOTE_TIME.exec(note || "");
+  return m ? toUtcDate(m[0]) : null;
+}
+
+/** Dhaka (UTC+6, no DST) date + time parts for a table cell. */
+export function formatDhakaTime(iso: string): { date: string; time: string } {
+  const dhaka = new Date(new Date(iso).getTime() + 6 * 3_600_000);
+  const mon = dhaka.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
+  const day = String(dhaka.getUTCDate()).padStart(2, "0");
+  const hh = String(dhaka.getUTCHours()).padStart(2, "0");
+  const mm = String(dhaka.getUTCMinutes()).padStart(2, "0");
+  return { date: `${mon} ${day}`, time: `${hh}:${mm}` };
+}
+
+function outcomeOf(s: LiveSignal): { kind: OutcomeKind; label: string } {
+  const o = (s.outcome || "").toUpperCase();
+  const note = (s.outcome_note || "").toLowerCase();
+  if (o === "WIN" || o === "LOSS") {
+    if (note.startsWith("tp")) return { kind: o, label: "TP Hit" };
+    if (note.startsWith("sl")) return { kind: o, label: "SL Hit" };
+    if (note.startsWith("flat at") || note.includes("time exit")) return { kind: o, label: "Time exit" };
+    return { kind: o, label: o === "WIN" ? "TP Hit" : "SL Hit" };
+  }
+  if (o === "EXPIRED") return note.startsWith("not filled") ? { kind: "NOT_FILLED", label: "Not filled" } : { kind: "EXPIRED", label: "Expired" };
+  if (o) return { kind: "EXPIRED", label: o.charAt(0) + o.slice(1).toLowerCase() };
+  if (s.entry_type === "limit" && !s.filled_at_utc) return { kind: "PENDING", label: "Waiting" };
+  return { kind: "OPEN", label: "Open" };
 }
 
 /** Map one Mongo signal to a table row. */
-export function toVwapSignal(s: LiveSignal): VwapSignal {
+export function toStratSignal(s: LiveSignal): StratSignal {
   const side: SignalSide = (s.direction || "").toUpperCase() === "SELL" ? "SELL" : "BUY";
   const sent = toUtcDate(s.sent_at ?? s.candle_time_utc ?? s.timestamp ?? null);
-  const o = (s.outcome || "").toUpperCase();
-  const outcome: SignalOutcome = o === "WIN" ? "TP Hit" : o === "LOSS" ? "SL Hit" : o === "EXPIRED" ? "Expired" : "Open";
+  const { kind, label } = outcomeOf(s);
+  const closed = kind === "WIN" || kind === "LOSS";
   const risk = s.stop_loss != null ? Math.abs(s.entry_price - s.stop_loss) : 0;
   const reward = s.take_profit != null ? Math.abs(s.take_profit - s.entry_price) : 0;
-  const r = outcome === "Open" ? null : signalR(s);
+  const r = closed ? signalR(s) : null;
   const points =
-    outcome !== "Open" && s.exit_price != null
-      ? side === "BUY" ? s.exit_price - s.entry_price : s.entry_price - s.exit_price
-      : null;
-  const barT = toUtcDate(s.candle_time_utc ?? null);
+    closed && s.exit_price != null ? (side === "BUY" ? s.exit_price - s.entry_price : s.entry_price - s.exit_price) : null;
+  const barT = toUtcDate(s.candle_time_utc ?? s.sent_at ?? null);
   const exitT = exitTimeFromNote(s.outcome_note);
   const heldMin = barT && exitT && exitT >= barT ? Math.round((exitT.getTime() - barT.getTime()) / 60_000) : null;
   return {
@@ -96,14 +127,18 @@ export function toVwapSignal(s: LiveSignal): VwapSignal {
     targetRr: risk > 0 && reward > 0 ? reward / risk : null,
     realizedR: r,
     points,
-    outcome,
-    pnlUsd: r != null && outcome !== "Expired" ? r * RISK_USD : null,
+    outcome: kind,
+    outcomeLabel: label,
+    pnlUsd: r != null ? r * RISK_USD : null,
     atr: s.atr ?? null,
     heldMin,
     // The resolver writes the exit bar in UTC ("SL hit 2026-12-15 13:00"); show it in Dhaka time like the table.
     note: s.outcome_note
       ? exitT
-        ? s.outcome_note.replace(/\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/, (() => { const d = formatDhakaTime(exitT.toISOString()); return `${d.date} ${d.time} (UTC+6)`; })())
+        ? s.outcome_note.replace(NOTE_TIME, () => {
+            const d = formatDhakaTime(exitT.toISOString());
+            return `${d.date} ${d.time} (UTC+6)`;
+          })
         : s.outcome_note
       : REASONS[s.reason || ""] || s.reason || "",
     telegramSent: s.telegram_sent !== false,
@@ -111,21 +146,11 @@ export function toVwapSignal(s: LiveSignal): VwapSignal {
   };
 }
 
-export function filterSignalsByTimeframe(signals: VwapSignal[], tf: TimeframeFilter): VwapSignal[] {
+export function filterSignalsByTimeframe(signals: StratSignal[], tf: TimeframeFilter): StratSignal[] {
   if (tf === "ALL") return signals;
   const days = tf === "7D" ? 7 : tf === "30D" ? 30 : 90;
   const cutoff = Date.now() - days * 86_400_000;
   return signals.filter((s) => new Date(s.timestamp).getTime() >= cutoff);
-}
-
-/** Dhaka (UTC+6, no DST) date + time parts for a table cell. */
-export function formatDhakaTime(iso: string): { date: string; time: string } {
-  const dhaka = new Date(new Date(iso).getTime() + 6 * 3_600_000);
-  const mon = dhaka.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
-  const day = String(dhaka.getUTCDate()).padStart(2, "0");
-  const hh = String(dhaka.getUTCHours()).padStart(2, "0");
-  const mm = String(dhaka.getUTCMinutes()).padStart(2, "0");
-  return { date: `${mon} ${day}`, time: `${hh}:${mm}` };
 }
 
 export function fmtHeld(min: number | null): string {
@@ -136,22 +161,23 @@ export function fmtHeld(min: number | null): string {
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
-/** Win rate, R/R, expectancy etc. over WIN + LOSS only (same rule as the Live Bot win-rate rings). */
-export function computeSignalStats(signals: VwapSignal[]): SignalStats {
-  const openCount = signals.filter((s) => s.outcome === "Open").length;
-  const expired = signals.filter((s) => s.outcome === "Expired").length;
-  const closed = signals.filter((s) => (s.outcome === "TP Hit" || s.outcome === "SL Hit") && s.realizedR != null);
-  const winsArr = closed.filter((s) => s.outcome === "TP Hit");
-  const lossesArr = closed.filter((s) => s.outcome === "SL Hit");
+/** Win rate, R/R, expectancy etc. over WIN + LOSS only (same rule as the Live Bot win-rate rings).
+ *  `firstHourDhaka` = the hour the "By Dhaka hour" chart starts at (the bot's window opening). */
+export function computeSignalStats(signals: StratSignal[], firstHourDhaka = 0): SignalStats {
+  const openCount = signals.filter((s) => s.outcome === "OPEN" || s.outcome === "PENDING").length;
+  const expired = signals.filter((s) => s.outcome === "EXPIRED" || s.outcome === "NOT_FILLED").length;
+  const closed = signals.filter((s) => (s.outcome === "WIN" || s.outcome === "LOSS") && s.realizedR != null);
+  const winsArr = closed.filter((s) => s.outcome === "WIN");
+  const lossesArr = closed.filter((s) => s.outcome === "LOSS");
   const decided = winsArr.length + lossesArr.length;
   const winRatePct = decided > 0 ? Math.round((winsArr.length / decided) * 1000) / 10 : null;
 
-  const grossWinR = winsArr.reduce((a, s) => a + Math.max(0, s.realizedR ?? 0), 0);
-  const grossLossR = lossesArr.reduce((a, s) => a + Math.abs(Math.min(0, s.realizedR ?? 0)), 0);
-  const avgWinR = winsArr.length > 0 ? grossWinR / winsArr.length : null;
-  const avgLossR = lossesArr.length > 0 ? grossLossR / lossesArr.length : null;
+  const grossWinR = closed.reduce((a, s) => a + Math.max(0, s.realizedR ?? 0), 0);
+  const grossLossR = closed.reduce((a, s) => a + Math.abs(Math.min(0, s.realizedR ?? 0)), 0);
+  const avgWinR = winsArr.length > 0 ? winsArr.reduce((a, s) => a + (s.realizedR ?? 0), 0) / winsArr.length : null;
+  const avgLossR = lossesArr.length > 0 ? Math.abs(lossesArr.reduce((a, s) => a + (s.realizedR ?? 0), 0)) / lossesArr.length : null;
   const avgRrRatio = avgWinR !== null && avgLossR !== null && avgLossR > 0 ? avgWinR / avgLossR : null;
-  const withTarget = signals.filter((s) => s.targetRr != null);
+  const withTarget = signals.filter((s) => s.targetRr != null && s.outcome !== "NOT_FILLED");
   const avgTargetRr = withTarget.length ? withTarget.reduce((a, s) => a + (s.targetRr ?? 0), 0) / withTarget.length : null;
 
   const netR = closed.reduce((a, s) => a + (s.realizedR ?? 0), 0);
@@ -166,27 +192,24 @@ export function computeSignalStats(signals: VwapSignal[]): SignalStats {
     return { idx: i + 1, label: formatDhakaTime(s.timestamp).date, cumR: cum, r: Math.round(r * 100) / 100 };
   });
 
-  // Net R per Dhaka hour of the trading window (12:00-21:00 UTC = 18:00-03:00 Dhaka)
-  const bucket = new Map<number, { wins: number; decided: number; netR: number; trades: number }>();
+  // Net R per Dhaka hour, starting at the bot's window opening
+  const bucket = new Map<number, { wins: number; netR: number; trades: number }>();
   for (const s of closed) {
     const h = new Date(new Date(s.timestamp).getTime() + 6 * 3_600_000).getUTCHours();
-    const b = bucket.get(h) ?? { wins: 0, decided: 0, netR: 0, trades: 0 };
+    const b = bucket.get(h) ?? { wins: 0, netR: 0, trades: 0 };
     b.trades += 1;
     b.netR += s.realizedR ?? 0;
-    b.decided += 1;
-    if (s.outcome === "TP Hit") b.wins += 1;
+    if (s.outcome === "WIN") b.wins += 1;
     bucket.set(h, b);
   }
-  const order = [18, 19, 20, 21, 22, 23, 0, 1, 2];
-  for (const h of bucket.keys()) if (!order.includes(h)) order.push(h);
-  const sessionBuckets = order
+  const sessionBuckets = Array.from({ length: 24 }, (_, i) => (firstHourDhaka + i) % 24)
     .filter((h) => bucket.has(h))
     .map((h) => {
       const b = bucket.get(h)!;
       return {
         hourDhaka: `${String(h).padStart(2, "0")}:00`,
         trades: b.trades,
-        winRate: b.decided > 0 ? Math.round((b.wins / b.decided) * 100) : 0,
+        winRate: b.trades > 0 ? Math.round((b.wins / b.trades) * 100) : 0,
         netR: Math.round(b.netR * 100) / 100,
       };
     });
@@ -214,73 +237,21 @@ export function computeSignalStats(signals: VwapSignal[]): SignalStats {
 
 // ── Backtests ────────────────────────────────────────────────────────────────
 
+export type BtValue = number | string | boolean;
+
+/** One backtest window + the strategy's own settings, keyed by the API parameter name. */
 export interface BacktestConfig {
   startDate: string;
   endDate: string;
   balanceUsd: number;
-  riskPct: number;
-  stPeriod: number;
-  stMult: number;
-  slAtr: number;
-  tpAtr: number;
-  maxHoldBars: number;
-  /** Fill N seconds after the signal bar closes at the real M1 price (models the bot's 60 s poll) */
-  lagSec: number;
+  values: Record<string, BtValue>;
 }
 
-const isoDaysAgo = (n: number) => {
+export const isoDaysAgo = (n: number) => {
   const d = new Date();
   d.setUTCDate(d.getUTCDate() - n);
   return d.toISOString().split("T")[0];
 };
-
-export function defaultBacktestConfig(): BacktestConfig {
-  return {
-    startDate: isoDaysAgo(90),
-    endDate: isoDaysAgo(1),
-    balanceUsd: 5000,
-    riskPct: 2,
-    stPeriod: 10,
-    stMult: 3.0,
-    slAtr: 1.5,
-    tpAtr: 3.0,
-    maxHoldBars: 12,
-    lagSec: 0,
-  };
-}
-
-export function toApiParams(c: BacktestConfig, start = c.startDate, end = c.endDate) {
-  return {
-    start_date: start || null,
-    end_date: end || null,
-    starting_balance: c.balanceUsd,
-    risk_per_trade_pct: c.riskPct,
-    st_period: Math.round(c.stPeriod),
-    st_mult: c.stMult,
-    sl_atr: c.slAtr,
-    tp_atr: c.tpAtr,
-    max_hold_bars: Math.round(c.maxHoldBars),
-    detection_lag_seconds: c.lagSec || 0,
-  };
-}
-
-/** Saved report params → slider config (missing values keep the current ones). */
-export function configFromParams(p: Record<string, any> | undefined, fallback: BacktestConfig): BacktestConfig {
-  if (!p) return fallback;
-  const num = (v: any, d: number) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : d);
-  return {
-    startDate: p.start_date || fallback.startDate,
-    endDate: p.end_date || fallback.endDate,
-    balanceUsd: num(p.starting_balance, fallback.balanceUsd),
-    riskPct: num(p.risk_per_trade_pct, fallback.riskPct),
-    stPeriod: num(p.st_period, fallback.stPeriod),
-    stMult: num(p.st_mult, fallback.stMult),
-    slAtr: num(p.sl_atr, fallback.slAtr),
-    tpAtr: num(p.tp_atr, fallback.tpAtr),
-    maxHoldBars: num(p.max_hold_bars, fallback.maxHoldBars),
-    lagSec: num(p.detection_lag_seconds, fallback.lagSec),
-  };
-}
 
 export interface RunSummary {
   trades: number;

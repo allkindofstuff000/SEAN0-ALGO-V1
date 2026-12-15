@@ -1,20 +1,21 @@
-// Signal History card for the VWAP + Supertrend page. Layout copied from the owner's Replit mock-up
-// (2026-12-15); rows are the real fired signals from /signals (tag "vwap-st").
+// Signal History card of the strategy pages. Layout copied from the owner's Replit mock-up (VWAP + ST page,
+// 2026-12-15); rows are the real fired signals from /signals for the page's own strategy tag.
 import { Fragment, useMemo, useState } from "react";
 import { clsx } from "clsx";
 import { ArrowDownRight, ArrowUpRight, ChevronDown, ChevronRight, Search, Radio } from "lucide-react";
 import { ResponsiveContainer, AreaChart, Area, BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ReferenceLine } from "recharts";
+import { fmtLocal } from "@/lib/tz";
 import {
   fmtHeld,
   fmtPf,
   fmtR,
   formatDhakaTime,
   RISK_USD,
-  type SignalOutcome,
+  type OutcomeKind,
   type SignalSide,
   type SignalStats,
-  type VwapSignal,
-} from "@/lib/vwap-st-live";
+  type StratSignal,
+} from "@/lib/strategy-live";
 
 type OutcomeFilter = "ALL" | "WIN" | "LOSS" | "OPEN";
 
@@ -27,30 +28,37 @@ const TIP = {
   fontFamily: "JetBrains Mono",
 };
 
-function outcomePill(outcome: SignalOutcome) {
+function outcomePill(outcome: OutcomeKind) {
   switch (outcome) {
-    case "TP Hit":
+    case "WIN":
       return "text-[#0ECB81] bg-[#0ECB81]/10 border-[#0ECB81]/25";
-    case "SL Hit":
+    case "LOSS":
       return "text-[#F6465D] bg-[#F6465D]/10 border-[#F6465D]/25";
-    case "Open":
+    case "OPEN":
+    case "PENDING":
       return "text-[#F7A600] bg-[#F7A600]/10 border-[#F7A600]/30";
     default:
       return "text-slate-300 bg-white/[0.04] border-white/[0.1]";
   }
 }
 
-const p2 = (v: number | null | undefined) => (v == null ? "—" : v.toFixed(2));
-
-export function VwapSignalHistory({
+export function SignalHistoryCard({
   signals,
   stats,
+  digits = 2,
+  name,
+  emptyText,
   expanded = false,
   onOpenFullTab,
   loading = false,
 }: {
-  signals: VwapSignal[];
+  signals: StratSignal[];
   stats: SignalStats;
+  /** Price decimals of the symbol */
+  digits?: number;
+  /** Strategy short name for the chart captions */
+  name: string;
+  emptyText: string;
   /** True on the Signal History tab: adds the cumulative R chart and the Dhaka-hour breakdown */
   expanded?: boolean;
   onOpenFullTab?: () => void;
@@ -60,29 +68,30 @@ export function VwapSignalHistory({
   const [sideFilter, setSideFilter] = useState<"ALL" | SignalSide>("ALL");
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const px = (v: number | null | undefined) => (v == null ? "—" : v.toFixed(digits));
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return signals.filter((s) => {
-      if (outcomeFilter === "WIN" && s.outcome !== "TP Hit") return false;
-      if (outcomeFilter === "LOSS" && s.outcome !== "SL Hit") return false;
-      if (outcomeFilter === "OPEN" && s.outcome !== "Open") return false;
+      if (outcomeFilter === "WIN" && s.outcome !== "WIN") return false;
+      if (outcomeFilter === "LOSS" && s.outcome !== "LOSS") return false;
+      if (outcomeFilter === "OPEN" && s.outcome !== "OPEN" && s.outcome !== "PENDING") return false;
       if (sideFilter !== "ALL" && s.side !== sideFilter) return false;
       if (q) {
         return (
           s.side.toLowerCase().includes(q) ||
-          s.outcome.toLowerCase().includes(q) ||
+          s.outcomeLabel.toLowerCase().includes(q) ||
           s.note.toLowerCase().includes(q) ||
-          s.entry.toFixed(2).includes(q)
+          s.entry.toFixed(digits).includes(q)
         );
       }
       return true;
     });
-  }, [signals, outcomeFilter, sideFilter, query]);
+  }, [signals, outcomeFilter, sideFilter, query, digits]);
 
   // Oldest on the left, newest on the right
   const recentStreak = useMemo(
-    () => signals.filter((s) => s.outcome === "TP Hit" || s.outcome === "SL Hit").slice(0, 18).reverse(),
+    () => signals.filter((s) => s.outcome === "WIN" || s.outcome === "LOSS").slice(0, 18).reverse(),
     [signals],
   );
 
@@ -94,7 +103,7 @@ export function VwapSignalHistory({
             <div className="flex items-center justify-between mb-3">
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-foreground">Cumulative Signal Return (R)</h3>
-                <p className="text-[11px] text-muted-foreground mt-0.5">Closed VWAP + ST signals in time order</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">Closed {name} signals in time order</p>
               </div>
               <span className={clsx("font-mono text-sm font-semibold tabular-nums", stats.netR >= 0 ? "text-[#0ECB81]" : "text-[#F6465D]")}>
                 {fmtR(stats.netR)}
@@ -107,7 +116,7 @@ export function VwapSignalHistory({
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={stats.equityPoints} margin={{ top: 6, right: 8, left: -18, bottom: 0 }}>
                     <defs>
-                      <linearGradient id="vwapCumR" x1="0" y1="0" x2="0" y2="1">
+                      <linearGradient id="sigCumR" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="5%" stopColor={stats.netR >= 0 ? "#0ECB81" : "#F6465D"} stopOpacity={0.28} />
                         <stop offset="95%" stopColor={stats.netR >= 0 ? "#0ECB81" : "#F6465D"} stopOpacity={0} />
                       </linearGradient>
@@ -123,13 +132,7 @@ export function VwapSignalHistory({
                       ]}
                       labelFormatter={(l) => `${l}`}
                     />
-                    <Area
-                      type="monotone"
-                      dataKey="cumR"
-                      stroke={stats.netR >= 0 ? "#0ECB81" : "#F6465D"}
-                      strokeWidth={2}
-                      fill="url(#vwapCumR)"
-                    />
+                    <Area type="monotone" dataKey="cumR" stroke={stats.netR >= 0 ? "#0ECB81" : "#F6465D"} strokeWidth={2} fill="url(#sigCumR)" />
                   </AreaChart>
                 </ResponsiveContainer>
               )}
@@ -139,7 +142,7 @@ export function VwapSignalHistory({
           <div className="rounded-xl border border-white/[0.08] bg-[#131722] p-4">
             <div className="mb-3">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-foreground">By Dhaka Hour (UTC+6)</h3>
-              <p className="text-[11px] text-muted-foreground mt-0.5">Net R per trading-window hour</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Net R per hour the signal was sent</p>
             </div>
             <div className="h-[190px] w-full">
               {stats.sessionBuckets.length === 0 ? (
@@ -259,11 +262,8 @@ export function VwapSignalHistory({
                 return (
                   <span
                     key={s.id}
-                    title={`${date} ${time} · ${s.side} · ${r > 0 ? "+" : ""}${r.toFixed(2)}R (${s.outcome})`}
-                    className={clsx(
-                      "w-2.5 rounded-sm transition-all",
-                      s.outcome === "TP Hit" ? "h-4 bg-[#0ECB81]" : "h-2.5 bg-[#F6465D]",
-                    )}
+                    title={`${date} ${time} · ${s.side} · ${r > 0 ? "+" : ""}${r.toFixed(2)}R (${s.outcomeLabel})`}
+                    className={clsx("w-2.5 rounded-sm transition-all", s.outcome === "WIN" ? "h-4 bg-[#0ECB81]" : "h-2.5 bg-[#F6465D]")}
                   />
                 );
               })}
@@ -310,11 +310,7 @@ export function VwapSignalHistory({
               {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-10 text-center text-muted-foreground">
-                    {loading
-                      ? "Loading signals…"
-                      : signals.length === 0
-                        ? "No VWAP+ST signals in this period yet. When a Supertrend flip confirms with the daily VWAP in the 18:00–03:00 Dhaka window, it appears here and in Telegram."
-                        : "No signals match the current filter."}
+                    {loading ? "Loading signals…" : signals.length === 0 ? emptyText : "No signals match the current filter."}
                   </td>
                 </tr>
               ) : (
@@ -322,6 +318,8 @@ export function VwapSignalHistory({
                   const { date, time } = formatDhakaTime(s.timestamp);
                   const isOpen = expandedId === s.id;
                   const r = s.realizedR;
+                  const live = s.outcome === "OPEN" || s.outcome === "PENDING";
+                  const raw = s.raw;
                   return (
                     <Fragment key={s.id}>
                       <tr onClick={() => setExpandedId(isOpen ? null : s.id)} className="hover:bg-white/[0.025] transition-colors cursor-pointer">
@@ -344,13 +342,15 @@ export function VwapSignalHistory({
                             {s.side}
                           </span>
                         </td>
-                        <td className="py-2.5 px-2 font-mono tabular-nums text-right text-foreground font-medium">{s.entry.toFixed(2)}</td>
+                        <td className="py-2.5 px-2 font-mono tabular-nums text-right text-foreground font-medium">{px(s.entry)}</td>
                         <td className="py-2.5 px-2 font-mono tabular-nums text-right whitespace-nowrap text-[11px]">
-                          <span className="text-[#F6465D]/85">{p2(s.sl)}</span>
+                          <span className="text-[#F6465D]/85">{px(s.sl)}</span>
                           <span className="text-white/20 mx-1">/</span>
-                          <span className="text-[#0ECB81]/85">{p2(s.tp)}</span>
+                          <span className="text-[#0ECB81]/85">{px(s.tp)}</span>
                         </td>
-                        <td className="py-2.5 px-2 font-mono tabular-nums text-right text-muted-foreground">{s.exit !== null ? s.exit.toFixed(2) : "—"}</td>
+                        <td className="py-2.5 px-2 font-mono tabular-nums text-right text-muted-foreground">
+                          {s.exit !== null && s.outcome !== "NOT_FILLED" ? px(s.exit) : "—"}
+                        </td>
                         <td className="py-2.5 px-2 font-mono tabular-nums text-right font-semibold whitespace-nowrap">
                           {r !== null ? (
                             <span className={clsx(r > 0 ? "text-[#0ECB81]" : r < 0 ? "text-[#F6465D]" : "text-slate-300")}>
@@ -363,7 +363,7 @@ export function VwapSignalHistory({
                         </td>
                         <td className="py-2.5 px-2 whitespace-nowrap">
                           <span className={clsx("inline-flex items-center text-[10px] font-mono font-medium px-2 py-0.5 rounded border", outcomePill(s.outcome))}>
-                            {s.outcome}
+                            {s.outcomeLabel}
                           </span>
                         </td>
                         <td className="py-2.5 pl-2 pr-4 font-mono tabular-nums text-right font-semibold whitespace-nowrap">
@@ -372,7 +372,7 @@ export function VwapSignalHistory({
                               {s.pnlUsd > 0 ? "+" : s.pnlUsd < 0 ? "-" : ""}${Math.abs(s.pnlUsd).toFixed(2)}
                             </span>
                           ) : (
-                            <span className="text-muted-foreground font-normal">{s.outcome === "Open" ? "Live" : "—"}</span>
+                            <span className="text-muted-foreground font-normal">{live ? "Live" : "—"}</span>
                           )}
                         </td>
                       </tr>
@@ -381,11 +381,13 @@ export function VwapSignalHistory({
                           <td colSpan={9} className="px-6 py-3">
                             <div className="flex flex-wrap items-center justify-between gap-4 text-[11px]">
                               <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono tabular-nums">
+                                {s.atr != null && (
+                                  <span className="text-muted-foreground">
+                                    ATR(14) <span className="text-foreground">{px(s.atr)}</span>
+                                  </span>
+                                )}
                                 <span className="text-muted-foreground">
-                                  ATR(14) <span className="text-foreground">{p2(s.atr)}</span>
-                                </span>
-                                <span className="text-muted-foreground">
-                                  Stop <span className="text-foreground">{s.sl != null ? Math.abs(s.entry - s.sl).toFixed(2) : "—"} pts</span>
+                                  Stop <span className="text-foreground">{s.sl != null ? Math.abs(s.entry - s.sl).toFixed(digits) : "—"} pts</span>
                                 </span>
                                 <span className="text-muted-foreground">
                                   Target R/R <span className="text-[#F7A600]">{s.targetRr != null ? `1 : ${s.targetRr.toFixed(2)}` : "—"}</span>
@@ -395,12 +397,31 @@ export function VwapSignalHistory({
                                     Result{" "}
                                     <span className={s.points >= 0 ? "text-[#0ECB81]" : "text-[#F6465D]"}>
                                       {s.points >= 0 ? "+" : ""}
-                                      {s.points.toFixed(2)} pts
+                                      {s.points.toFixed(digits)} pts
                                     </span>
                                   </span>
                                 )}
+                                {raw.entry_type === "limit" && (
+                                  <span className="text-muted-foreground">
+                                    Limit{" "}
+                                    <span className="text-foreground">
+                                      {raw.filled_at_utc
+                                        ? `filled ${fmtLocal(raw.filled_at_utc)}`
+                                        : s.outcome === "NOT_FILLED"
+                                          ? "never filled"
+                                          : s.outcome === "PENDING"
+                                            ? `waiting${raw.order_valid_until_utc ? ` until ${fmtLocal(raw.order_valid_until_utc)}` : ""}`
+                                            : "—"}
+                                    </span>
+                                  </span>
+                                )}
+                                {raw.flat_at_utc && (
+                                  <span className="text-muted-foreground">
+                                    Flat by <span className="text-foreground">{fmtLocal(raw.flat_at_utc)}</span>
+                                  </span>
+                                )}
                                 <span className="text-muted-foreground">
-                                  Held <span className="text-foreground">{s.outcome === "Open" ? "open" : fmtHeld(s.heldMin)}</span>
+                                  Held <span className="text-foreground">{live ? "open" : fmtHeld(s.heldMin)}</span>
                                 </span>
                                 <span className="text-muted-foreground">
                                   Telegram <span className={s.telegramSent ? "text-[#0ECB81]" : "text-foreground"}>{s.telegramSent ? "sent" : "logged only"}</span>

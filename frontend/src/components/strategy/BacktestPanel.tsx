@@ -1,6 +1,6 @@
-// Backtest card for the VWAP + Supertrend page. Layout copied from the owner's Replit mock-up
-// (2026-12-15); every run is a real POST /api/vwap-st/backtest on OANDA history, and the history
-// table lists the reports saved in Mongo (strategy "vwap-st").
+// Backtest card of the strategy pages. Layout copied from the owner's Replit mock-up (VWAP + ST page,
+// 2026-12-15); every run is a real backtest on the strategy's own endpoint, and the history table lists
+// the reports saved in Mongo for that strategy. The settings come from the page's spec (lib/strategy-specs).
 import { useState } from "react";
 import { clsx } from "clsx";
 import { BarChart3, ChevronDown, ChevronRight, History, Play, ShieldAlert, ShieldCheck } from "lucide-react";
@@ -10,7 +10,8 @@ import { BacktestResults } from "@/components/BacktestResults";
 import { WalkForwardResults } from "@/components/WalkForwardResults";
 import { walkForwardVerdict } from "@/lib/walkforward";
 import { fmtLocal } from "@/lib/tz";
-import { fmtPf, fmtR, fmtShortDate, type BacktestConfig, type BacktestRun } from "@/lib/vwap-st-live";
+import { fmtPf, fmtR, fmtShortDate, type BacktestConfig, type BacktestRun, type BtValue } from "@/lib/strategy-live";
+import type { BtField, StrategySpec } from "@/lib/strategy-specs";
 
 function ParamSlider({
   label,
@@ -52,6 +53,105 @@ function ParamSlider({
   );
 }
 
+function ChoiceField({
+  label,
+  options,
+  value,
+  title,
+  onChange,
+}: {
+  label: string;
+  options: { value: BtValue; label: string }[];
+  value: BtValue;
+  title?: string;
+  onChange: (v: BtValue) => void;
+}) {
+  return (
+    <div className="space-y-1.5" title={title}>
+      <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">{label}</div>
+      <div className="flex gap-1">
+        {options.map((o) => (
+          <button
+            key={String(o.value)}
+            type="button"
+            onClick={() => onChange(o.value)}
+            className={clsx(
+              "flex-1 h-7 rounded-md border font-mono text-[11px] whitespace-nowrap transition-colors cursor-pointer",
+              value === o.value
+                ? "bg-[#F7A600]/15 border-[#F7A600]/40 text-[#F7A600] font-semibold"
+                : "border-white/[0.08] text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function FieldControl({ field, value, onChange }: { field: BtField; value: BtValue | undefined; onChange: (v: BtValue) => void }) {
+  if (field.kind === "slider") {
+    const v = typeof value === "number" ? value : Number(value ?? field.min);
+    return (
+      <ParamSlider
+        label={field.label}
+        valueDisplay={field.fmt(v)}
+        value={v}
+        min={field.min}
+        max={field.max}
+        step={field.step}
+        accent={field.accent}
+        title={field.title}
+        onChange={(n) => onChange(field.step < 1 ? Math.round(n * 100) / 100 : n)}
+      />
+    );
+  }
+  if (field.kind === "choice") {
+    return <ChoiceField label={field.label} options={field.options} value={value ?? field.options[0].value} title={field.title} onChange={onChange} />;
+  }
+  return (
+    <ChoiceField
+      label={field.label}
+      options={[
+        { value: false, label: "Off" },
+        { value: true, label: "On" },
+      ]}
+      value={!!value}
+      title={field.title}
+      onChange={onChange}
+    />
+  );
+}
+
+/** Gold SMC only: setups, fills and grades from the run's metrics. */
+function SmcExtras({ m }: { m: Record<string, any> }) {
+  if (m?.setups == null) return null;
+  const g = (k: string) => {
+    const n = Number(m[`grade_${k}_net_r`] ?? 0);
+    return `${m[`grade_${k}_trades`] ?? 0} · ${n >= 0 ? "+" : ""}${n.toFixed(1)}R`;
+  };
+  const items: [string, string | number][] = [
+    ["Setups", m.setups],
+    ["Filled", m.total_trades ?? 0],
+    ["Target first", m.cancelled_target_first ?? 0],
+    ["Not filled", m.not_filled ?? 0],
+    ["Grade A", g("a")],
+    ["Grade B", g("b")],
+    ["Grade C", g("c")],
+  ];
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+      {items.map(([k, v]) => (
+        <div key={k} className="rounded-lg border border-white/[0.06] bg-black/25 px-3 py-2">
+          <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">{k}</div>
+          <div className="mt-0.5 font-mono text-xs font-semibold text-foreground tabular-nums">{v}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const TICK = { fill: "#64748b", fontSize: 10, fontFamily: "JetBrains Mono" };
 
 const runDateLabel = (iso?: string) => {
@@ -63,7 +163,8 @@ const runDateLabel = (iso?: string) => {
   return `${mon} ${day}, ${t}`;
 };
 
-export function VwapBacktestPanel({
+export function BacktestPanel({
+  spec,
   config,
   onChangeConfig,
   reports,
@@ -75,8 +176,10 @@ export function VwapBacktestPanel({
   onRunWalkForward,
   compact = false,
 }: {
+  spec: StrategySpec;
   config: BacktestConfig;
-  onChangeConfig: (next: BacktestConfig) => void;
+  /** Takes a value or an updater (like a React state setter), so quick clicks never undo each other */
+  onChangeConfig: (next: BacktestConfig | ((prev: BacktestConfig) => BacktestConfig)) => void;
   reports: BacktestHistoryItem[];
   activeRun: BacktestRun | null;
   loadingReportId: string | null;
@@ -87,7 +190,13 @@ export function VwapBacktestPanel({
   compact?: boolean;
 }) {
   const [showFull, setShowFull] = useState(false);
-  const impliedRr = config.tpAtr / Math.max(0.25, config.slAtr);
+  const bt = spec.backtest;
+  const impliedRr = bt.targetRr(config.values);
+  const setValue = (key: string, v: BtValue) => onChangeConfig((c) => ({ ...c, values: { ...c.values, [key]: v } }));
+  const n = bt.fields.length;
+  const fieldGrid = compact
+    ? "grid-cols-2 sm:grid-cols-3"
+    : clsx("grid-cols-2 sm:grid-cols-4", n >= 7 ? "lg:grid-cols-7" : n === 5 ? "lg:grid-cols-5" : null);
   const s = activeRun?.summary;
   const wfVerdict = activeRun?.walkForward
     ? walkForwardVerdict(activeRun.walkForward.train.metrics, activeRun.walkForward.test.metrics, activeRun.startBalance)
@@ -102,10 +211,10 @@ export function VwapBacktestPanel({
           <div className="flex items-center gap-2.5">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-foreground">Backtest Configuration</h2>
             <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[#F7A600]/10 border border-[#F7A600]/25 text-[#F7A600] tabular-nums">
-              Target R/R 1 : {impliedRr.toFixed(2)}
+              Target R/R {impliedRr != null ? `1 : ${impliedRr.toFixed(2)}` : "—"}
             </span>
           </div>
-          <span className="text-[10px] font-mono text-muted-foreground">XAUUSD M5 · Supertrend + daily VWAP · OANDA</span>
+          <span className="text-[10px] font-mono text-muted-foreground">{bt.dataLabel}</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -114,7 +223,10 @@ export function VwapBacktestPanel({
             <input
               type="date"
               value={config.startDate}
-              onChange={(e) => onChangeConfig({ ...config, startDate: e.target.value })}
+              onChange={(e) => {
+                const v = e.target.value;
+                onChangeConfig((c) => ({ ...c, startDate: v }));
+              }}
               className="w-full h-9 rounded-lg border border-white/[0.08] bg-[#0B0E11] px-3 font-mono text-xs text-foreground focus:outline-none focus:border-[#F7A600]/50"
             />
           </label>
@@ -123,7 +235,10 @@ export function VwapBacktestPanel({
             <input
               type="date"
               value={config.endDate}
-              onChange={(e) => onChangeConfig({ ...config, endDate: e.target.value })}
+              onChange={(e) => {
+                const v = e.target.value;
+                onChangeConfig((c) => ({ ...c, endDate: v }));
+              }}
               className="w-full h-9 rounded-lg border border-white/[0.08] bg-[#0B0E11] px-3 font-mono text-xs text-foreground focus:outline-none focus:border-[#F7A600]/50"
             />
           </label>
@@ -134,35 +249,19 @@ export function VwapBacktestPanel({
               min={100}
               step={100}
               value={config.balanceUsd}
-              onChange={(e) => onChangeConfig({ ...config, balanceUsd: Math.max(100, Number(e.target.value) || 1000) })}
+              onChange={(e) => {
+                const v = Math.max(100, Number(e.target.value) || 1000);
+                onChangeConfig((c) => ({ ...c, balanceUsd: v }));
+              }}
               className="w-full h-9 rounded-lg border border-white/[0.08] bg-[#0B0E11] px-3 font-mono text-xs text-foreground tabular-nums focus:outline-none focus:border-[#F7A600]/50"
             />
           </label>
         </div>
 
-        <div className={clsx("grid gap-x-4 gap-y-3", compact ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-2 sm:grid-cols-4 lg:grid-cols-7")}>
-          <ParamSlider label="Risk %" valueDisplay={`${config.riskPct}%`} value={config.riskPct} min={0.5} max={10} step={0.5} accent="red"
-            onChange={(v) => onChangeConfig({ ...config, riskPct: v })} />
-          <ParamSlider label="ST Period" valueDisplay={`${config.stPeriod}`} value={config.stPeriod} min={5} max={21} step={1}
-            onChange={(v) => onChangeConfig({ ...config, stPeriod: v })} />
-          <ParamSlider label="ST Mult" valueDisplay={config.stMult.toFixed(1)} value={config.stMult} min={1.5} max={5.0} step={0.1}
-            onChange={(v) => onChangeConfig({ ...config, stMult: Math.round(v * 10) / 10 })} />
-          <ParamSlider label="SL ATR" valueDisplay={`${config.slAtr.toFixed(1)}x`} value={config.slAtr} min={0.5} max={5.0} step={0.1}
-            onChange={(v) => onChangeConfig({ ...config, slAtr: Math.round(v * 10) / 10 })} />
-          <ParamSlider label="TP ATR" valueDisplay={`${config.tpAtr.toFixed(1)}x`} value={config.tpAtr} min={1.0} max={10.0} step={0.5}
-            onChange={(v) => onChangeConfig({ ...config, tpAtr: v })} />
-          <ParamSlider label="Max Hold" valueDisplay={`${config.maxHoldBars} bars`} value={config.maxHoldBars} min={3} max={48} step={1}
-            onChange={(v) => onChangeConfig({ ...config, maxHoldBars: v })} />
-          <ParamSlider
-            label="Poll Lag"
-            valueDisplay={config.lagSec === 0 ? "off" : `${config.lagSec}s`}
-            value={config.lagSec}
-            min={0}
-            max={120}
-            step={60}
-            title="Fills at the real M1 price this many seconds after the signal bar closes (the live bot polls every 60 s). Off = exact next-bar open."
-            onChange={(v) => onChangeConfig({ ...config, lagSec: v })}
-          />
+        <div className={clsx("grid gap-x-4 gap-y-3", fieldGrid)}>
+          {bt.fields.map((f) => (
+            <FieldControl key={f.key} field={f} value={config.values[f.key]} onChange={(v) => setValue(f.key, v)} />
+          ))}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
@@ -187,17 +286,14 @@ export function VwapBacktestPanel({
           </button>
         </div>
 
-        <p className="text-[11px] text-muted-foreground">
-          Defaults = the live bot's config (ST 10, mult 3.0, SL 1.5x / TP 3.0x ATR = 1:2, 12–21 UTC). Poll lag fills a minute or two
-          late at the real price. Walk-forward trains on the first 60% and tests on the unseen last 40%.
-        </p>
+        <p className="text-[11px] text-muted-foreground">{bt.note}</p>
       </section>
 
       {/* Active report */}
       {running !== null && !activeRun ? (
         <section className="rounded-xl border border-white/[0.08] bg-[#131722] py-10 px-4 text-center">
           <div className="inline-block w-7 h-7 border-2 border-[#F7A600] border-t-transparent rounded-full animate-spin mb-2" />
-          <p className="text-xs text-muted-foreground">Running VWAP+ST over OANDA history…</p>
+          <p className="text-xs text-muted-foreground">{bt.runningText}</p>
         </section>
       ) : activeRun && s ? (
         <section className={clsx("rounded-xl border border-white/[0.08] bg-[#131722] p-4 space-y-4", running !== null && "opacity-60")}>
@@ -215,16 +311,13 @@ export function VwapBacktestPanel({
                       ? "text-muted-foreground border-white/[0.08]"
                       : "text-[#F7A600] border-[#F7A600]/30 bg-[#F7A600]/10",
                   )}
-                  title="Share of in-session M5 bars the OANDA feed had for this window"
+                  title="Share of the expected bars the data feed had for this window"
                 >
                   data {activeRun.result.metrics.data_completeness_pct.toFixed(1)}%
                 </span>
               )}
             </div>
-            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-              ST {activeRun.config.stPeriod}/{activeRun.config.stMult.toFixed(1)} · SL {activeRun.config.slAtr.toFixed(1)}x / TP{" "}
-              {activeRun.config.tpAtr.toFixed(1)}x
-            </span>
+            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{bt.reportLabel(activeRun.config.values)}</span>
           </div>
 
           <div className={clsx("grid gap-2.5", compact ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-2 sm:grid-cols-5")}>
@@ -245,6 +338,8 @@ export function VwapBacktestPanel({
               tone={s.netReturnPct >= 0 ? "up" : "down"}
             />
           </div>
+
+          {spec.extras === "smc" && <SmcExtras m={activeRun.result.metrics as any} />}
 
           <div className="h-[170px] w-full">
             {s.equityCurve.length < 2 ? (
@@ -345,7 +440,7 @@ export function VwapBacktestPanel({
         <div className="px-4 py-3 border-b border-white/[0.07] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <History className="h-3.5 w-3.5 text-muted-foreground" />
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-foreground">VWAP+ST Backtest History</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-foreground">{spec.shortName} Backtest History</h3>
           </div>
           <span className="text-[11px] text-muted-foreground">Click a run to reopen its report</span>
         </div>
@@ -357,7 +452,7 @@ export function VwapBacktestPanel({
                 <th className="py-2.5 px-2">Window</th>
                 <th className="py-2.5 px-2 text-right">Trades</th>
                 <th className="py-2.5 px-2 text-right">Win %</th>
-                <th className="py-2.5 px-2 text-right" title="Target R/R = TP ATR / SL ATR">R/R</th>
+                <th className="py-2.5 px-2 text-right" title="Planned R/R of the run's settings">R/R</th>
                 <th className="py-2.5 px-2 text-right">PF</th>
                 <th className="py-2.5 pl-2 pr-4 text-right">Max DD (R)</th>
               </tr>
@@ -366,7 +461,7 @@ export function VwapBacktestPanel({
               {reports.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-muted-foreground font-sans">
-                    No VWAP+ST backtests saved yet. Run one above; every run is saved automatically.
+                    No {spec.shortName} backtests saved yet. Run one above; every run is saved automatically.
                   </td>
                 </tr>
               ) : (
@@ -374,8 +469,7 @@ export function VwapBacktestPanel({
                   const m = r.metrics || {};
                   const p = r.params || {};
                   const selected = activeRun?.id === r._id;
-                  const sl = Number(p.sl_atr);
-                  const tp = Number(p.tp_atr);
+                  const rr = bt.historyRr(p);
                   const wr = Number(m.win_rate ?? 0);
                   return (
                     <tr
@@ -392,7 +486,7 @@ export function VwapBacktestPanel({
                       </td>
                       <td className="py-2.5 px-2 text-right text-foreground">{m.total_trades ?? r.trade_count ?? 0}</td>
                       <td className={clsx("py-2.5 px-2 text-right font-semibold", wr >= 50 ? "text-[#0ECB81]" : "text-foreground")}>{wr.toFixed(1)}%</td>
-                      <td className="py-2.5 px-2 text-right text-[#F7A600]">{sl > 0 && tp > 0 ? `1:${(tp / sl).toFixed(2)}` : "—"}</td>
+                      <td className="py-2.5 px-2 text-right text-[#F7A600]">{rr != null && Number.isFinite(rr) ? `1:${rr.toFixed(2)}` : "—"}</td>
                       <td className={clsx("py-2.5 px-2 text-right", m.profit_factor != null && m.profit_factor < 1 ? "text-[#F6465D]" : "text-foreground")}>
                         {fmtPf(m.profit_factor ?? (m.losses ? null : Infinity))}
                       </td>
