@@ -21,6 +21,7 @@ const pages = {
   School: () => import("./pages/School"),
   SchoolLesson: () => import("./pages/SchoolLesson"),
   SchoolHomework: () => import("./pages/SchoolHomework"),
+  SchoolDraw: () => import("./pages/SchoolDraw"),
   News: () => import("./pages/News"),
   TradeTracking: () => import("./pages/TradeTracking"),
 };
@@ -37,6 +38,7 @@ const Plans = lazy(pages.Plans);
 const School = lazy(pages.School);
 const SchoolLesson = lazy(pages.SchoolLesson);
 const SchoolHomework = lazy(pages.SchoolHomework);
+const SchoolDraw = lazy(pages.SchoolDraw);
 const News = lazy(pages.News);
 const TradeTracking = lazy(pages.TradeTracking);
 
@@ -82,6 +84,7 @@ function Router() {
       <Route path="/school" component={School} />
       <Route path="/school/lesson/:n" component={SchoolLesson} />
       <Route path="/school/homework/:n" component={SchoolHomework} />
+      <Route path="/school/draw/:n" component={SchoolDraw} />
       <Route component={NotFound} />
     </Switch>
   );

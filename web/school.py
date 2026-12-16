@@ -91,6 +91,7 @@ class _Store:
         self.q: dict[str, dict[str, Any]] = {}           # question id -> question
         self.lessons: dict[int, dict[str, Any]] = {}      # lesson n -> lesson content
         self.hw: dict[int, dict[str, Any]] = {}           # lesson n -> homework (tasks with answers)
+        self.draw: dict[int, dict[str, Any]] = {}         # drawing level n -> level (tasks with answer keys)
         self.agg: dict[str, dict[str, Any]] = {}          # question id -> {n, last_correct, last_at, first_correct}
         self.kv: dict[str, Any] = {}
         self.xp = self.answered = self.correct = self.combo = self.best = 0
@@ -123,6 +124,10 @@ def _db() -> sqlite3.Connection:
                 answers TEXT, results TEXT, checks TEXT, score REAL, stars INTEGER, done INTEGER DEFAULT 0,
                 xp INTEGER DEFAULT 0, done_at TEXT, review TEXT, reviewed_at TEXT);
             CREATE INDEX IF NOT EXISTS hw_subs_lesson ON hw_subs(lesson);
+            CREATE TABLE IF NOT EXISTS draw_levels(n INTEGER PRIMARY KEY, data TEXT NOT NULL, updated TEXT);
+            CREATE TABLE IF NOT EXISTS draw_subs(id INTEGER PRIMARY KEY AUTOINCREMENT, level INTEGER NOT NULL,
+                task TEXT NOT NULL, at TEXT, day TEXT, score REAL, first INTEGER, xp INTEGER, items TEXT, result TEXT);
+            CREATE INDEX IF NOT EXISTS draw_subs_task ON draw_subs(task);
         """)
         S.db = db
         _migrate_legacy(db)
@@ -160,12 +165,16 @@ def _reload() -> None:
     S.seq = max([q.get("seq", 0) for q in S.q.values()] or [0])
     S.lessons = {r[0]: json.loads(r[1]) for r in db.execute("SELECT n, data FROM lessons")}
     S.hw = {r[0]: json.loads(r[1]) for r in db.execute("SELECT n, data FROM homework")}
+    S.draw = {r[0]: json.loads(r[1]) for r in db.execute("SELECT n, data FROM draw_levels")}
     S.kv = {r[0]: json.loads(r[1]) for r in db.execute("SELECT k, v FROM kv")}
     S.agg, S.days = {}, {}
     S.xp = S.answered = S.correct = S.combo = S.best = 0
     for qid, correct, xp, at, day in db.execute("SELECT qid, correct, xp, at, day FROM answers ORDER BY n"):
         _agg_add(qid, bool(correct), int(xp or 0), at, day)
     S.bonus_xp = int(db.execute("SELECT COALESCE(SUM(xp), 0) FROM bonuses").fetchone()[0])
+    for (day,) in db.execute("SELECT day FROM draw_subs"):   # drawing tasks keep the day streak alive too
+        if day:
+            S.days[day] = S.days.get(day, 0) + 1
 
 
 def _agg_add(qid: str, correct: bool, xp: int, at: str, day: str) -> None:
@@ -731,6 +740,8 @@ def reset_progress(req: Reset, request: Request) -> dict[str, Any]:
                 removed = db.execute("DELETE FROM answers").rowcount
                 db.execute("DELETE FROM bonuses")
                 db.execute("DELETE FROM hw_subs")
+                db.execute("DELETE FROM draw_subs")
+                db.execute("INSERT OR REPLACE INTO kv(k, v) VALUES('draw_passed', '{}')")
                 passed = {}
             db.execute("INSERT OR REPLACE INTO kv(k, v) VALUES('passed', ?)", (json.dumps(passed),))
             db.execute("COMMIT")
@@ -1524,3 +1535,371 @@ def voice_file(name: str):
         raise HTTPException(status_code=404, detail="no such clip")
     # the name is a hash of the text, so a clip never changes
     return FileResponse(str(f), media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+# ---------------------------------------------------------------- "Do the task now": drawing levels (2026-12-17)
+# The student draws on a real gold chart (Swing High / Low, HH / HL / LH / LL, Buyside / Sellside Liquidity, EQL HIGH /
+# LOW, Asian High / Low) and the drawing is scored against an answer key built on the PC (SEAN-SCHOOL
+# tools/draw_build.py, the course's own rules). Keys are never sent before a submit. Level 1 is open; a level opens when
+# the one before it is passed (average of the best task scores >= 70%). XP from the first try of each task.
+DRAW_PASS = 0.7
+DRAW_TYPES = ("swing_high", "swing_low", "hh", "hl", "lh", "ll", "bsl", "ssl", "eqh", "eql", "asia_high", "asia_low")
+_DRAW_GROUP = {"swing_high": "hp", "hh": "hp", "lh": "hp", "swing_low": "lp", "hl": "lp", "ll": "lp", "bsl": "bsl",
+               "ssl": "ssl", "eqh": "eqh", "eql": "eql", "asia_high": "ah", "asia_low": "al"}
+_DRAW_HIGH = {"swing_high", "hh", "lh", "bsl", "eqh", "asia_high"}
+_DRAW_NAME = {"swing_high": "Swing High", "swing_low": "Swing Low", "hh": "HH", "hl": "HL", "lh": "LH", "ll": "LL",
+              "bsl": "Buyside Liquidity", "ssl": "Sellside Liquidity", "eqh": "EQL HIGH", "eql": "EQL LOW",
+              "asia_high": "Asian High", "asia_low": "Asian Low"}
+_DRAW_BONUS = 9000          # bonuses.lesson for drawing levels: never clashes with a course level
+_DRAW_ID_RE = re.compile(r"^D\d{2}-\d{2}$")
+
+
+def _draw_passed() -> dict[str, dict[str, Any]]:
+    return S.kv.setdefault("draw_passed", {})
+
+
+def _clean_draw_task(t: dict[str, Any], n: int, example: bool = False) -> dict[str, Any]:
+    tid = str(t.get("id") or "")
+    if not example and (not _DRAW_ID_RE.match(tid) or not tid.startswith(f"D{n:02d}-")):
+        raise ValueError(f"task id {tid!r} must look like D{n:02d}-01")
+    chart = _clean_chart(t.get("chart"))
+    if not chart:
+        raise ValueError(f"{tid or 'example'}: chart missing")
+    times = {b[0] for b in chart["bars"]}
+    tools = [x for x in (t.get("tools") or []) if x in DRAW_TYPES]
+    if not tools:
+        raise ValueError(f"{tid or 'example'}: no tools")
+    key = []
+    for k in (t.get("key") or [])[:60]:
+        typ = k.get("type")
+        if typ not in DRAW_TYPES or int(k.get("t", -1)) not in times:
+            raise ValueError(f"{tid or 'example'}: key item {k!r} is not on the chart")
+        row = {"type": typ, "t": int(k["t"]), "price": _num(k["price"]),
+               "alts": [int(x) for x in (k.get("alts") or [])[:12] if int(x) in times],
+               "ok": [x for x in (k.get("ok") or []) if x in DRAW_TYPES], "why": str(k.get("why") or "")[:240]}
+        if typ in ("eqh", "eql"):
+            if int(k.get("t2", -1)) not in times:
+                raise ValueError(f"{tid or 'example'}: equal pair needs t2 on the chart")
+            row["t2"] = int(k["t2"])
+            row["alts2"] = [int(x) for x in (k.get("alts2") or [])[:12] if int(x) in times]
+        key.append(row)
+    if not key:
+        raise ValueError(f"{tid or 'example'}: empty key")
+    prefill = []
+    for p in (t.get("prefill") or [])[:60]:
+        typ = p.get("type")
+        if typ == "session":
+            prefill.append({"type": "session", "t": int(p["t"]), "t2": int(p["t2"]), "text": str(p.get("text") or "")[:30]})
+        elif typ in DRAW_TYPES and int(p.get("t", -1)) in times:
+            prefill.append({"type": typ, "t": int(p["t"]), "price": _num(p.get("price") or 0)})
+    out = {"id": tid, "title": str(t.get("title") or "")[:80], "ask": str(t.get("ask") or "")[:400],
+           "tip": str(t.get("tip") or "")[:300], "level": t.get("level") if t.get("level") in XP_BASE else "medium",
+           "tools": tools, "chart": chart, "key": key, "prefill": prefill, "atr": _num(t.get("atr") or 0),
+           "k": int(t.get("k") or 3), "eq_atr": _num(t.get("eq_atr") or 0.1)}
+    if example:
+        out["text"] = str(t.get("text") or "")[:300]
+    return out
+
+
+def _clean_draw_level(L: dict[str, Any]) -> dict[str, Any]:
+    n = int(L.get("level") or 0)
+    if not 1 <= n <= 50:
+        raise ValueError("level must be 1-50")
+    strs = lambda xs, m: [str(x)[:m] for x in (xs or [])[:10] if str(x).strip()]  # noqa: E731
+    out = {"level": n, "title": str(L.get("title") or "")[:80], "goal": str(L.get("goal") or "")[:300],
+           "intro": str(L.get("intro") or "")[:800], "rules": strs(L.get("rules"), 300), "steps": strs(L.get("steps"), 300),
+           "mistakes": strs(L.get("mistakes"), 300), "tasks": [], "example": None}
+    if not out["title"] or not out["rules"]:
+        raise ValueError(f"level {n}: title and rules are needed")
+    if L.get("example"):
+        ex = dict(L["example"])
+        out["example"] = {"title": str(ex.get("title") or "Example")[:80], **_clean_draw_task(ex, n, example=True)}
+    seen = set()
+    for t in (L.get("tasks") or [])[:10]:
+        ct = _clean_draw_task(t, n)
+        if ct["id"] in seen:
+            raise ValueError(f"duplicate task {ct['id']}")
+        seen.add(ct["id"])
+        out["tasks"].append(ct)
+    if not out["tasks"]:
+        raise ValueError(f"level {n}: no tasks")
+    return out
+
+
+def _draw_stats() -> dict[str, dict[str, Any]]:
+    """Per task: tries, first score, best score."""
+    out: dict[str, dict[str, Any]] = {}
+    for task, score, first in _db().execute("SELECT task, score, first FROM draw_subs ORDER BY id"):
+        r = out.setdefault(task, {"tries": 0, "best": 0.0, "first": None})
+        r["tries"] += 1
+        r["best"] = max(r["best"], float(score or 0))
+        if first:
+            r["first"] = float(score or 0)
+    return out
+
+
+def _draw_open(n: int) -> bool:
+    passed = _draw_passed()
+    return all(str(m) in passed for m in S.draw if m < n)
+
+
+def _draw_summary(n: int, stats: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    L = S.draw[n]
+    bests = [stats.get(t["id"], {}).get("best") for t in L["tasks"]]
+    done = sum(1 for t in L["tasks"] if t["id"] in stats)
+    p = _draw_passed().get(str(n))
+    status = "passed" if p else "open" if _draw_open(n) else "locked"
+    return {"level": n, "title": L["title"], "goal": L["goal"], "tasks": len(L["tasks"]), "done": done,
+            "best_avg": round(sum(b or 0 for b in bests) / len(bests), 3) if bests else 0, "status": status,
+            "stars": (p or {}).get("stars", 0)}
+
+
+def _draw_public_task(t: dict[str, Any], stats: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    out = {k: v for k, v in t.items() if k != "key"}
+    out["key_n"] = len(t["key"])
+    if stats is not None:
+        st = stats.get(t["id"], {})
+        out["best"], out["tries"], out["first"] = st.get("best"), st.get("tries", 0), st.get("first")
+    return out
+
+
+def _bd_hm(t: int) -> str:
+    return dt.datetime.fromtimestamp(t, BD).strftime("%d %b %H:%M")
+
+
+def _draw_reason(task: dict[str, Any], u: dict[str, Any]) -> str:
+    """Why a mark that matches nothing in the key is wrong, in one short line (course rules)."""
+    bars = task["chart"]["bars"]
+    idx = {b[0]: i for i, b in enumerate(bars)}
+    k, typ = task.get("k", 3), u["type"]
+    hi = typ in _DRAW_HIGH
+    price = lambda i: bars[i][2] if hi else bars[i][3]  # noqa: E731
+    word = "high" if hi else "low"
+
+    def not_swing(i: int) -> str | None:
+        if i < k:
+            return f"The first {k} candles can't be a swing: there are not {k} candles before it to compare."
+        if i > len(bars) - 1 - k:
+            return f"Not confirmed yet: a swing needs {k} closed candles after it."
+        for j in range(i - k, i):
+            if (price(j) >= price(i)) if hi else (price(j) <= price(i)):
+                return f"Not a swing {word}: the candle at {_bd_hm(bars[j][0])} before it reaches {price(j):.2f}."
+        for j in range(i + 1, i + k + 1):
+            if (price(j) > price(i)) if hi else (price(j) < price(i)):
+                return f"Not a swing {word}: the candle at {_bd_hm(bars[j][0])} after it goes to {price(j):.2f}."
+        return None
+
+    i = idx.get(u["t"])
+    if i is None:
+        return "Not on this chart."
+    if typ in ("asia_high", "asia_low"):
+        best = next((x for x in task["key"] if x["type"] == typ), None)
+        return (f"The {_DRAW_NAME[typ]} is the {'highest' if hi else 'lowest'} wick from 05:00 to 13:00 BD: "
+                f"{best['price']:.2f} at {_bd_hm(best['t'])}.") if best else "No Asian session on this chart."
+    if typ in ("eqh", "eql"):
+        j = idx.get(u.get("t2") or -1)
+        if j is None:
+            return "An equal pair needs two swing points."
+        for x in (i, j):
+            r = not_swing(x)
+            if r:
+                return r
+        gap = abs(price(i) - price(j))
+        lim = task.get("eq_atr", 0.1) * (task.get("atr") or 0)
+        if gap > lim:
+            return f"The two wicks are ${gap:.2f} apart; equal means within 0.1 ATR (${lim:.2f} here)."
+        return "Not an untaken pair of swings in a row with nothing beyond in between."
+    r = not_swing(i)
+    if r:
+        return r
+    if typ in ("bsl", "ssl"):
+        for j in range(i + 1, len(bars)):
+            if (bars[j][2] > price(i)) if hi else (bars[j][3] < price(i)):
+                return f"Already taken: the candle at {_bd_hm(bars[j][0])} traded {'above' if hi else 'below'} {price(i):.2f}."
+    if typ not in task["tools"]:
+        return f"This task does not ask for {_DRAW_NAME[typ]}."
+    return "Not in the answer key for this task."
+
+
+def _draw_score(task: dict[str, Any], raw: list[dict[str, Any]]) -> dict[str, Any]:
+    times = {b[0] for b in task["chart"]["bars"]}
+    bars = {b[0]: b for b in task["chart"]["bars"]}
+    user, seen = [], set()
+    for u in raw[:80]:
+        if not isinstance(u, dict) or u.get("type") not in task["tools"]:
+            continue
+        try:
+            t = int(u.get("t"))
+            t2 = int(u["t2"]) if u.get("t2") is not None else None
+        except (TypeError, ValueError):
+            continue
+        if t not in times or (u["type"] in ("eqh", "eql") and (t2 not in times or t2 == t)):
+            continue
+        if u["type"] in ("eqh", "eql") and t2 < t:
+            t, t2 = t2, t
+        sig = (u["type"], t, t2 if u["type"] in ("eqh", "eql") else None)
+        if sig in seen:
+            continue
+        seen.add(sig)
+        row = {"type": u["type"], "t": t, "price": bars[t][2] if u["type"] in _DRAW_HIGH else bars[t][3]}
+        if u["type"] in ("eqh", "eql"):
+            row["t2"] = t2
+        user.append(row)
+    used: set[int] = set()
+    items, earned = [], 0.0
+    for k in task["key"]:
+        g = _DRAW_GROUP[k["type"]]
+        ok1 = {k["t"], *k.get("alts", [])}
+        best: tuple[int, float] | None = None
+        for ui, u in enumerate(user):
+            if ui in used or _DRAW_GROUP[u["type"]] != g:
+                continue
+            if g in ("eqh", "eql"):
+                ok2 = {k["t2"], *k.get("alts2", [])}
+                a, b = u["t"], u["t2"]
+                c = 1.0 if (a in ok1 and b in ok2) or (a in ok2 and b in ok1) else \
+                    0.5 if {a, b} & (ok1 | ok2) else 0.0
+            else:
+                if u["t"] not in ok1:
+                    continue
+                c = 1.0 if u["type"] == k["type"] or u["type"] in k.get("ok", []) else 0.5
+            if c and (best is None or c > best[1]):
+                best = (ui, c)
+        row = {k2: v for k2, v in k.items() if k2 not in ("alts", "alts2")}
+        if best:
+            used.add(best[0])
+            earned += best[1]
+            row["status"] = "hit" if best[1] == 1.0 else "half"
+            row["you"] = user[best[0]]["type"]
+            if best[1] < 1.0 and g in ("eqh", "eql"):
+                row["why"] = ("One swing of your pair is right, the other is not. " + row.get("why", ""))[:300]
+            elif best[1] < 1.0:
+                row["why"] = (f"Right place, but you used {_DRAW_NAME[user[best[0]]['type']]}. " + row.get("why", ""))[:300]
+        else:
+            row["status"] = "missed"
+        items.append(row)
+    wrong = []
+    for ui, u in enumerate(user):
+        if ui not in used:
+            wrong.append({**u, "status": "wrong", "why": _draw_reason(task, u)})
+    total = len(task["key"])
+    score = max(0.0, earned - 0.5 * len(wrong)) / total if total else 0.0
+    return {"score": round(min(1.0, score), 3), "earned": earned, "total": total, "items": items, "wrong": wrong,
+            "drawn": user}
+
+
+class DrawPush(BaseModel):
+    levels: list[dict[str, Any]]
+
+
+class DrawSubmit(BaseModel):
+    items: list[dict[str, Any]]
+
+
+@router.post("/draw")
+def push_draw(req: DrawPush, request: Request) -> dict[str, Any]:
+    _need_key(request)
+    stored, errors = 0, []
+    with _LOCK:
+        db = _db()
+        for L in req.levels[:20]:
+            try:
+                c = _clean_draw_level(L)
+            except (ValueError, KeyError, TypeError) as e:
+                errors.append(f"level {L.get('level')}: {e}")
+                continue
+            db.execute("INSERT OR REPLACE INTO draw_levels(n, data, updated) VALUES(?,?,?)",
+                       (c["level"], json.dumps(c, ensure_ascii=False), _iso(_now())))
+            S.draw[c["level"]] = c
+            stored += 1
+    return {"stored": stored, "errors": errors, "levels": sorted(S.draw)}
+
+
+@router.post("/draw/{n}/delete")
+def delete_draw(n: int, request: Request) -> dict[str, Any]:
+    _need_key(request)
+    with _LOCK:
+        _db().execute("DELETE FROM draw_levels WHERE n=?", (n,))
+        S.draw.pop(n, None)
+    return {"ok": True, "levels": sorted(S.draw)}
+
+
+@router.get("/draw")
+def draw_list() -> dict[str, Any]:
+    with _LOCK:
+        _db()
+        stats = _draw_stats()
+        return {"levels": [_draw_summary(n, stats) for n in sorted(S.draw)], "pass_pct": DRAW_PASS, "player": _player()}
+
+
+@router.get("/draw/{n}")
+def draw_level(n: int) -> dict[str, Any]:
+    with _LOCK:
+        _db()
+        L = S.draw.get(n)
+        if not L:
+            raise HTTPException(status_code=404, detail="no such drawing level")
+        if not _draw_open(n):
+            raise HTTPException(status_code=423, detail=f"pass drawing level {n - 1} first")
+        stats = _draw_stats()
+        out = {k: v for k, v in L.items() if k not in ("tasks",)}
+        out["tasks"] = [_draw_public_task(t, stats) for t in L["tasks"]]
+        out["summary"] = _draw_summary(n, stats)
+        out["levels"] = sorted(S.draw)
+        out["pass_pct"] = DRAW_PASS
+        return out
+
+
+@router.post("/draw/{n}/{tid}/submit")
+def draw_submit(n: int, tid: str, req: DrawSubmit) -> dict[str, Any]:
+    if len(json.dumps(req.items)) > 20_000:
+        raise HTTPException(status_code=413, detail="too many marks")
+    with _LOCK:
+        db = _db()
+        L = S.draw.get(n)
+        if not L:
+            raise HTTPException(status_code=404, detail="no such drawing level")
+        if not _draw_open(n):
+            raise HTTPException(status_code=423, detail=f"pass drawing level {n - 1} first")
+        task = next((t for t in L["tasks"] if t["id"] == tid), None)
+        if not task:
+            raise HTTPException(status_code=404, detail="no such task")
+        res = _draw_score(task, req.items)
+        if not res["drawn"]:
+            raise HTTPException(status_code=400, detail="draw something first")
+        stats = _draw_stats()
+        first = tid not in stats
+        now = _now()
+        day = now.astimezone(BD).date().isoformat()
+        xp = int(round(5 + 25 * res["score"])) if first else 0
+        db.execute("INSERT INTO draw_subs(level, task, at, day, score, first, xp, items, result) VALUES(?,?,?,?,?,?,?,?,?)",
+                   (n, tid, _iso(now), day, res["score"], int(first), xp, json.dumps(res["drawn"]),
+                    json.dumps({"earned": res["earned"], "total": res["total"], "wrong": len(res["wrong"])})))
+        S.days[day] = S.days.get(day, 0) + 1
+        if xp:
+            db.execute("INSERT INTO bonuses(kind, lesson, xp, at, day) VALUES('draw_task', ?, ?, ?, ?)",
+                       (_DRAW_BONUS + n, xp, _iso(now), day))
+            S.bonus_xp += xp
+        stats = _draw_stats()
+        summ = _draw_summary(n, stats)
+        award = None
+        if summ["done"] == summ["tasks"] and summ["best_avg"] >= DRAW_PASS:
+            stars = 3 if summ["best_avg"] >= 0.9 else 2 if summ["best_avg"] >= 0.8 else 1
+            passed = dict(_draw_passed())
+            old = passed.get(str(n))
+            if not old:
+                bonus = 40 + 20 * (stars - 1)
+                passed[str(n)] = {"at": _iso(now), "stars": stars, "avg": summ["best_avg"], "bonus": bonus}
+                db.execute("INSERT INTO bonuses(kind, lesson, xp, at, day) VALUES('draw_level', ?, ?, ?, ?)",
+                           (_DRAW_BONUS + n, bonus, _iso(now), day))
+                S.bonus_xp += bonus
+                award = {"level": n, "stars": stars, "bonus_xp": bonus,
+                         "next_level": next((m for m in sorted(S.draw) if m > n), None)}
+            elif stars > int(old.get("stars", 0)):
+                passed[str(n)] = {**old, "stars": stars, "avg": summ["best_avg"]}
+            _kv_set("draw_passed", passed)
+            summ = _draw_summary(n, stats)
+        st = stats.get(tid, {})
+        return {**{k: v for k, v in res.items() if k != "drawn"}, "pct": round(100 * res["score"]), "xp": xp,
+                "first_try": first, "best": st.get("best"), "tries": st.get("tries"), "level": summ,
+                "passed_now": award, "player": _player()}

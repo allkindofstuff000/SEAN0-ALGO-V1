@@ -355,6 +355,91 @@ const qs = (o: Record<string, string | number | undefined>) =>
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
     .join("&");
 
+
+// ── "Do the task now": drawing levels (2026-12-17). The student draws, the server scores against a key. ──
+export type DrawType =
+  | "swing_high" | "swing_low" | "hh" | "hl" | "lh" | "ll" | "bsl" | "ssl" | "eqh" | "eql" | "asia_high" | "asia_low";
+export const DRAW_HIGH: DrawType[] = ["swing_high", "hh", "lh", "bsl", "eqh", "asia_high"];
+export const DRAW_TOOL: Record<DrawType, { name: string; short: string; kind: "point" | "line" | "pair" }> = {
+  swing_high: { name: "Swing High", short: "SWING HIGH", kind: "point" },
+  swing_low: { name: "Swing Low", short: "SWING LOW", kind: "point" },
+  hh: { name: "HH", short: "HH", kind: "point" },
+  hl: { name: "HL", short: "HL", kind: "point" },
+  lh: { name: "LH", short: "LH", kind: "point" },
+  ll: { name: "LL", short: "LL", kind: "point" },
+  bsl: { name: "Buyside Liquidity", short: "BUYSIDE LIQ", kind: "line" },
+  ssl: { name: "Sellside Liquidity", short: "SELLSIDE LIQ", kind: "line" },
+  eqh: { name: "EQL HIGH", short: "EQL HIGH", kind: "pair" },
+  eql: { name: "EQL LOW", short: "EQL LOW", kind: "pair" },
+  asia_high: { name: "Asian High", short: "ASIAN HIGH", kind: "line" },
+  asia_low: { name: "Asian Low", short: "ASIAN LOW", kind: "line" },
+};
+export type DrawMark = { type: DrawType; t: number; t2?: number };
+export type DrawKeyItem = DrawMark & {
+  price: number;
+  why?: string;
+  ok?: DrawType[];
+  status?: "hit" | "half" | "missed" | "wrong";
+  you?: DrawType;
+};
+export type DrawPrefill = { type: DrawType | "session"; t: number; t2?: number; price?: number; text?: string };
+export type DrawTask = {
+  id: string;
+  title: string;
+  ask: string;
+  tip: string;
+  level: SchoolLevel;
+  tools: DrawType[];
+  chart: SchoolChart;
+  prefill: DrawPrefill[];
+  atr: number;
+  k: number;
+  key_n: number;
+  best?: number | null;
+  tries?: number;
+  first?: number | null;
+};
+export type DrawExample = Omit<DrawTask, "id" | "key_n" | "best" | "tries" | "first"> & { key: DrawKeyItem[]; text?: string };
+export type DrawSummary = {
+  level: number;
+  title: string;
+  goal: string;
+  tasks: number;
+  done: number;
+  best_avg: number;
+  status: "locked" | "open" | "passed";
+  stars: number;
+};
+export type DrawLevel = {
+  level: number;
+  title: string;
+  goal: string;
+  intro: string;
+  rules: string[];
+  steps: string[];
+  mistakes: string[];
+  example: DrawExample | null;
+  tasks: DrawTask[];
+  summary: DrawSummary;
+  levels: number[];
+  pass_pct: number;
+};
+export type DrawResult = {
+  score: number;
+  pct: number;
+  earned: number;
+  total: number;
+  items: DrawKeyItem[];
+  wrong: DrawKeyItem[];
+  xp: number;
+  first_try: boolean;
+  best: number;
+  tries: number;
+  level: DrawSummary;
+  passed_now: { level: number; stars: number; bonus_xp: number; next_level: number | null } | null;
+  player: SchoolPlayer;
+};
+
 export const SchoolApi = {
   state: () => apiGet<SchoolState>("/api/school/state"),
   path: () => apiGet<SchoolPath>("/api/school/path"),
@@ -383,6 +468,10 @@ export const SchoolApi = {
     apiGet<{ styles: TeachStyleStats[]; votes: Record<string, { style: TeachStyle; score: number; at: string }> }>("/api/school/teach"),
   chat: (before = "", limit = 40) =>
     apiGet<{ items: ChatItem[]; more: boolean; player: SchoolPlayer }>("/api/school/chat?" + qs({ before, limit })),
+  drawList: () => apiGet<{ levels: DrawSummary[]; pass_pct: number; player: SchoolPlayer }>("/api/school/draw"),
+  drawLevel: (n: number) => apiGet<DrawLevel>(`/api/school/draw/${n}`),
+  drawSubmit: (n: number, id: string, items: DrawMark[]) =>
+    apiPost<DrawResult>(`/api/school/draw/${n}/${encodeURIComponent(id)}/submit`, { items }),
 };
 
 /** The stages of the course are the worlds of the game (hue = the world's colour). 11-13 = execution, added 2026-12-13.

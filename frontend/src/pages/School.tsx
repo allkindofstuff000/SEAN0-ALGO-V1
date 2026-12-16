@@ -19,11 +19,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import "@/components/school/school.css";
 import {
   SchoolApi, WORLDS, LAST_WORLD, worldOf, andList,
-  type SchoolMode, type SchoolPath, type PathLesson, type HwItem, type SchoolQuestion, type SchoolState,
+  type SchoolMode, type SchoolPath, type PathLesson, type HwItem, type SchoolQuestion, type SchoolState, type DrawSummary,
 } from "@/lib/school";
 
-type SchoolTab = "curriculum" | "homework" | "practice" | "buy_sell" | "chat";
-const TABS: SchoolTab[] = ["curriculum", "homework", "practice", "buy_sell", "chat"];
+type SchoolTab = "curriculum" | "homework" | "tasks" | "practice" | "buy_sell" | "chat";
+const TABS: SchoolTab[] = ["curriculum", "homework", "tasks", "practice", "buy_sell", "chat"];
 const OLD_TABS: Record<string, SchoolTab> = { path: "curriculum", bos: "buy_sell" };
 const RECENT_ANSWERS_SHOWN = 10;
 const noBot = () => {};
@@ -69,6 +69,7 @@ export default function School() {
   const stateQ = useQuery({ queryKey: ["school-state"], queryFn: () => SchoolApi.state(), refetchInterval: 30_000 });
   const pathQ = useQuery({ queryKey: ["school-path"], queryFn: () => SchoolApi.path(), refetchInterval: 60_000 });
   const { data: hw } = useQuery({ queryKey: ["school-hw-list"], queryFn: () => SchoolApi.homeworkList(), refetchInterval: 60_000 });
+  const { data: draw } = useQuery({ queryKey: ["school-draw-list"], queryFn: () => SchoolApi.drawList(), refetchInterval: 60_000 });
   const st = stateQ.data;
   const path = pathQ.data;
 
@@ -195,6 +196,11 @@ export default function School() {
                 [
                   { id: "curriculum", label: "Curriculum", badge: `Lv ${game.level}` },
                   { id: "homework", label: "Homework", badge: String(hwTodo) },
+                  {
+                    id: "tasks",
+                    label: "Do the Task Now",
+                    badge: draw?.levels.length ? `${draw.levels.filter((l) => l.status === "passed").length}/${draw.levels.length}` : undefined,
+                  },
                   { id: "practice", label: "Practice", badge: practiceBadge },
                   { id: "buy_sell", label: "Buy or Sell?" },
                   { id: "chat", label: "SEAN Chat" },
@@ -261,6 +267,9 @@ export default function School() {
                     upToWorld={curWorld}
                     open={(n) => setLocation(`/school/homework/${n}`)}
                   />
+                )}
+                {activeTab === "tasks" && (
+                  <DrawTab levels={draw?.levels ?? null} passPct={draw?.pass_pct ?? 0.7} open={(n) => setLocation(`/school/draw/${n}`)} />
                 )}
                 {activeTab === "practice" && <PracticeTab st={st} path={path} openHw={(n) => setLocation(`/school/homework/${n}`)} />}
                 {activeTab === "buy_sell" && <BuySellTab />}
@@ -667,6 +676,94 @@ function CurriculumTab({
 }
 
 // ── Homework book (the real homework pages do the work) ─────────────────────────────────────────────
+/** "Do the Task Now": the drawing levels (draw on a real gold chart, SEAN scores every mark) */
+function DrawTab({ levels, passPct, open }: { levels: DrawSummary[] | null; passPct: number; open: (n: number) => void }) {
+  if (!levels) {
+    return (
+      <section className="rounded-lg bg-[#131722] border border-white/[0.08] px-6 py-12 text-center text-xs text-muted-foreground">
+        Setting up the drawing board…
+      </section>
+    );
+  }
+  const nextUp = levels.find((l) => l.status === "open");
+  const passed = levels.filter((l) => l.status === "passed").length;
+  return (
+    <div className="space-y-4">
+      <section className="rounded-lg bg-[#131722] border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1 min-w-0">
+          <div className="flex items-center gap-2.5">
+            <span className="text-xs font-semibold uppercase tracking-wider text-foreground">Do the Task Now</span>
+            <span className="font-mono text-xs tabular-nums text-[#F7A600] font-semibold">
+              {passed} / {levels.length} levels
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground leading-relaxed max-w-2xl">
+            Draw on real gold charts with your TradingView tool names: swing highs and lows, HH / HL / LH / LL, buy-side and
+            sell-side liquidity, equal highs and lows, the Asian range. SEAN checks every mark, tells you why, and scores it.
+          </p>
+        </div>
+        {nextUp && (
+          <button
+            type="button"
+            onClick={() => open(nextUp.level)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-foreground text-background hover:bg-foreground/90 text-xs font-semibold transition-colors shrink-0 self-start sm:self-center cursor-pointer"
+          >
+            <PenLine className="h-3.5 w-3.5" />
+            <span>{nextUp.done ? "Continue" : "Start"} drawing level {nextUp.level}</span>
+          </button>
+        )}
+      </section>
+
+      {levels.length === 0 && (
+        <section className="rounded-lg bg-[#131722] border border-white/[0.08] px-6 py-12 text-center text-xs text-muted-foreground">
+          No drawing levels on the server yet.
+        </section>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {levels.map((l) => {
+          const lockedL = l.status === "locked";
+          const avg = Math.round(l.best_avg * 100);
+          return (
+            <button
+              key={l.level}
+              type="button"
+              disabled={lockedL}
+              onClick={() => open(l.level)}
+              className={clsx("dr-levelcard", lockedL && "is-locked", l.status === "passed" && "is-passed")}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">Drawing level {l.level}</span>
+                {lockedL ? (
+                  <Lock className="h-3.5 w-3.5 text-muted-foreground" />
+                ) : l.status === "passed" ? (
+                  <span className="flex gap-0.5">
+                    {[1, 2, 3].map((i) => (
+                      <Star key={i} className={clsx("h-3.5 w-3.5", i <= l.stars ? "text-[#F7A600] fill-[#F7A600]" : "text-white/20")} />
+                    ))}
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#F7A600]/15 text-[#F7A600]">OPEN</span>
+                )}
+              </div>
+              <div className="text-sm font-semibold text-foreground mt-1.5">{l.title}</div>
+              <p className="text-xs text-muted-foreground leading-relaxed mt-1">{l.goal}</p>
+              <div className="dr-levelbar mt-3">
+                <span style={{ width: `${avg}%` }} />
+                <i style={{ left: `${Math.round(passPct * 100)}%` }} />
+              </div>
+              <div className="flex items-center justify-between mt-1.5 text-[11px] font-mono text-muted-foreground">
+                <span>{l.done} / {l.tasks} charts</span>
+                <span>{lockedL ? `pass level ${l.level - 1} first` : `best average ${avg}%`}</span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function HomeworkTab({
   items, done, total, upToWorld, open,
 }: {

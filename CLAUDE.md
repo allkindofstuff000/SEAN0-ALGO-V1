@@ -307,6 +307,24 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
     pool in reach, runner to the next).
   - Homework H131 / H132 live. Both levels are in `open_extra` (now [15-25, 90-92, 131, 132]).
 
+- **v14 "Do the Task Now" drawing levels (2026-12-17).** The owner asked to DRAW on a chart and be scored (swing highs /
+  lows, HH / HL / LH / LL, buy-side / sell-side liquidity; "not mss"). New tab **Do the Task Now** in `School.tsx`
+  (`DrawTab`, localStorage tab id `tasks`) + page `pages/SchoolDraw.tsx` (`/school/draw/:n`: rules, worked example with
+  the key in gold, task chips, board, score + one-line reason per wrong / missed mark, level-complete overlay).
+  - Board `components/school/DrawBoard.tsx`: lightweight-charts candles + SVG overlay; tools named like the owner's
+    TradingView templates (Swing High / Low, HH, HL, LH, LL, Buyside / Sellside Liquidity, EQL HIGH / LOW, Asian High /
+    Low); a tap snaps to the candle's wick (high-side tools = high, low-side = low); tap the mark again to remove;
+    undo / clear / fit, keys 1-9 + Ctrl+Z. Taps come from plain pointer events (the chart's click event drops a fast
+    second click as a double-click). Result colours: green right, amber half, red wrong, gold dashed missed.
+  - Server (`web/school.py`, tables `draw_levels`, `draw_subs`, kv `draw_passed`): keyed `POST /api/school/draw
+    {levels}`, `POST /draw/{n}/delete`; public `GET /draw`, `GET /draw/{n}` (423 until n-1 passed, keys never sent),
+    `POST /draw/{n}/{task}/submit {items:[{type,t,t2?}]}` (prices taken from the bars). Score = (hits + 0.5 x wrong-label
+    hits - 0.5 x wrong marks) / key size; alts = neighbours within K with the same wick. XP 5 + 25 x score on the first
+    try (bonuses kind `draw_task`, lesson 9000+n), level pass = all tasks + 70% best average, bonus 40 + 20 per extra
+    star (`draw_level`). Draw tries count for the day streak; `/reset` wipes them.
+  - Content in SEAN-SCHOOL `course/draw/D01-D04.json` (format `course/DRAW.md`), keys built by `tools/draw_build.py`
+    (`check | png | show | push`); course_build `leak-check` counts them as always-open charts. 4 levels, 19 tasks live.
+
 ## Live Bot page in the Replit design (step 1, 2026-12-14)
 - `pages/LiveBot.tsx` copied from the owner's Replit mock-up with real data only. It shows no $ and no balance (numbers in R).
   - Header: auto trade pill, MT5 bridge and API dots, latency, heartbeat, and **Pause all**. Pause all (owner's choice) turns
