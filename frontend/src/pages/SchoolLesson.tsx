@@ -80,7 +80,7 @@ export default function SchoolLesson() {
   };
 
   const player = path?.player ?? st?.player;
-  const total = path?.total || st?.path?.total || 130;
+  const total = path?.total || st?.path?.total || 132;
   const passed = path?.passed ?? st?.path?.passed ?? player?.lessons_passed ?? 0;
   const pl = L ? path?.stages.flatMap((s) => s.lessons).find((x) => x.lesson === L.lesson) : undefined;
   const hwGate = !!L && L.status !== "passed" && (L.hw_needed?.length ?? 0) > 0;

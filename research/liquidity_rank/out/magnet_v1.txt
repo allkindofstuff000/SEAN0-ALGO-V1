@@ -1,0 +1,85 @@
+Asia: days 2583, either side taken 97.3%, both 36.2%
+London: days 2583, either side taken 97.0%, both 34.7%
+ frame pool     dist_atr    n  hit  base  edge
+   Day high        0-0.5 1579 67.6  69.3  -1.7
+   Day high      0.5-1.0  674 26.1  25.6   0.5
+   Day high      1.0-2.0  256  3.5   7.0  -3.5
+   Day high          all 2528 49.6  50.8  -1.2
+   Day  low        0-0.5 1449 63.9  65.7  -1.8
+   Day  low      0.5-1.0  786 24.2  25.9  -1.7
+   Day  low      1.0-2.0  329  7.0   7.0   0.0
+   Day  low          all 2578 44.3  45.7  -1.4
+  Week high        0-0.5  298 73.2  71.0   2.2
+  Week high      0.5-1.0  132 20.5  27.5  -7.0
+  Week high      1.0-2.0   49 12.2   8.3   3.9
+  Week high          all  485 52.0  52.0   0.0
+  Week  low        0-0.5  260 63.5  67.0  -3.5
+  Week  low      0.5-1.0  180 20.6  26.2  -5.6
+  Week  low      1.0-2.0   63 11.1   7.6   3.5
+  Week  low          all  509 41.3  44.5  -3.2
+ Month high        0-0.5   49 75.5  72.0   3.5
+ Month high      0.5-1.0   42 33.3  33.6  -0.3
+ Month high          all  103 53.4  49.3   4.1
+ Month  low        0-0.5   53 50.9  69.5 -18.6
+ Month  low      0.5-1.0   30 26.7  31.3  -4.6
+ Month  low      1.0-2.0   22  0.0  11.2 -11.2
+ Month  low          all  106 34.0  45.9 -11.9
+  Asia high    0-0.1 rng  668 92.1  92.5  -0.4
+  Asia high 0.1-0.25 rng  874 76.1  77.1  -1.0
+  Asia high 0.25-0.5 rng  721 56.9  54.6   2.3
+  Asia high   0.5-99 rng  315 26.0  27.1  -1.1
+  Asia high          all 2578 68.7  68.7   0.0
+  Asia  low    0-0.1 rng  548 92.9  92.3   0.6
+  Asia  low 0.1-0.25 rng  919 74.9  76.9  -2.0
+  Asia  low 0.25-0.5 rng  748 51.1  54.0  -2.9
+  Asia  low   0.5-99 rng  363 23.7  25.2  -1.5
+  Asia  low          all 2578 64.6  66.2  -1.6
+London high    0-0.1 rng  697 91.0  91.9  -0.9
+London high 0.1-0.25 rng 1003 72.3  74.7  -2.4
+London high 0.25-0.5 rng  660 47.9  49.4  -1.5
+London high   0.5-99 rng  222 23.0  21.5   1.5
+London high          all 2582 66.8  68.3  -1.5
+London  low    0-0.1 rng  521 90.0  91.5  -1.5
+London  low 0.1-0.25 rng 1031 74.0  74.0   0.0
+London  low 0.25-0.5 rng  791 46.4  49.8  -3.4
+London  low   0.5-99 rng  234 30.3  22.2   8.1
+London  low          all 2577 64.8  65.4  -0.6
+
+--- sweep fades WITH the daily trend ---
+              n     p1     p3    e1    e3    e5
+kind                                           
+M15 swing  7398  50.11  25.49 -0.26 -0.24 -0.22
+H1 swing    899  48.72  26.36 -0.24 -0.16 -0.19
+Asia       1005  45.97  25.17 -0.27 -0.18 -0.16
+London     1144  50.96  25.79 -0.14 -0.12 -0.08
+Day         740  47.03  24.73 -0.23 -0.16 -0.12
+Week        125  48.00  18.40 -0.21 -0.43 -0.22
+Month         4  75.00  25.00  0.34 -0.16  0.34
+   session+HTF pools <=2021: n=1540 e3=-0.22 e1=-0.25
+   session+HTF pools >=2022: n=1478 e3=-0.10 e1=-0.17
+
+--- sweep fades AGAINST the daily trend ---
+              n     p1     p3    e1    e3    e5
+kind                                           
+M15 swing  7392  48.07  24.03 -0.30 -0.30 -0.31
+H1 swing    931  46.94  21.80 -0.30 -0.36 -0.41
+Asia        999  48.45  24.22 -0.23 -0.23 -0.22
+London     1166  47.08  21.96 -0.23 -0.28 -0.20
+Day         759  49.41  24.64 -0.21 -0.21 -0.20
+Week        152  42.11  19.74 -0.33 -0.35 -0.26
+Month        59  38.98  20.34 -0.38 -0.35 -0.51
+   session+HTF pools <=2021: n=1570 e3=-0.24 e1=-0.24
+   session+HTF pools >=2022: n=1565 e3=-0.26 e1=-0.23
+
+--- sweep fades flat the daily trend ---
+              n     p1     p3    e1    e3    e5
+kind                                           
+M15 swing  1382  46.60  22.58 -0.34 -0.37 -0.35
+H1 swing    147  48.98  19.05 -0.27 -0.48 -0.47
+Asia        185  49.19  24.86 -0.22 -0.21 -0.09
+London      178  39.89  19.66 -0.36 -0.39 -0.45
+Day         121  53.72  25.62 -0.10 -0.05 -0.17
+Week         26  57.69  23.08  0.04 -0.15  0.05
+Month         6  33.33  16.67 -0.49 -0.49 -1.15
+   session+HTF pools <=2021: n=320 e3=-0.30 e1=-0.26
+   session+HTF pools >=2022: n=196 e3=-0.14 e1=-0.19

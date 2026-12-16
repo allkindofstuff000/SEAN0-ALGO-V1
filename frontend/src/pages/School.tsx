@@ -397,8 +397,8 @@ function CurriculumTab({
     stage.passed === stage.lessons.length
       ? `Module ${stage.stage} complete · ${starsEarned}/${stage.lessons.length * 3} stars. Replay any level for more stars.`
       : stage.stage < last
-        ? `Complete Level ${stage.stage * 10} Capstone (${w?.boss}) to unlock Module ${stage.stage + 1}: ${WORLDS[stage.stage + 1]?.name ?? ""}.`
-        : `Complete Level ${stage.stage * 10} (${w?.boss}) to finish the course.`;
+        ? `Complete Level ${stage.lessons[stage.lessons.length - 1]?.lesson ?? stage.stage * 10} Capstone (${w?.boss}) to unlock Module ${stage.stage + 1}: ${WORLDS[stage.stage + 1]?.name ?? ""}.`
+        : `Complete Level ${stage.lessons[stage.lessons.length - 1]?.lesson ?? stage.stage * 10} to finish the course.`;
 
   return (
     <>

@@ -296,6 +296,17 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   - After editing a teach block: `course_build.py check N`, `push N`, then `voice_build.py all N-N` (lesson_lines.ts reads
     `teach` too).
 
+- **v13 Liquidity Lab (2026-12-17).** The owner asked which buy-side / sell-side liquidity is "useful" (higher vs lower
+  timeframe, Asia / London session highs and lows, premium vs discount) for higher-RR trades. Answered with a 10-year OANDA
+  gold study (`research/liquidity_rank/`, RESULTS.md) and two levels in a new **world 14 "Liquidity Lab"** (`WORLDS[14]`,
+  `LAST_LEVEL` = 132 set by hand in `lib/school.ts`):
+  - **131 "Which liquidity gets taken: big pools vs small pools"**: pools are not magnets, distance in daily ATR decides
+    (under 0.5 ATR about 2 days in 3), big pools give bigger stops and more real breaks, not better reversals.
+  - **132 "Premium, discount and the big-RR target"**: break-even win rate 1/(1+RR) plus costs, 24,818 sweeps sit on the
+    coin-flip line, premium / discount alone no better, trend and NY session help a little, the big-RR plan (TP1 at a
+    pool in reach, runner to the next).
+  - Homework H131 / H132 live. Both levels are in `open_extra` (now [15-25, 90-92, 131, 132]).
+
 ## Live Bot page in the Replit design (step 1, 2026-12-14)
 - `pages/LiveBot.tsx` copied from the owner's Replit mock-up with real data only. It shows no $ and no balance (numbers in R).
   - Header: auto trade pill, MT5 bridge and API dots, latency, heartbeat, and **Pause all**. Pause all (owner's choice) turns

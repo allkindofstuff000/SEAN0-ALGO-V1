@@ -76,7 +76,7 @@ export type SchoolPlayer = {
   today: number;
   lessons_passed?: number;
   stars?: number;
-  /** the course as a level game (1-130): the level you are on */
+  /** the course as a level game (1-132): the level you are on */
   game?: { level: number; total: number; done: boolean };
   homework_done?: number;
   homework_stars?: number;
@@ -385,7 +385,8 @@ export const SchoolApi = {
     apiGet<{ items: ChatItem[]; more: boolean; player: SchoolPlayer }>("/api/school/chat?" + qs({ before, limit })),
 };
 
-/** The stages of the course are the worlds of the game (hue = the world's colour). 11-13 = execution, added 2026-12-13. */
+/** The stages of the course are the worlds of the game (hue = the world's colour). 11-13 = execution, added 2026-12-13.
+ *  14 = Liquidity Lab (2026-12-17): levels 131-132 so far, so the last level is set by hand below. */
 export const WORLDS: Record<number, { name: string; hue: number; boss: string }> = {
   1: { name: "Candle Town", hue: 39, boss: "Risk Keeper" },
   2: { name: "Price Action Valley", hue: 165, boss: "The Fakeout" },
@@ -400,9 +401,10 @@ export const WORLDS: Record<number, { name: string; hue: number; boss: string }>
   11: { name: "Entry Harbor", hue: 300, boss: "The Gatekeeper" },
   12: { name: "Trailstop Canyon", hue: 95, boss: "The Profit Keeper" },
   13: { name: "Trading Floor Arena", hue: 228, boss: "The Full Day" },
+  14: { name: "Liquidity Lab", hue: 322, boss: "The Pool Ranker" },
 };
 export const LAST_WORLD = Math.max(...Object.keys(WORLDS).map(Number));
-export const LAST_LEVEL = LAST_WORLD * 10;
+export const LAST_LEVEL = 132; // world 14 has levels 131-132 so far
 export const worldOf = (lesson: number) => Math.min(LAST_WORLD, Math.max(1, Math.ceil(lesson / 10)));
 
 export const photoUrl = (name: string) => apiUrl(`/api/school/photo/${encodeURIComponent(name)}`);
@@ -425,7 +427,7 @@ export const LINES = {
     "One question a day keeps the stop hunters away.",
   ],
   path: [
-    "130 levels, 13 worlds. Beat a level to unlock the next one.",
+    "132 levels, 14 worlds. Beat a level to unlock the next one.",
     "From Candle Town to the Heatmap Volcano. Today's stop: your next level.",
     "Every pro was once a Candle Rookie. Let's level up.",
     "Tap the glowing level. I'll be right there with you.",

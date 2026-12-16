@@ -1,4 +1,4 @@
-// The course as a game: 13 worlds x 10 levels on a winding road. Passed levels glow gold, the level you are on
+// The course as a game: 14 worlds (10 levels each; world 14 has 2 so far) on a winding road. Passed levels glow gold, the level you are on
 // pulses with the SEAN bot standing on it, locked ones wait in the dark. A new unlock animates: the gold road
 // draws forward, the new node pops and the bot hops over to it.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
