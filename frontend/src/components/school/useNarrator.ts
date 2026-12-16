@@ -12,7 +12,9 @@ export function useNarrator(onLine?: (text: string | null) => void) {
   const cb = useRef(onLine);
   cb.current = onLine;
   const [playing, setPlaying] = useState<string | null>(null);
-  const [mute, setMute] = useState(false);
+  /** why the last line had no sound: "blocked" = the browser stopped the audio, "missing" = no recorded clip and no
+   *  browser voice that plays (SEAN's clip not recorded yet); null = sound is fine */
+  const [mute, setMute] = useState<null | "blocked" | "missing">(null);
 
   const stop = () => {
     run.current++;
@@ -33,7 +35,7 @@ export function useNarrator(onLine?: (text: string | null) => void) {
     const voice = voices.find((v) => v.name === prefs.voice) ?? voices[0] ?? null;
     let i = 0;
     setPlaying(id);
-    setMute(false);
+    setMute(null);
     const next = () => {
       if (my !== run.current) return;
       if (i >= todo.length) {
@@ -49,7 +51,7 @@ export function useNarrator(onLine?: (text: string | null) => void) {
         voice, fallbacks: voices, rate: prefs.rate, pitch: 1,
         onWord: () => {},
         onEnd: () => window.setTimeout(next, 220),
-        onSound: (s) => setMute(s.kind === "silent"),
+        onSound: (s) => setMute(s.kind !== "silent" ? null : s.why === "blocked" ? "blocked" : "missing"),
       });
     };
     next();

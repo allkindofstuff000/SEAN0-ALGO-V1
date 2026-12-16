@@ -244,7 +244,10 @@ export default function SchoolDraw() {
                   >
                     {sound ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />} Sounds {sound ? "on" : "off"}
                   </button>
-                  {voice.mute && <span className="dr-mute">No sound: check this tab is not muted and the volume is up.</span>}
+                  {voice.mute === "blocked" && <span className="dr-mute">The browser stopped the sound: press the button once more.</span>}
+                  {voice.mute === "missing" && (
+                    <span className="dr-mute">SEAN's voice for this line is not recorded yet, and this browser has no voice of its own to read it.</span>
+                  )}
                 </div>
                 {L.intro && <p className="sq-p sq-intro">{L.intro}</p>}
 
