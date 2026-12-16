@@ -381,6 +381,10 @@ export type DrawKeyItem = DrawMark & {
   ok?: DrawType[];
   status?: "hit" | "half" | "missed" | "wrong";
   you?: DrawType;
+  /** half right: what was off (wrong label / one swing of a pair) */
+  note?: string;
+  /** wrong marks: the reason code SEAN says in the narrator voice (lib/drawSay.ts whySay) */
+  code?: string;
 };
 export type DrawPrefill = { type: DrawType | "session"; t: number; t2?: number; price?: number; text?: string };
 export type DrawTask = {

@@ -6,8 +6,8 @@ import { WORLDS, worldOf, type SchoolPlayer } from "@/lib/school";
 
 /** Top of every school page: the bot + its speech bubble, the game level (1-100), the XP rank and the stats. */
 export function SchoolHero({
-  player, mood, line, botSize = 118, totalLessons,
-}: { player?: SchoolPlayer; mood: BotMood; line: ReactNode; botSize?: number; totalLessons?: number }) {
+  player, mood, line, botSize = 118, totalLessons, talking = false,
+}: { player?: SchoolPlayer; mood: BotMood; line: ReactNode; botSize?: number; totalLessons?: number; talking?: boolean }) {
   const xpPct = player ? Math.min(100, Math.round((player.level_xp / Math.max(1, player.level_need)) * 100)) : 0;
   const game = player?.game;
   const total = game?.total || totalLessons || 100;
@@ -37,7 +37,7 @@ export function SchoolHero({
   return (
     <section className="sq-hero" aria-label="SEAN bot and score" style={{ ["--wh" as string]: String(w?.hue ?? 39) }}>
       <div className="sq-botzone">
-        <SeanBot mood={mood} size={botSize} />
+        <SeanBot mood={mood} size={botSize} talking={talking} />
         <div className="sq-bubble" aria-live="polite">
           <span className="sq-bubble-name">SEAN BOT</span>
           {line}

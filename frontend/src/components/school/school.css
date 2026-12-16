@@ -1407,3 +1407,17 @@ a.sq-node:hover { border-color: hsl(var(--primary) / 0.7); transform: translateY
   .dr-pending, .dr-big-star.on { animation: none; }
   .dr-levelcard, .dr-progress-bar span, .dr-levelbar span { transition: none; }
 }
+/* drawing levels: SEAN voice + sounds bar (2026-12-17) */
+.dr-voicebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 4px; }
+.dr-listen {
+  display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  font-size: 13px; font-weight: 700; color: hsl(var(--primary-foreground)); background: hsl(var(--primary));
+  border: 1px solid hsl(var(--primary)); transition: filter .15s, transform .15s;
+}
+.dr-listen:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.dr-listen.is-on { background: transparent; color: hsl(var(--primary)); }
+.dr-listen:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
+.dr-mute { font-size: 12px; color: hsl(var(--destructive)); }
+.dr-task-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.dr-score .sq-speak { margin-left: auto; }
+@media (prefers-reduced-motion: reduce) { .dr-listen { transition: none; } }

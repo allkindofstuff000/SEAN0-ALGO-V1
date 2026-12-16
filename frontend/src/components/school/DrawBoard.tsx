@@ -205,7 +205,7 @@ export function DrawBoard({ chart, tools, marks = [], onChange, prefill = [], an
           : st === "half" && k.you ? `${DRAW_TOOL[k.you].short} → ${DRAW_TOOL[k.type].short}`
             : DRAW_TOOL[st === "hit" && k.you ? k.you : k.type].short;
         out.push({
-          type: k.type, t: k.t, t2: k.t2, label: st === "missed" ? `${lab} (MISSED)` : lab, why: k.why,
+          type: k.type, t: k.t, t2: k.t2, label: st === "missed" ? `${lab} (MISSED)` : lab, why: [k.note, k.why].filter(Boolean).join(" "),
           color: st === "hit" ? OK : st === "half" ? HALF : GOLD, dashed: st === "missed",
         });
       }

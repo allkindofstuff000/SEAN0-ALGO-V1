@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "wouter";
 import {
   ArrowLeft, ArrowRight, Lock, Star, Check, X, RotateCcw, PenLine, Lightbulb, BookOpen, Target, Trophy,
+  Volume2, Square, Bell, BellOff, Mic, MicOff,
 } from "lucide-react";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { SeanBot, type BotMood } from "@/components/school/SeanBot";
@@ -14,7 +15,12 @@ import { SchoolHero } from "@/components/school/SchoolHero";
 import { Confetti } from "@/components/school/QuizRunner";
 import { DrawBoard } from "@/components/school/DrawBoard";
 import "@/components/school/school.css";
+import { useNarrator } from "@/components/school/useNarrator";
 import { SchoolApi, DRAW_TOOL, type DrawMark, type DrawResult, type DrawTask } from "@/lib/school";
+import { SAY, lessonLines, resultLines, sayHint, sayTask } from "@/lib/drawSay";
+import { beep, loadPrefs, savePrefs, sfx, warmSfx } from "@/lib/speech";
+
+const AUTO_KEY = "school-draw-voice"; // "off" = SEAN does not read tasks and results by himself
 
 const draftKey = (id: string) => `school-draw-${id}`;
 const loadDraft = (id: string): DrawMark[] => {
@@ -49,6 +55,11 @@ export default function SchoolDraw() {
   const [award, setAward] = useState<DrawResult["passed_now"]>(null);
   const taskRef = useRef<HTMLDivElement>(null);
   const started = useRef(false);
+  // voice + sounds: SEAN reads in the narrator voice; the bubble shows the line he is saying
+  const [saying, setSaying] = useState<string | null>(null);
+  const voice = useNarrator(setSaying);
+  const [sound, setSound] = useState(() => loadPrefs().sfx);
+  const [auto, setAuto] = useState(() => localStorage.getItem(AUTO_KEY) !== "off");
 
   const tasks = L?.tasks ?? [];
   const task: DrawTask | undefined = tasks[step];
@@ -58,7 +69,9 @@ export default function SchoolDraw() {
     setResults({});
     setErr("");
     setAward(null);
+    voice.stop();
     document.querySelector("main")?.scrollTo({ top: 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [n]);
   // open on the first task not tried yet; load the saved drafts
   useEffect(() => {
@@ -78,6 +91,7 @@ export default function SchoolDraw() {
   const res = task ? results[task.id] : undefined;
   const setCur = (m: DrawMark[]) => {
     if (!task) return;
+    if (sound && m.length !== cur.length) beep(m.length > cur.length ? "pop" : "blip", 0.035);
     setMarks((x) => ({ ...x, [task.id]: m }));
     localStorage.setItem(draftKey(task.id), JSON.stringify(m));
     setErr("");
@@ -91,6 +105,7 @@ export default function SchoolDraw() {
     }
     setBusy(true);
     setErr("");
+    if (sound) warmSfx();
     try {
       const r = await SchoolApi.drawSubmit(n, task.id, cur);
       setResults((x) => ({ ...x, [task.id]: r }));
@@ -103,6 +118,11 @@ export default function SchoolDraw() {
               : `${p}%. Go back to the rule and my example, then try again. Everyone starts here.`,
       );
       if (r.passed_now) setAward(r.passed_now);
+      if (sound) sfx(r.passed_now ? "win" : p >= 90 ? "combo" : p >= 70 ? "right" : "wrong");
+      if (auto) {
+        const lines = resultLines(p, r.wrong, r.items, task.k);
+        voice.play("result", r.passed_now ? [SAY.passed, ...lines] : lines);
+      }
       qc.invalidateQueries({ queryKey: ["school-draw", n] });
       qc.invalidateQueries({ queryKey: ["school-draw-list"] });
       qc.invalidateQueries({ queryKey: ["school-state"] });
@@ -127,6 +147,9 @@ export default function SchoolDraw() {
   };
   const go = (i: number) => {
     setStep(i);
+    const t = tasks[i];
+    if (auto && t) voice.play("task", [sayTask(t, i)]);
+    else voice.stop();
     setTimeout(() => taskRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
   };
 
@@ -143,7 +166,7 @@ export default function SchoolDraw() {
   return (
     <PageLayout>
       <div className="sq-page sq-page-lesson">
-        <SchoolHero player={st?.player} mood={mood} line={line} botSize={96} totalLessons={st?.path?.total || undefined} />
+        <SchoolHero player={st?.player} mood={saying ? "happy" : mood} line={saying ?? line} talking={!!saying} botSize={96} totalLessons={st?.path?.total || undefined} />
 
         <div className="sq-main">
           <div className="sq-controls">
@@ -182,6 +205,47 @@ export default function SchoolDraw() {
                 </div>
                 <h1 className="sq-lesson-title">{L.title}</h1>
                 <p className="sq-goal">{L.goal}</p>
+                <div className="dr-voicebar">
+                  <button
+                    type="button"
+                    className={`dr-listen${voice.playing === "lesson" ? " is-on" : ""}`}
+                    onClick={() => {
+                      if (voice.playing === "lesson") return voice.stop();
+                      if (sound) beep("boot");
+                      voice.play("lesson", lessonLines(L));
+                    }}
+                  >
+                    {voice.playing === "lesson" ? <Square className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                    {voice.playing === "lesson" ? "Stop SEAN" : "Listen with SEAN"}
+                  </button>
+                  <button
+                    type="button"
+                    className={`sq-chip${auto ? " is-on" : ""}`}
+                    title="SEAN reads each task when you open it and your result after you check"
+                    onClick={() => {
+                      const on = !auto;
+                      setAuto(on);
+                      localStorage.setItem(AUTO_KEY, on ? "on" : "off");
+                      if (!on) voice.stop();
+                    }}
+                  >
+                    {auto ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />} SEAN voice {auto ? "on" : "off"}
+                  </button>
+                  <button
+                    type="button"
+                    className={`sq-chip${sound ? " is-on" : ""}`}
+                    title="Robot beeps when you draw, sounds for your score"
+                    onClick={() => {
+                      const on = !sound;
+                      setSound(on);
+                      savePrefs({ ...loadPrefs(), sfx: on });
+                      if (on) sfx("right");
+                    }}
+                  >
+                    {sound ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />} Sounds {sound ? "on" : "off"}
+                  </button>
+                  {voice.mute && <span className="dr-mute">No sound: check this tab is not muted and the volume is up.</span>}
+                </div>
                 {L.intro && <p className="sq-p sq-intro">{L.intro}</p>}
 
                 <details className="dr-learn" open={!(sum?.done)}>
@@ -238,11 +302,23 @@ export default function SchoolDraw() {
                       <span className="sq-pill">SEAN's answer has {task.key_n} mark{task.key_n === 1 ? "" : "s"}</span>
                       {task.tries ? <span className="sq-pill">tried {task.tries}x · first {pct(task.first)} · best {pct(task.best)}</span> : null}
                     </div>
-                    <h2 className="dr-task-title">Task {step + 1}: {task.title}</h2>
+                    <div className="dr-task-head">
+                      <h2 className="dr-task-title">Task {step + 1}: {task.title}</h2>
+                      <button
+                        type="button"
+                        className={`sq-speak${voice.playing === "task" ? " is-on" : ""}`}
+                        onClick={() => voice.playing === "task" ? voice.stop() : voice.play("task", [sayTask(task, step), ...(hint && task.tip ? [sayHint(task.tip)] : [])])}
+                      >
+                        {voice.playing === "task" ? <Square className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                        <span>{voice.playing === "task" ? "Stop" : "Listen"}</span>
+                      </button>
+                    </div>
                     <p className="sq-p">{task.ask}</p>
                     {task.tip && (
                       <div className="sq-hint">
-                        {hint ? <><Lightbulb className="sq-inline-ic" /> {task.tip}</> : <button type="button" onClick={() => setHint(true)}>Need a hint?</button>}
+                        {hint ? <><Lightbulb className="sq-inline-ic" /> {task.tip}</> : (
+                          <button type="button" onClick={() => { setHint(true); if (auto) voice.play("task", [sayHint(task.tip)]); }}>Need a hint?</button>
+                        )}
                       </div>
                     )}
 
@@ -274,6 +350,14 @@ export default function SchoolDraw() {
                           <b>{res.pct}%</b>
                           <span>{res.earned} of {res.total} points{res.wrong.length ? ` − ${res.wrong.length * 0.5} for ${res.wrong.length} wrong mark${res.wrong.length === 1 ? "" : "s"}` : ""}</span>
                           <span>{res.first_try ? `+${res.xp} XP (first try)` : `practice try · best ${pct(res.best)}`}</span>
+                          <button
+                            type="button"
+                            className={`sq-speak${voice.playing === "result" ? " is-on" : ""}`}
+                            onClick={() => voice.playing === "result" ? voice.stop() : voice.play("result", resultLines(res.pct, res.wrong, res.items, task.k))}
+                          >
+                            {voice.playing === "result" ? <Square className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                            <span>{voice.playing === "result" ? "Stop" : "Listen"}</span>
+                          </button>
                         </div>
                         {(missed.length > 0 || res.wrong.length > 0) ? (
                           <ul className="dr-why">
@@ -283,7 +367,7 @@ export default function SchoolDraw() {
                             {missed.map((k, i) => (
                               <li key={`m${i}`} className={k.status === "half" ? "is-half" : "is-miss"}>
                                 {k.status === "half" ? <Check className="sq-inline-ic" /> : <Target className="sq-inline-ic" />}{" "}
-                                <b>{k.status === "half" ? "Half right" : "Missed"}: {DRAW_TOOL[k.type].name}</b> at {k.price.toFixed(2)}{k.why ? `. ${k.why}` : ""}
+                                <b>{k.status === "half" ? "Half right" : "Missed"}: {DRAW_TOOL[k.type].name}</b> at {k.price.toFixed(2)}.{k.note ? ` ${k.note}` : ""}{k.why ? ` ${k.why}` : ""}
                               </li>
                             ))}
                           </ul>

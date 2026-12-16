@@ -324,6 +324,12 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
     star (`draw_level`). Draw tries count for the day streak; `/reset` wipes them.
   - Content in SEAN-SCHOOL `course/draw/D01-D04.json` (format `course/DRAW.md`), keys built by `tools/draw_build.py`
     (`check | png | show | push`); course_build `leak-check` counts them as always-open charts. 4 levels, 19 tasks live.
+  - Voice + sounds (owner asked the same day): "Listen with SEAN" reads the level (rules, board, mistakes, example),
+    a Listen button on each task and result, "SEAN voice on/off" (localStorage `school-draw-voice`) auto-reads a task
+    when opened and the result after a check, "Sounds on/off" (pref `sfx`) = robot beeps per mark + right / wrong /
+    combo / win jingles. Every spoken sentence is fixed text from `lib/drawSay.ts` (wrong marks: server `code` ->
+    `whySay`; half: server `note`), so `voice_build.py quiz` records them (quiz_lines.ts calls `allDrawTexts` on the
+    draw_levels read from school.db). Hook `components/school/useNarrator.ts`; SchoolHero has a `talking` prop.
 
 ## Live Bot page in the Replit design (step 1, 2026-12-14)
 - `pages/LiveBot.tsx` copied from the owner's Replit mock-up with real data only. It shows no $ and no balance (numbers in R).

@@ -1667,8 +1667,9 @@ def _bd_hm(t: int) -> str:
     return dt.datetime.fromtimestamp(t, BD).strftime("%d %b %H:%M")
 
 
-def _draw_reason(task: dict[str, Any], u: dict[str, Any]) -> str:
-    """Why a mark that matches nothing in the key is wrong, in one short line (course rules)."""
+def _draw_reason(task: dict[str, Any], u: dict[str, Any]) -> tuple[str, str]:
+    """Why a mark that matches nothing in the key is wrong: (one short line with the numbers, code). The code lets the
+    dashboard say a fixed, pre-recorded sentence in the narrator voice (frontend lib/drawSay.ts WHY_SAY)."""
     bars = task["chart"]["bars"]
     idx = {b[0]: i for i, b in enumerate(bars)}
     k, typ = task.get("k", 3), u["type"]
@@ -1676,30 +1677,30 @@ def _draw_reason(task: dict[str, Any], u: dict[str, Any]) -> str:
     price = lambda i: bars[i][2] if hi else bars[i][3]  # noqa: E731
     word = "high" if hi else "low"
 
-    def not_swing(i: int) -> str | None:
+    def not_swing(i: int) -> tuple[str, str] | None:
         if i < k:
-            return f"The first {k} candles can't be a swing: there are not {k} candles before it to compare."
+            return f"The first {k} candles can't be a swing: there are not {k} candles before it to compare.", "first"
         if i > len(bars) - 1 - k:
-            return f"Not confirmed yet: a swing needs {k} closed candles after it."
+            return f"Not confirmed yet: a swing needs {k} closed candles after it.", "unconfirmed"
         for j in range(i - k, i):
             if (price(j) >= price(i)) if hi else (price(j) <= price(i)):
-                return f"Not a swing {word}: the candle at {_bd_hm(bars[j][0])} before it reaches {price(j):.2f}."
+                return f"Not a swing {word}: the candle at {_bd_hm(bars[j][0])} before it reaches {price(j):.2f}.", "left"
         for j in range(i + 1, i + k + 1):
             if (price(j) > price(i)) if hi else (price(j) < price(i)):
-                return f"Not a swing {word}: the candle at {_bd_hm(bars[j][0])} after it goes to {price(j):.2f}."
+                return f"Not a swing {word}: the candle at {_bd_hm(bars[j][0])} after it goes to {price(j):.2f}.", "right"
         return None
 
     i = idx.get(u["t"])
     if i is None:
-        return "Not on this chart."
+        return "Not on this chart.", "default"
     if typ in ("asia_high", "asia_low"):
         best = next((x for x in task["key"] if x["type"] == typ), None)
-        return (f"The {_DRAW_NAME[typ]} is the {'highest' if hi else 'lowest'} wick from 05:00 to 13:00 BD: "
-                f"{best['price']:.2f} at {_bd_hm(best['t'])}.") if best else "No Asian session on this chart."
+        return ((f"The {_DRAW_NAME[typ]} is the {'highest' if hi else 'lowest'} wick from 05:00 to 13:00 BD: "
+                 f"{best['price']:.2f} at {_bd_hm(best['t'])}.") if best else "No Asian session on this chart."), "asia"
     if typ in ("eqh", "eql"):
         j = idx.get(u.get("t2") or -1)
         if j is None:
-            return "An equal pair needs two swing points."
+            return "An equal pair needs two swing points.", "eq_need"
         for x in (i, j):
             r = not_swing(x)
             if r:
@@ -1707,18 +1708,19 @@ def _draw_reason(task: dict[str, Any], u: dict[str, Any]) -> str:
         gap = abs(price(i) - price(j))
         lim = task.get("eq_atr", 0.1) * (task.get("atr") or 0)
         if gap > lim:
-            return f"The two wicks are ${gap:.2f} apart; equal means within 0.1 ATR (${lim:.2f} here)."
-        return "Not an untaken pair of swings in a row with nothing beyond in between."
+            return f"The two wicks are ${gap:.2f} apart; equal means within 0.1 ATR (${lim:.2f} here).", "eq_gap"
+        return "Not an untaken pair of swings in a row with nothing beyond in between.", "eq_other"
     r = not_swing(i)
     if r:
         return r
     if typ in ("bsl", "ssl"):
         for j in range(i + 1, len(bars)):
             if (bars[j][2] > price(i)) if hi else (bars[j][3] < price(i)):
-                return f"Already taken: the candle at {_bd_hm(bars[j][0])} traded {'above' if hi else 'below'} {price(i):.2f}."
+                return (f"Already taken: the candle at {_bd_hm(bars[j][0])} traded {'above' if hi else 'below'} "
+                        f"{price(i):.2f}."), "taken"
     if typ not in task["tools"]:
-        return f"This task does not ask for {_DRAW_NAME[typ]}."
-    return "Not in the answer key for this task."
+        return f"This task does not ask for {_DRAW_NAME[typ]}.", "not_asked"
+    return "Not in the answer key for this task.", "default"
 
 
 def _draw_score(task: dict[str, Any], raw: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1772,16 +1774,17 @@ def _draw_score(task: dict[str, Any], raw: list[dict[str, Any]]) -> dict[str, An
             row["status"] = "hit" if best[1] == 1.0 else "half"
             row["you"] = user[best[0]]["type"]
             if best[1] < 1.0 and g in ("eqh", "eql"):
-                row["why"] = ("One swing of your pair is right, the other is not. " + row.get("why", ""))[:300]
+                row["note"] = "One swing of your pair is right, the other is not."
             elif best[1] < 1.0:
-                row["why"] = (f"Right place, but you used {_DRAW_NAME[user[best[0]]['type']]}. " + row.get("why", ""))[:300]
+                row["note"] = f"Right place, but you used {_DRAW_NAME[user[best[0]]['type']]}."
         else:
             row["status"] = "missed"
         items.append(row)
     wrong = []
     for ui, u in enumerate(user):
         if ui not in used:
-            wrong.append({**u, "status": "wrong", "why": _draw_reason(task, u)})
+            why, code = _draw_reason(task, u)
+            wrong.append({**u, "status": "wrong", "why": why, "code": code})
     total = len(task["key"])
     score = max(0.0, earned - 0.5 * len(wrong)) / total if total else 0.0
     return {"score": round(min(1.0, score), 3), "earned": earned, "total": total, "items": items, "wrong": wrong,
