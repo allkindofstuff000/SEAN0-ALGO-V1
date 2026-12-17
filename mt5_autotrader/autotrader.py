@@ -37,7 +37,7 @@ import bybit_broker as BB
 HERE = Path(__file__).resolve().parent
 CFG = json.loads((HERE / "autotrader.local.json").read_text(encoding="utf-8"))
 STATE_PATH = HERE / "state.json"
-VERSION = "2.38"
+VERSION = "2.39"
 UTC = dt.timezone.utc
 SYMS = CFG["symbols"]
 
@@ -252,12 +252,25 @@ _admin_cache = {}
 
 
 def is_admin(user_id):
+    """True / False from Telegram, or None when Telegram could not be reached.
+    Only a real answer is cached (a network blip used to lock admins out for 5 minutes)."""
     hit = _admin_cache.get(user_id)
     if hit and time.time() - hit[1] < 300:
         return hit[0]
-    ok = (tg("getChatMember", chat_id=CHAT, user_id=user_id).get("result") or {}).get("status") in ("creator", "administrator")
-    _admin_cache[user_id] = (ok, time.time())
-    return ok
+    for attempt in range(2):
+        r = tg("getChatMember", chat_id=CHAT, user_id=user_id)
+        if r.get("ok"):
+            ok = (r.get("result") or {}).get("status") in ("creator", "administrator")
+            _admin_cache[user_id] = (ok, time.time())
+            return ok
+        if attempt == 0:
+            time.sleep(1.5)
+    if hit and time.time() - hit[1] < 6 * 3600:
+        return hit[0]   # Telegram unreachable: keep the last real answer for a while
+    return None
+
+
+NO_CHECK = "Could not reach Telegram to check you are an admin. Tap again in a few seconds."
 
 
 # ── MetaTrader 5 ─────────────────────────────────────────────────────────────
@@ -727,8 +740,10 @@ def handle_updates(st, cfgs):
             if str(((cq.get("message") or {}).get("chat") or {}).get("id")) != CHAT:
                 continue
             user = cq["from"]
-            if not is_admin(user["id"]):
-                tg("answerCallbackQuery", callback_query_id=cq["id"], text="Only group admins can use these buttons.", show_alert=True)
+            adm = is_admin(user["id"])
+            if not adm:
+                tg("answerCallbackQuery", callback_query_id=cq["id"], show_alert=True,
+                   text=NO_CHECK if adm is None else "Only group admins can use these buttons.")
                 continue
             kind, arg = ((cq.get("data") or "|").split("|", 1) + [""])[:2]
             name = user.get("first_name") or "admin"
@@ -811,8 +826,9 @@ def handle_updates(st, cfgs):
             asked = (st.get("ask") or {}).get(str(((msg.get("reply_to_message") or {}).get("message_id"))))
             if asked:
                 uid = (msg.get("from") or {}).get("id")
-                if not is_admin(uid):
-                    tg_say("Only group admins can place orders.", reply_to=msg["message_id"])
+                adm = is_admin(uid)
+                if not adm:
+                    tg_say(NO_CHECK if adm is None else "Only group admins can place orders.", reply_to=msg["message_id"])
                     continue
                 pend = st.get("pending", {}).get(asked["sid"])
                 if not pend:
@@ -844,8 +860,9 @@ def handle_updates(st, cfgs):
                            + chr(10) + chr(10) + "Change: <code>/risk 10</code> (all) or <code>/risk btc 10</code>, "
                            "<code>/risk vwap 15</code>, <code>/risk ny 20</code>", reply_to=msg["message_id"])
                     continue
-                if not is_admin((msg.get("from") or {}).get("id")):
-                    tg_say("Only group admins can change the risk.", reply_to=msg["message_id"])
+                adm = is_admin((msg.get("from") or {}).get("id"))
+                if not adm:
+                    tg_say(NO_CHECK if adm is None else "Only group admins can change the risk.", reply_to=msg["message_id"])
                     continue
                 try:
                     amount = float(parts[-1].replace("$", ""))
@@ -873,8 +890,9 @@ def handle_updates(st, cfgs):
                 text, kb = panel(cfgs)
                 tg_say(text, reply_markup=kb, reply_to=msg["message_id"])
             elif cmd == "/autotrade_off":
-                if not is_admin((msg.get("from") or {}).get("id")):
-                    tg_say("Only group admins can switch auto trading.", reply_to=msg["message_id"])
+                adm = is_admin((msg.get("from") or {}).get("id"))
+                if not adm:
+                    tg_say(NO_CHECK if adm is None else "Only group admins can switch auto trading.", reply_to=msg["message_id"])
                     continue
                 for tag in AUTO_LABELS:
                     try:
