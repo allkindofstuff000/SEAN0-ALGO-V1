@@ -19,6 +19,18 @@ version behind the Gold SMC alerts loses over 10 years. Treat a plan as a struct
 1. Daily / H4: the big range. Its high and low are the outside pools (old day highs and lows, equal highs and lows).
 2. H1: trend by EMA50 vs EMA200, and where the H1 EMA200 sits (often a level).
 3. M15 / M5: structure (higher highs and higher lows or the opposite), the last break, the last strong move.
+4. **Structure line (always, since 18 Dec 2026):** label the swings on Daily / H4 / H1 / M5 with the SEAN SCHOOL rule
+   (swing = wick beyond the 3 candles each side; SH / SL first, then HH / LH and HL / LL vs the last swing on that
+   side; within 0.1 ATR = equal). Dump GC1! bars with `node tools/gold_plans/dump_gc_bars.js <SEAN 7 page id> <out.json>`,
+   then `python tools/gold_plans/structure.py <out.json>`: it prints the labels, the read (UP / DOWN / SQUEEZE /
+   WIDENING), the last swing high / low (broken or not) and any forming swing (not confirmed yet).
+   - Direction comes from H4 / H1. M5 structure flips all day: use it only for the trigger.
+   - Write it in the market read as a **Structure** section: rows H4, H1, M5 (Daily optional), **Bias** (which plan is
+     with the structure, which is against it) and one **Kills X** row per plan = the swing whose 15m close-through
+     ends that plan.
+   - Structure is a map and a filter, not an edge: 10 years of gold sweeps with the H1 trend still lose a little
+     (research/liquidity_rank/RESULTS.md, -0.16R with vs -0.36R against). It sets direction, SL and TP; the entry
+     model and the order-flow checks still decide the trade.
 
 ## 3. Liquidity map (always, before any idea)
 
@@ -73,6 +85,9 @@ More boxes ticked = higher grade. Against the H1 trend = B- at best.
 Wait for · Entry · SL (why) · TP (TP1 · TP2 · TP3, R, half off at TP1) · MT5 (minus the gap) · Cancel ·
 Orders (walls, stacked vs pulled) · CVD check · Bubbles · Pros · Cons
 
+The market read page always carries the Structure section (step 2.4) next to the liquidity map; the plan rows
+above stay as they are.
+
 Usually: one buy, one or two sells (or the other way), and two of them are "one or the other"
 (for example: buy the gap if it holds, sell the break if it fails).
 
@@ -97,6 +112,7 @@ Case 16 Dec (Dhaka time):
 ## 10. Building the Word doc
 
 1. Write the plans as JSON (copy `example_plans.json`; real plans go in `reports/gold_plans/`, which is not in git).
+   Fill the Structure section from `structure.py` (the builder warns if it or a Kills row is missing).
 2. `node tools/gold_plans/make_plan_doc.js reports/gold_plans/<name>.json`
    (warns if a plan misses one of the standard rows).
 3. `.venv-mt5/Scripts/python.exe tools/gold_plans/check_pages.py reports/gold_plans/<name>.docx`

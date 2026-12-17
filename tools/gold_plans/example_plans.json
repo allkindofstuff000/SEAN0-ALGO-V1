@@ -3,6 +3,43 @@
  "intro": "Read at HH:MM UTC (HH:MM Dhaka), <day date>. GC <price> (MT5 about <price>). MT5 is about <gap> lower (checked live). <status of plans>",
  "sections": [
   {
+   "heading": "Structure (swings, school 3-candle rule)",
+   "items": [
+    [
+     "Daily:",
+     "<last labels, e.g. LH 3881.2 (9 Dec) / LL 3425.2 (25 Nov) = DOWN> (optional row)"
+    ],
+    [
+     "H4:",
+     "<labels from structure.py + read (UP / DOWN / SQUEEZE / WIDENING) + the 4h close that would flip it>"
+    ],
+    [
+     "H1:",
+     "<labels + read; forming swing if any (not confirmed until 3 closed candles after it)>"
+    ],
+    [
+     "M5:",
+     "<labels + the last break (which swing closed through) = the trigger side right now>"
+    ],
+    [
+     "Bias:",
+     "<one line: which side the structure favours, which plan is with it and which is against it (grade)>"
+    ],
+    [
+     "Kills A:",
+     "<the swing whose close-through kills plan A (15m close), and what it means>"
+    ],
+    [
+     "Kills B:",
+     "<same for plan B>"
+    ],
+    [
+     "Kills C:",
+     "<same for plan C>"
+    ]
+   ]
+  },
+  {
    "heading": "CVD in plain words",
    "items": [
     [

@@ -7,6 +7,8 @@
 //     "footer": "..." }
 // Every plan should carry the standard rows in this order (a warning is printed if one is missing):
 //   Wait for, Entry, SL, TP, MT5, Cancel, Orders, CVD check, Bubbles, Pros, Cons
+// The market read must have a section whose heading starts with "Structure" (swing labels from
+// tools/gold_plans/structure.py) with rows H4, H1, M5, Bias and one "Kills X:" row per plan (X = the plan letter).
 const fs = require("fs");
 const path = require("path");
 const { Document, Packer, Paragraph, TextRun, Footer, AlignmentType, PageBreak, LevelFormat } = require("docx");
@@ -34,6 +36,18 @@ const item = (it) => (typeof it === "string" ? p(it) : b(it[0], it[1]));
 const page1 = [title(spec.title || "Gold plans")];
 if (spec.intro) page1.push(p(spec.intro));
 for (const s of spec.sections || []) { if (s.heading) page1.push(h(s.heading)); for (const it of s.items || []) page1.push(item(it)); }
+
+const structure = (spec.sections || []).find((s) => /^structure/i.test(s.heading || ""));
+if (!structure) console.warn('warning: no "Structure" section in the market read (run tools/gold_plans/structure.py)');
+else {
+  const sl = (structure.items || []).map((it) => (Array.isArray(it) ? String(it[0] || "").toLowerCase() : ""));
+  const need = ["H4", "H1", "M5", "Bias"].concat((spec.plans || []).map((pl) => {
+    const m = /^PLAN\s+([A-Z])/i.exec(pl.title || "");
+    return m ? `Kills ${m[1].toUpperCase()}` : null;
+  }).filter(Boolean));
+  const miss = need.filter((n) => !sl.some((l) => l.startsWith(n.toLowerCase())));
+  if (miss.length) console.warn(`warning: the Structure section has no row for: ${miss.join(", ")}`);
+}
 
 const planPages = [];
 for (const pl of spec.plans || []) {
