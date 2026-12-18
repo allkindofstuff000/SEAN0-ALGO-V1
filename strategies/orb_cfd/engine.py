@@ -98,8 +98,10 @@ def _hdr() -> dict[str, str]:
     return {"Authorization": f"Bearer {key}", "Accept-Datetime-Format": "RFC3339"}
 
 
-def fetch_recent_m5(instrument: str, count: int = 300) -> pd.DataFrame:
-    """The newest `count` M5 candles (complete only), mid + bid/ask. Live bot + resolver feed."""
+def fetch_recent_m5(instrument: str, count: int = 300, include_forming: bool = False) -> pd.DataFrame:
+    """The newest `count` M5 candles, mid + bid/ask. Live bot + resolver feed.
+    Complete candles only, unless include_forming (the resolver: a TP / SL touch inside the
+    still-forming candle is real and is scored at once instead of after the candle closes)."""
     # OANDA practice answers 504 / drops the connection in bad spells (about half the calls on 11 Dec
     # 13:00-13:20 UTC). One fetch per 30 s poll meant a whole bad 5-min spell after the breakout bar could
     # mark the day "missed". Two quick retries on 5xx / connection errors.
@@ -118,7 +120,7 @@ def fetch_recent_m5(instrument: str, count: int = 300) -> pd.DataFrame:
             time.sleep(2)
     rows = []
     for c in r.json().get("candles", []):
-        if not c.get("complete"):
+        if not c.get("complete") and not include_forming:
             continue
         m, b, a = c["mid"], c["bid"], c["ask"]
         rows.append({"timestamp": c["time"], "open": float(m["o"]), "high": float(m["h"]), "low": float(m["l"]),

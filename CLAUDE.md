@@ -467,6 +467,12 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   exit time in Dhaka, strategy 30-day record and today's tally) to the Telegram group via `post_results()`. Driven by
   the Mongo flag `result_tg_sent_at` (retries `result_tg_tries` up to 15); results marked before `RESULT_TG_SINCE`
   (env, default 2026-12-04T10:30Z) are never posted.
+- **Instant results (2026-12-18, owner: "update it on telegram instantly, no delays"):** the resolver checks every
+  5 s (`FAST_SECS`) on M5 candles that INCLUDE the forming one (gold / NAS / oil `fetch_recent_m5(...,
+  include_forming=True)`, crypto `closed_only=False`), window = bars back to the oldest open signal, and posts in the
+  same cycle. Before: 2-min poll on closed candles = up to ~7 min late. A TP reached before the SL inside one candle is
+  now a WIN (stop-first only when both are already touched). A limit idea's "target first" cancel waits for the candle
+  close (backtest = fill first). Health check / legacy queue stay on the 2-min `POLL_SECS`.
 - **Telegram:** `make_bot()` gives 20 s timeouts; the resolver's daily check is latched only after a
   successful send, retries every 30 min, and runs at 00:10 UTC.
 - **Deploy gotchas (Windows host):** Python `write_text` produces CRLF — normalize with

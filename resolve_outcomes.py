@@ -1,17 +1,20 @@
 """
 Signal outcome resolver.
 
-Every ~2 minutes, scans open live signals (outcome is null) and checks the
-subsequent XAUUSD M5 price action: whichever level price touched first — the
-take-profit or the stop-loss — decides WIN or LOSS. Updates the Mongo record
-(outcome, exit_price, note) so the dashboard's Signal History shows whether
-each fired signal was profitable.
+Every 5 seconds, scans open live signals (outcome is null) and checks the
+subsequent M5 price action of their own feed, the still-forming candle included:
+whichever level price touched first — the take-profit or the stop-loss — decides
+WIN or LOSS. Updates the Mongo record (outcome, exit_price, note) and posts the
+result to Telegram in the same cycle, so the dashboard and the group see it within
+seconds of the touch.
 
 Rules (match the strategies' fill convention):
   • SELL: SL hit when a later bar's HIGH >= stop_loss; TP when LOW <= take_profit
   • BUY:  SL hit when a later bar's LOW  <= stop_loss; TP when HIGH >= take_profit
   • If one bar spans BOTH levels, count it a LOSS (stop-first — conservative,
-    same honest assumption the backtester makes without tick data).
+    same honest assumption the backtester makes without tick data). Live, the
+    forming candle is read every 5 s, so a TP reached before the SL in the same
+    5 minutes is now a WIN (what really happened first).
   • A signal that hasn't hit either level yet stays OPEN and is retried next run.
   • After MAX_SIGNAL_AGE_H *market* hours with no touch it is closed as EXPIRED
     (terminal; the dashboard excludes it from win/loss) — never left null.
@@ -23,6 +26,7 @@ import logging
 import os
 import re
 import signal as _signal
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -78,7 +82,12 @@ except Exception:
     TelegramNotifier = None  # type: ignore
 
 ROOT = Path(__file__).resolve().parent
-POLL_SECS = 120          # re-check open signals every 2 min
+FAST_SECS = 5            # open signals re-checked every 5 s against M5 candles that INCLUDE the forming one,
+                         # and results posted to Telegram in the same cycle (2026-12-18, owner: "update it
+                         # instantly, no delays"). It was a 2-min poll on CLOSED candles only = a TP / SL touch
+                         # reached Telegram up to ~7 min late.
+POLL_SECS = 120          # slow chores (health check, legacy queue) every 2 min
+FETCH_WARN_SECS = 60     # a failing feed is logged at most once a minute (the fast loop would spam)
 MAX_SIGNAL_AGE_H = 48    # MARKET hours (gold skips the 21-22 UTC break + weekend;
                          # crypto = wall-clock). Was calendar hours: a Friday-evening
                          # gold signal "aged out" over the weekend and was abandoned
@@ -494,6 +503,7 @@ def _limit_state(sig: dict, df: pd.DataFrame) -> "tuple[str, pd.Timestamp | None
         return "unknown", None
     ref, inclusive = er
     valid_until = _utc(sig.get("order_valid_until_utc"))
+    forming = _forming_ts(df)
     fut = df[df["timestamp"] >= ref] if inclusive else df[df["timestamp"] > ref]
     for _, bar in fut.iterrows():
         ts = pd.Timestamp(bar["timestamp"])
@@ -505,13 +515,23 @@ def _limit_state(sig: dict, df: pd.DataFrame) -> "tuple[str, pd.Timestamp | None
             if hi >= entry:
                 return "filled", ts
             if lo <= tp:
-                return "cancelled", ts
+                # the backtest fills first when one bar reaches both: decide a cancel only on a CLOSED bar
+                return ("pending", None) if ts == forming else ("cancelled", ts)
         else:
             if lo <= entry:
                 return "filled", ts
             if hi >= tp:
-                return "cancelled", ts
+                return ("pending", None) if ts == forming else ("cancelled", ts)
     return "pending", None
+
+
+def _forming_ts(df: pd.DataFrame) -> "pd.Timestamp | None":
+    """Open time of the still-forming M5 candle in `df` (the feeds include it), else None."""
+    if df.empty:
+        return None
+    last = pd.Timestamp(df["timestamp"].iloc[-1])
+    last = last.tz_localize("UTC") if last.tzinfo is None else last
+    return last if last + pd.Timedelta(minutes=5) > pd.Timestamp.now(tz="UTC") else None
 
 
 def _resolve_one(sig: dict, df: pd.DataFrame) -> tuple[str, float, str] | None:
@@ -638,7 +658,8 @@ def _resolve_batch(open_sigs: list[dict], df: "pd.DataFrame", label: str) -> int
                 s.get("direction"), s.get("symbol"), float(s.get("entry_price", 0)),
                 outcome, note,
             )
-    LOG.info("[%s] resolved %d/%d open signals", label, resolved, len(open_sigs))
+    if resolved:  # the 5-s loop would print "0/N" all day
+        LOG.info("[%s] resolved %d/%d open signals", label, resolved, len(open_sigs))
     return resolved
 
 
@@ -691,25 +712,51 @@ def _classify(s: dict, now: "pd.Timestamp") -> "tuple[str, float] | None":
     return ("open" if age <= MAX_SIGNAL_AGE_H else "expired"), age
 
 
-def _fetch_xau(fetcher: DataFetcher) -> "pd.DataFrame":
-    return fetcher.fetch_oanda("5m", CANDLE_COUNT).sort_values("timestamp").reset_index(drop=True)
+# Every feed INCLUDES the still-forming M5 candle (its high / low are real touches), so a TP / SL hit is
+# scored within one FAST_SECS cycle instead of after the candle closes. `count` = bars back to the oldest
+# signal on that feed (see _bars_needed), so the 5-s loop fetches small windows.
+def _fetch_xau(fetcher: DataFetcher, count: int = CANDLE_COUNT) -> "pd.DataFrame":
+    from strategies.orb_cfd import engine as _orb  # noqa: PLC0415  (OANDA mid, same as OANDA_PRICE_COMPONENT=M)
+    return _orb.fetch_recent_m5("XAU_USD", count, include_forming=True).sort_values("timestamp").reset_index(drop=True)
 
 
 def _fetch_crypto(key: str):
     """Binance-mirror M5 fetcher for one crypto key (BTC / ETH / SOL)."""
-    def _fetch(_fetcher: DataFetcher) -> "pd.DataFrame | None":
+    def _fetch(_fetcher: DataFetcher, count: int = CRYPTO_CANDLE_COUNT) -> "pd.DataFrame | None":
         if not _BTC_OK:
             return None
-        return BtcFetcher(key).fetch_klines("5m", CRYPTO_CANDLE_COUNT, closed_only=True).sort_values("timestamp").reset_index(drop=True)
+        return (BtcFetcher(key).fetch_klines("5m", min(count, CRYPTO_CANDLE_COUNT), closed_only=False)
+                .sort_values("timestamp").reset_index(drop=True))
     return _fetch
 
 
 def _fetch_cfd(key: str):
     """OANDA M5 mid candles for one CFD (NASDAQ 100 / WTI crude)."""
-    def _fetch(_fetcher: DataFetcher) -> "pd.DataFrame":
+    def _fetch(_fetcher: DataFetcher, count: int = 1000) -> "pd.DataFrame":
         from strategies.orb_cfd import engine as _orb  # noqa: PLC0415
-        return _orb.fetch_recent_m5(_CFD_FEEDS[key], 1000).sort_values("timestamp").reset_index(drop=True)
+        return (_orb.fetch_recent_m5(_CFD_FEEDS[key], min(count, 1000), include_forming=True)
+                .sort_values("timestamp").reset_index(drop=True))
     return _fetch
+
+
+def _bars_needed(sigs: list[dict], now: "pd.Timestamp") -> int:
+    """M5 bars that reach back past the oldest signal (wall clock, so a gold weekend only over-counts),
+    plus a margin. Expired signals ask for the full window."""
+    times = [t for t in (_signal_time(s) for s in sigs) if t is not None]
+    if not times:
+        return CANDLE_COUNT
+    span_min = (now - min(times)) / pd.Timedelta(minutes=1)
+    return int(min(CANDLE_COUNT, max(60, span_min / 5 + 30)))
+
+
+_FETCH_WARNED: dict[str, float] = {}
+
+
+def _warn_fetch(feed: str, msg: str) -> None:
+    now = time.monotonic()
+    if now - _FETCH_WARNED.get(feed, -1e9) >= FETCH_WARN_SECS:
+        _FETCH_WARNED[feed] = now
+        LOG.warning(msg)
 
 
 _fetch_btc = _fetch_crypto("BTC")  # kept for callers/tests that import it
@@ -748,7 +795,7 @@ def resolve_once(fetcher: DataFetcher) -> int:
         groups.setdefault((feed, state), []).append(s)
 
     if not groups:
-        LOG.info("no open signals to resolve")
+        LOG.debug("no open signals to resolve")
         return 0
 
     total = 0
@@ -759,13 +806,14 @@ def resolve_once(fetcher: DataFetcher) -> int:
         expired = groups.get((feed, "expired"), [])
         if not open_sigs and not expired:
             continue
+        count = CANDLE_COUNT if expired else _bars_needed(open_sigs, now)
         try:
-            df = fetch(fetcher)
+            df = fetch(fetcher, count)
         except Exception as exc:  # noqa: BLE001
-            LOG.warning("%s candle fetch failed: %s", feed, exc)
+            _warn_fetch(feed, f"{feed} candle fetch failed: {exc}")
             continue
         if df is None:
-            LOG.warning("%s fetcher unavailable; %d signals left open", feed, len(open_sigs) + len(expired))
+            _warn_fetch(feed, f"{feed} fetcher unavailable; {len(open_sigs) + len(expired)} signals left open")
             continue
         if open_sigs:
             total += _resolve_batch(open_sigs, df, feed)
@@ -798,7 +846,8 @@ async def run() -> None:
         except Exception as exc:  # noqa: BLE001
             LOG.warning("telegram init failed: %s", exc)
 
-    LOG.info("signal-resolver started; poll %ds; stale-feed alert >%dmin", POLL_SECS, STALE_FEED_MIN)
+    LOG.info("signal-resolver started; results every %ds (forming candle included), chores every %ds; "
+             "stale-feed alert >%dmin", FAST_SECS, POLL_SECS, STALE_FEED_MIN)
 
     stop = asyncio.Event()
     for s in (_signal.SIGINT, _signal.SIGTERM):
@@ -807,27 +856,36 @@ async def run() -> None:
         except NotImplementedError:
             _signal.signal(s, lambda *_: stop.set())
 
+    last_chores = -1e9
+    last_err = -1e9
     while not stop.is_set():
         try:
             await asyncio.to_thread(resolve_once, fetcher)
-            # Bots own per-strategy queue files now; anything still sitting in the old shared
-            # file (pre-2026-10-09 code) is replayed from here, by one process only.
-            await asyncio.to_thread(_flush_legacy_queue)
             _heartbeat("resolver")
         except Exception as exc:  # noqa: BLE001
-            LOG.exception("resolve cycle error: %s", exc)
-        try:
+            if time.monotonic() - last_err >= FETCH_WARN_SECS:
+                last_err = time.monotonic()
+                LOG.exception("resolve cycle error: %s", exc)
+        try:  # post in the same cycle: a TP / SL touch reaches Telegram within ~FAST_SECS
             n_posted = await asyncio.to_thread(post_results, tg)
             if n_posted:
                 LOG.info("posted %d signal result(s) to Telegram", n_posted)
         except Exception as exc:  # noqa: BLE001
             LOG.warning("result post cycle error: %s", exc)
+        if time.monotonic() - last_chores >= POLL_SECS:
+            last_chores = time.monotonic()
+            try:
+                # Bots own per-strategy queue files now; anything still sitting in the old shared
+                # file (pre-2026-10-09 code) is replayed from here, by one process only.
+                await asyncio.to_thread(_flush_legacy_queue)
+            except Exception as exc:  # noqa: BLE001
+                LOG.warning("legacy queue flush error: %s", exc)
+            try:
+                await asyncio.to_thread(health_check, fetcher, tg)
+            except Exception as exc:  # noqa: BLE001
+                LOG.warning("health cycle error: %s", exc)
         try:
-            await asyncio.to_thread(health_check, fetcher, tg)
-        except Exception as exc:  # noqa: BLE001
-            LOG.warning("health cycle error: %s", exc)
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=POLL_SECS)
+            await asyncio.wait_for(stop.wait(), timeout=FAST_SECS)
         except asyncio.TimeoutError:
             pass
 
