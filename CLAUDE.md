@@ -423,7 +423,14 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   grade A/B/C, Bookmap walls (stacked / pulled / eaten), CVD and bubble checks, fixed plan format.
 - Word doc: plans as JSON (template `example_plans.json`; real ones in `reports/gold_plans/`, git-excluded) ->
   `node tools/gold_plans/make_plan_doc.js <json>` -> `.venv-mt5/Scripts/python.exe tools/gold_plans/check_pages.py <docx>`
-  (must be 4 pages). Never commit Bookmap lot counts or screenshots (CME data stays private).
+  (2 market-read pages + 1 per plan: `"newPage": true` on the Order book section). Never commit Bookmap lot counts or
+  screenshots (CME data stays private).
+- **Structure** (`structure.py`, 2026-12-18) and **Volume profile** (`volume_profile.py`, 2026-12-18, owner: "add frvp volume
+  profile analysis into our strategy") sections in every market read, both from the same GC1! dump (`dump_gc_bars.js`).
+  The profile tool gives yesterday / today POC-VAH-VAL (on TradingView's 24-row grid), naked POC, and HVN / LVN zones of both
+  days (row volumes match TradingView's FRVP within 0.5%; on a MULTI-PEAK profile the 70% value edges are fragile, so the
+  HVN / LVN zones lead). SEAN 7 carries a gray FRVP drawing from yesterday's CME open, re-anchored each read. METHOD.md step 3b
+  = how it is used; section 12 = the 24-point pre-send checklist. Not backtested (a map, like structure).
 
 ## CRT research (2026-12-07, rejected)
 - **What was tested:** `strategies/crt/engine.py` + `research/crt/` (see RESULTS.md). Candle Range Theory on 10 years of

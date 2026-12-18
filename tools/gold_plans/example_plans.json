@@ -40,7 +40,45 @@
    ]
   },
   {
+   "heading": "Volume profile (FRVP, yesterday + today, tools/gold_plans/volume_profile.py)",
+   "items": [
+    [
+     "Yesterday:",
+     "POC <price> | value <VAL>-<VAH> | POC traded again today / NAKED (= a magnet)."
+    ],
+    [
+     "Today:",
+     "POC <price> | value <VAL>-<VAH> (developing)."
+    ],
+    [
+     "HVN:",
+     "<zone> (peak <price>) | <zone> (peak <price>): price slows and chops here."
+    ],
+    [
+     "LVN:",
+     "<zone>: thin, price runs through it to the next HVN."
+    ],
+    [
+     "Now:",
+     "<price> is above / inside / below today's value; next HVN above <zone>, below <zone>."
+    ],
+    [
+     "Profile A:",
+     "entry at the <edge> of the <zone> HVN (not mid-HVN) | SL beyond <edge> | TP1 a little before the <zone> HVN."
+    ],
+    [
+     "Profile B:",
+     "..."
+    ],
+    [
+     "Profile C:",
+     "..."
+    ]
+   ]
+  },
+  {
    "heading": "CVD in plain words",
+   "newPage": true,
    "items": [
     [
      "What it is:",

@@ -2,7 +2,8 @@
 
 Usage (from the repo root, needs Word + pymupdf from .venv-mt5):
     .venv-mt5/Scripts/python.exe tools/gold_plans/check_pages.py <file.docx>
-Prints the page count (should be 4: market read + 3 plans). Look at the PNGs, then delete them.
+Prints the page count: 2 for the market read ("newPage": true on the Order book section since the Volume profile
+section was added, 18 Dec 2026) + 1 per plan, e.g. 5 for 3 plans. Look at the PNGs, then delete them.
 """
 import subprocess
 import sys

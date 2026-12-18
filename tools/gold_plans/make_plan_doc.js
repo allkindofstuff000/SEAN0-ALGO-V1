@@ -2,13 +2,15 @@
 // Usage: node tools/gold_plans/make_plan_doc.js <plans.json> [out.docx]
 // JSON shape (see example_plans.json):
 //   { "title": "...", "intro": "...",
-//     "sections": [ { "heading": "...", "items": [ ["Label:", "text"], ["", "text"], "plain line" ] } ],
+//     "sections": [ { "heading": "...", "newPage": false, "items": [ ["Label:", "text"], ["", "text"], "plain line" ] } ],
 //     "plans": [ { "title": "PLAN A: ...", "rows": [ ["Wait for:", "..."], ["Entry:", "..."], ... ] } ],
 //     "footer": "..." }
 // Every plan should carry the standard rows in this order (a warning is printed if one is missing):
 //   Wait for, Entry, SL, TP, MT5, Cancel, Orders, CVD check, Bubbles, Pros, Cons
 // The market read must have a section whose heading starts with "Structure" (swing labels from
-// tools/gold_plans/structure.py) with rows H4, H1, M5, Bias and one "Kills X:" row per plan (X = the plan letter).
+// tools/gold_plans/structure.py) with rows H4, H1, M5, Bias and one "Kills X:" row per plan (X = the plan letter),
+// and a section whose heading starts with "Volume profile" (tools/gold_plans/volume_profile.py) with rows
+// Yesterday, Today, HVN, LVN, Now and one "Profile X:" row per plan.
 const fs = require("fs");
 const path = require("path");
 const { Document, Packer, Paragraph, TextRun, Footer, AlignmentType, PageBreak, LevelFormat } = require("docx");
@@ -35,19 +37,28 @@ const item = (it) => (typeof it === "string" ? p(it) : b(it[0], it[1]));
 
 const page1 = [title(spec.title || "Gold plans")];
 if (spec.intro) page1.push(p(spec.intro));
-for (const s of spec.sections || []) { if (s.heading) page1.push(h(s.heading)); for (const it of s.items || []) page1.push(item(it)); }
-
-const structure = (spec.sections || []).find((s) => /^structure/i.test(s.heading || ""));
-if (!structure) console.warn('warning: no "Structure" section in the market read (run tools/gold_plans/structure.py)');
-else {
-  const sl = (structure.items || []).map((it) => (Array.isArray(it) ? String(it[0] || "").toLowerCase() : ""));
-  const need = ["H4", "H1", "M5", "Bias"].concat((spec.plans || []).map((pl) => {
-    const m = /^PLAN\s+([A-Z])/i.exec(pl.title || "");
-    return m ? `Kills ${m[1].toUpperCase()}` : null;
-  }).filter(Boolean));
-  const miss = need.filter((n) => !sl.some((l) => l.startsWith(n.toLowerCase())));
-  if (miss.length) console.warn(`warning: the Structure section has no row for: ${miss.join(", ")}`);
+// A section with "newPage": true starts a new page. Since the Volume profile section (18 Dec 2026) the market read
+// is 2 pages: page 1 = the map (read, Structure, S/R, Volume profile), page 2 = order flow + liquidity map.
+for (const s of spec.sections || []) {
+  if (s.newPage) page1.push(brk());
+  if (s.heading) page1.push(h(s.heading));
+  for (const it of s.items || []) page1.push(item(it));
 }
+
+const letters = (spec.plans || []).map((pl) => {
+  const m = /^PLAN\s+([A-Z])/i.exec(pl.title || "");
+  return m ? m[1].toUpperCase() : null;
+}).filter(Boolean);
+const checkSection = (re, name, tool, rows, perPlan) => {
+  const sec = (spec.sections || []).find((s) => re.test(s.heading || ""));
+  if (!sec) { console.warn(`warning: no "${name}" section in the market read (run tools/gold_plans/${tool})`); return; }
+  const sl = (sec.items || []).map((it) => (Array.isArray(it) ? String(it[0] || "").toLowerCase() : ""));
+  const need = rows.concat(letters.map((x) => `${perPlan} ${x}`));
+  const miss = need.filter((n) => !sl.some((l) => l.startsWith(n.toLowerCase())));
+  if (miss.length) console.warn(`warning: the ${name} section has no row for: ${miss.join(", ")}`);
+};
+checkSection(/^structure/i, "Structure", "structure.py", ["H4", "H1", "M5", "Bias"], "Kills");
+checkSection(/^volume profile/i, "Volume profile", "volume_profile.py", ["Yesterday", "Today", "HVN", "LVN", "Now"], "Profile");
 
 const planPages = [];
 for (const pl of spec.plans || []) {
