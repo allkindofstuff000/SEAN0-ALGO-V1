@@ -434,6 +434,8 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   Row volumes match TradingView's FRVP within 0.5%. On a MULTI-PEAK profile the 70% value edges are fragile, so the HVN / LVN
   zones lead. SEAN 7 carries ONE gray FRVP on the last H1 leg (the tool's "draw it" times), re-anchored each read. METHOD.md step
   3b = how it is used; section 12 = the 25-point pre-send checklist. Not backtested (a map, like structure).
+- Printable checklist: `.venv-mt5/Scripts/python.exe tools/gold_plans/make_checklist_pdf.py` -> `reports/gold_plans/Gold_plan_checklist.pdf`
+  (2 pages B&W: the 25 checks with ALL / A / B / C tick boxes, then grade boxes, profiles, entry rules, order flow). Keep it in step with METHOD.md.
 
 ## CRT research (2026-12-07, rejected)
 - **What was tested:** `strategies/crt/engine.py` + `research/crt/` (see RESULTS.md). Candle Range Theory on 10 years of
