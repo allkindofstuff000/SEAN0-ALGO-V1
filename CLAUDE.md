@@ -118,7 +118,8 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   - actuals = Nasdaq `api.nasdaq.com/api/calendar/economicevents?date=D`. Gotchas: its `gmt` column is NEW YORK time
     and `date=D` returns the events of D-1 (offset detected per day by matching FF events, time +-2 min, name tokens,
     forecast/previous). Every 10 min, every 30 s around a release. Days after the FF week = Nasdaq US rows only,
-    impact by keyword (marked "est.").
+    impact by keyword (marked "est."). Nasdaq is behind Akamai: since 2026-12-17 python-requests (HTTP/1.1) times
+    out on every call, so `_nq_get` uses curl over HTTP/2 with the browser `sec-fetch-*` headers (keep it that way).
   - headlines = Google News RSS searches (title, source, link only), every 2 min.
 - `gold` score per event: 3 = US High, 2 = US Medium, 1 = Fed talk / US holiday / China high-med / EUR high /
   central-bank decisions, 0 = minor. A start-up thread warms the caches.

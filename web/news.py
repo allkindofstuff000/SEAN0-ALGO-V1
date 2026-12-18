@@ -24,6 +24,8 @@ import html
 import json
 import logging
 import re
+import shutil
+import subprocess
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -193,11 +195,40 @@ def _clean(v: Any) -> str | None:
     return s or None
 
 
+# Nasdaq sits behind Akamai. Since 2026-12-17 it stalls plain HTTP/1.1 clients (python-requests timed out on EVERY
+# call, so the page had no actuals) and resets HTTP/2 requests that lack the browser fetch-metadata headers. curl over
+# HTTP/2 with those headers answers in ~0.1 s, so the actuals are fetched with curl (requests only if curl is missing).
+_NQ_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                  "Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Origin": "https://www.nasdaq.com",
+    "Referer": "https://www.nasdaq.com/",
+    "sec-fetch-dest": "empty",
+    "sec-fetch-mode": "cors",
+    "sec-fetch-site": "same-site",
+}
+_CURL = shutil.which("curl")
+
+
+def _nq_get(url: str) -> Any:
+    if not _CURL:
+        r = _S.get(url, timeout=15, headers=_NQ_HEADERS)
+        r.raise_for_status()
+        return r.json()
+    cmd = [_CURL, "-sS", "--http2", "--compressed", "-m", "15", "-w", "\n%{http_code}"]
+    for k, v in _NQ_HEADERS.items():
+        cmd += ["-H", f"{k}: {v}"]
+    p = subprocess.run([*cmd, url], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=25)
+    body, _, code = p.stdout.rpartition("\n")
+    if p.returncode != 0 or code.strip() != "200":
+        raise RuntimeError(f"curl exit {p.returncode}, http {code.strip() or '-'}: {p.stderr.strip()[:160]}")
+    return json.loads(body)
+
+
 def _nq_fetch(qdate: str) -> list[dict[str, Any]]:
-    r = _S.get(NQ_URL.format(d=qdate), timeout=15, headers={
-        "Accept": "application/json, text/plain, */*", "Origin": "https://www.nasdaq.com", "Referer": "https://www.nasdaq.com/"})
-    r.raise_for_status()
-    rows = ((r.json() or {}).get("data") or {}).get("rows") or []
+    rows = ((_nq_get(NQ_URL.format(d=qdate)) or {}).get("data") or {}).get("rows") or []
     return [x for x in rows if isinstance(x, dict)]
 
 

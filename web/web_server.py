@@ -1121,7 +1121,9 @@ async def _auto_resume_bot() -> None:
 
 
 # ── Chart API ────────────────────────────────────────────────────────────────
-_CHART_GRAN_MAP = {"M1": "M1", "M5": "M5", "M15": "M15", "M30": "M30", "H1": "H1"}
+# H4 / D / W are not kept by the stream engine: they always come straight from OANDA.
+_CHART_GRAN_MAP = {"M1": "M1", "M5": "M5", "M15": "M15", "M30": "M30", "H1": "H1", "H4": "H4", "D": "D", "W": "W"}
+_OANDA_MAX_COUNT = 5000
 
 
 def _chart_oanda_config() -> tuple[str, str]:
@@ -1189,15 +1191,18 @@ def get_chart_candles(granularity: str = "M5", count: int = 200) -> dict[str, An
     """Historical candles — tries engine cache first, falls back to direct OANDA fetch."""
     count = min(max(count, 10), 12000)
     gran = granularity.upper()
+    if gran not in _CHART_GRAN_MAP:
+        # Was a 500 (KeyError in the engine store) for H4 / D, and the direct fetch silently fell back to M5.
+        raise HTTPException(status_code=400, detail=f"timeframe must be one of {sorted(_CHART_GRAN_MAP)}")
 
-    # Serve from engine cache if available and populated
-    if _stream_engine is not None:
+    # Serve from engine cache if available and populated (the engine keeps M1 / M5 / M15 / H1 only)
+    if _stream_engine is not None and gran in _TF_MAP:
         cached = _stream_engine.store.get_all(gran)
         if cached:
             return {"candles": cached[-count:], "granularity": gran, "source": "engine"}
 
-    # Fallback: direct OANDA fetch
-    all_candles = _fetch_chart_candles(granularity, count + 2)
+    # Fallback: direct OANDA fetch (OANDA answers at most 5000 candles)
+    all_candles = _fetch_chart_candles(gran, min(count + 2, _OANDA_MAX_COUNT))
     complete = [c for c in all_candles if c["complete"]]
     return {"candles": complete[-count:], "granularity": gran, "source": "direct"}
 
