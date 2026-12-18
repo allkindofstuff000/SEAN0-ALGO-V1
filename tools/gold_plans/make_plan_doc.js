@@ -10,7 +10,7 @@
 // The market read must have a section whose heading starts with "Structure" (swing labels from
 // tools/gold_plans/structure.py) with rows H4, H1, M5, Bias and one "Kills X:" row per plan (X = the plan letter),
 // and a section whose heading starts with "Volume profile" (tools/gold_plans/volume_profile.py) with rows
-// Yesterday, Today, HVN, LVN, Now and one "Profile X:" row per plan.
+// Yesterday, Today, HVN, LVN (session = SVP), Leg (swing FRVP on the last H1 leg), Now and one "Profile X:" row per plan.
 const fs = require("fs");
 const path = require("path");
 const { Document, Packer, Paragraph, TextRun, Footer, AlignmentType, PageBreak, LevelFormat } = require("docx");
@@ -58,7 +58,7 @@ const checkSection = (re, name, tool, rows, perPlan) => {
   if (miss.length) console.warn(`warning: the ${name} section has no row for: ${miss.join(", ")}`);
 };
 checkSection(/^structure/i, "Structure", "structure.py", ["H4", "H1", "M5", "Bias"], "Kills");
-checkSection(/^volume profile/i, "Volume profile", "volume_profile.py", ["Yesterday", "Today", "HVN", "LVN", "Now"], "Profile");
+checkSection(/^volume profile/i, "Volume profile", "volume_profile.py", ["Yesterday", "Today", "HVN", "LVN", "Leg", "Now"], "Profile");
 
 const planPages = [];
 for (const pl of spec.plans || []) {

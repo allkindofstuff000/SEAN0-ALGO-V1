@@ -19,7 +19,9 @@ one-peak profile; on a MULTI-PEAK profile the 70% edges hang on single rows and 
 Windows (CME gold day = 18:00 to 17:00 New York, i.e. 05:00 to 04:00 Dhaka in winter):
 - Yesterday = the last full CME day: POC / VAH / VAL, and whether its POC was traded again ("naked" if not);
 - Today = the CME day so far (developing);
-- Composite = yesterday + today (= the FRVP drawn on SEAN 7): POC, value area, HVN and LVN zones;
+- Session map = yesterday + today: POC, value area, HVN and LVN zones (the SVP side: context and targets);
+- Swing FRVP = the last impulse leg on H1 and on M15 (swing high -> swing low, school 3-candle swings, see find_leg):
+  its POC and thick / thin zones and where the pullback is now (the entry side). The H1 leg is the FRVP drawn on SEAN 7;
 - or your own window with --from / --to (UTC, e.g. 2026-12-18T01:45).
 
 Usage: python tools/gold_plans/volume_profile.py <bars.json> [--row 1.0] [--from ISO --to ISO]
@@ -183,6 +185,52 @@ def nodes(vol, row):
     return hvn, lvn
 
 
+def find_leg(raw, key):
+    """The last impulse leg on one timeframe, with the school 3-candle swings of structure.py:
+    - newest swing = a HIGH: if price has since traded below the last swing LOW, the leg is that high -> the lowest
+      low since (the move that broke structure, DOWN); else it is the low -> high move (UP) and price is pulling back
+      inside it;
+    - newest swing = a LOW: the mirror.
+    Returns (direction, t_start, p_start, t_end, p_end, note) or None. t_end = the end of the extreme candle."""
+    from structure import swings  # noqa: PLC0415  (same folder)
+    v = raw.get(key)
+    if not v or not v.get("bars"):
+        return None
+    step = {"60": 3600, "15": 900, "5": 300}[key]
+    full = [{"t": int(r[0]), "h": r[2], "l": r[3], "c": r[4]} for r in v["bars"]]
+    sw = swings(full[:-1])
+    hs = [x for x in sw if x["side"] == "high"]
+    ls = [x for x in sw if x["side"] == "low"]
+    if not hs or not ls:
+        return None
+    h, l = hs[-1], ls[-1]
+    if h["i"] > l["i"]:
+        after = full[h["i"] + 1:]
+        ext = min(after, key=lambda b: b["l"]) if after else None
+        if ext and ext["l"] < l["price"]:
+            return ("DOWN", full[h["i"]]["t"], h["price"], ext["t"] + step, ext["l"], f"broke below the {l['price']:.1f} swing low")
+        return ("UP", full[l["i"]]["t"], l["price"], full[h["i"]]["t"] + step, h["price"], "price is pulling back inside it")
+    after = full[l["i"] + 1:]
+    ext = max(after, key=lambda b: b["h"]) if after else None
+    if ext and ext["h"] > h["price"]:
+        return ("UP", full[l["i"]]["t"], l["price"], ext["t"] + step, ext["h"], f"broke above the {h['price']:.1f} swing high")
+    return ("DOWN", full[h["i"]]["t"], h["price"], full[l["i"]]["t"] + step, l["price"], "price is pulling back inside it")
+
+
+def leg_read(price, res, direction):
+    """Where the pullback is on the leg's own profile."""
+    thick = [z for z in res["hvn"] if z[0] <= price <= z[1]]
+    thin = [z for z in res["lvn"] if z[0] <= price <= z[1]]
+    if thick:
+        return f"price {price:.1f} is IN the leg's thick zone {thick[0][0]:.1f}-{thick[0][1]:.1f} = chop, wait for its edge"
+    if thin:
+        return f"price {price:.1f} is IN the leg's thin zone {thin[0][0]:.1f}-{thin[0][1]:.1f} = fast lane to the next thick zone"
+    end = res["lo"] if direction == "DOWN" else res["hi"]
+    if price < res["lo"] or price > res["hi"] or abs(price - end) <= 0.1 * (res["hi"] - res["lo"]):
+        return f"price {price:.1f} is at / past the leg's end {end:.1f} = the leg is still running, no pullback to sell / buy yet"
+    return f"price {price:.1f} is between zones"
+
+
 def px(base, row, i):
     return base + i * row
 
@@ -270,7 +318,22 @@ def main():
     k, T = pick(src, t_today, last["t"] + 1)
     t = describe(f"Today so far (CME day {today})", T, a.row, k, False)
     k, C = pick(src, t_y, last["t"] + 1)
-    c = describe("Composite (yesterday + today = the FRVP on SEAN 7)", C, a.row, k, True)
+    c = describe("Session map (yesterday + today)", C, a.row, k, True)
+    raw = json.load(open(a.bars, encoding="utf-8"))
+    for key, name in (("60", "H1"), ("15", "M15")):
+        lg = find_leg(raw, key)
+        if not lg:
+            continue
+        d, t0, p0, t1, p1, note = lg
+        t1 = min(t1, last["t"] + 300)
+        k, L = pick(src, t0, t1)
+        if len(L) < 6:
+            continue
+        print(f"Swing FRVP, last {name} leg {d}: {p0:.1f} ({dk(t0)}) -> {p1:.1f} ({dk(t1)}), {note}")
+        print(f"  draw it: FRVP from {datetime.fromtimestamp(t0, timezone.utc):%Y-%m-%dT%H:%MZ} to "
+              f"{datetime.fromtimestamp(t1, timezone.utc):%Y-%m-%dT%H:%MZ}")
+        r = describe("  leg profile", L, a.row, k, True)
+        print("  pullback: " + leg_read(price, r, d))
     print("Now:")
     print(f"  vs yesterday: {where(price, y)}")
     print(f"  vs today:     {where(price, t)}")

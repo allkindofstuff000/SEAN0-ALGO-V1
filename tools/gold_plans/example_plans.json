@@ -40,7 +40,7 @@
    ]
   },
   {
-   "heading": "Volume profile (FRVP, yesterday + today, tools/gold_plans/volume_profile.py)",
+   "heading": "Volume profile (SVP session map + swing FRVP on the last H1 leg, tools/gold_plans/volume_profile.py)",
    "items": [
     [
      "Yesterday:",
@@ -59,12 +59,16 @@
      "<zone>: thin, price runs through it to the next HVN."
     ],
     [
+     "Leg:",
+     "H1 leg <DOWN/UP> <start price> (<time>) -> <end price> (<time>): POC <price> | thick <zone> | thin <zone> (= its gap) | pullback now: <in thick / at thin edge / leg still running>."
+    ],
+    [
      "Now:",
      "<price> is above / inside / below today's value; next HVN above <zone>, below <zone>."
     ],
     [
      "Profile A:",
-     "entry at the <edge> of the <zone> HVN (not mid-HVN) | SL beyond <edge> | TP1 a little before the <zone> HVN."
+     "entry at the <edge> of the leg thin zone <zone> (not mid-HVN) | SL beyond <edge> | TP1 a little before the <zone> HVN / POC."
     ],
     [
      "Profile B:",
