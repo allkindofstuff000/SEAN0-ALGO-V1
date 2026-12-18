@@ -122,3 +122,11 @@ Case 16 Dec (Dhaka time):
 Data used: OANDA candles `GET /api/candles/{M5|M15|H1}` (dashboard API), GC1! bars from TradingView,
 Bookmap screenshots (CME data stays private: never commit lot counts or screenshots), MT5 ticks and
 positions read-only via `.venv-mt5`.
+
+## 11. Journal (Excel)
+
+`.venv-mt5/Scripts/python.exe tools/gold_plans/make_journal.py` builds `reports/journal/Gold_Plan_Journal.xlsx` (refuses
+to overwrite an existing journal without `--force`). One row per plan, filled or not: plan, swing structure (H4 / H1,
+pool swept, close back, 5m first HH / LL, kill swing), ceiling / floor (zone, tests, confluence, "swing at the zone?"),
+entry and risk (R at TP1-3), order flow, result (R from the exit: SL -1, TP1 then BE, TP2, TP3, or manual).
+The Stats tab gives win % / avg R / total R per field, incl. swing at a ceiling / floor vs swing alone x H4 structure.
