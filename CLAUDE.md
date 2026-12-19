@@ -52,9 +52,23 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   `POST /api/crypto/{sym}/backtest`, `POST /api/bot/{eth|sol}-rsi-ema/{start|stop}`;
   `/api/bot/status` has `ethRsiEma` / `solRsiEma`. The `/api/btc/*` paths are aliases.
 - Resolver scores each crypto signal on its own Binance-mirror feed (`_crypto_key`).
-- Frontend: `/charts` = one TradingView-style workspace (symbol picker, timeframe,
-  single or 2x2 grid of all four charts); `/eth-rsi-ema` and `/sol-rsi-ema` reuse
+- Frontend: `/charts` (see the Charts page section below); `/eth-rsi-ema` and `/sol-rsi-ema` reuse
   `BtcRsiEma.tsx` with a `symbolKey` prop; Live Bot overview shows 6 cards.
+
+## Charts page in the Replit design (2026-12-19)
+- `/charts` copied from the owner's Replit mock-up, real data only. Own navbar link after Trade Tracking (no longer in Strategies).
+  - `pages/Charts.tsx`: toolbar (market menu, 1m 5m 15m 1H 4H 1D, reset zoom, single / split / all), left rail (crosshair, horizontal
+    level, clear), watchlist. Split = the same market on the next timeframe up (`SECONDARY_TF`).
+  - Kept from the old page as toolbar buttons, off by default: EMA 9/21, win-rate rings, all markets at once (now 6).
+  - `components/charts/TradingChartCanvas.tsx` (lightweight-charts v4; candles shifted +6 h so the axis reads Dhaka), `lib/charts.ts`
+    (markets, feeds, prefs `charts2.*` in localStorage; drawn levels are per market and survive a reload).
+- Feeds: gold 1m-1H = the OANDA tick stream; crypto = Coinbase (4H is added up from 1H, 1D added to `core/btc_fetcher.py`); NAS100,
+  USOIL and gold 4H / 1D = `GET /api/chart/{XAUUSD|NAS100|USOIL}/{candles|stream}/{M1 M5 M15 H1 H4 D}` (OANDA, forming candle included,
+  shared 2 s cache). Watchlist = `GET /api/chart/quotes` (change vs the last daily close, crypto 24 h), one call every 2.5 s.
+- Six streams at once need HTTP/2 (the domain has it). A plain HTTP/1.1 test proxy hangs on reload in the "all" view: not a bug of the page.
+- **Gold engine fix, same day** (`core/candle_engine.py` `_sync_forming`): after a restart or reconnect the open candle comes from OANDA.
+  Before, it was rebuilt from the first tick and stored wrong for good (an H1 bar was $9 off), and a restart on a closed market
+  reopened the last closed bar as a flat candle. The stored last 8 days were repaired from OANDA.
 
 ## ETH NY opening-range breakout (NYORB, added 2026-10-09)
 - Engine `strategies/nyorb/engine.py`: range = 13:30 UTC + 60 min, first M5 close beyond it
@@ -549,7 +563,6 @@ $//'` before tarring; ship `core/__init__.py` so staged imports work; run import
   - The unused TooltipProvider was removed.
 - **Not done (low value or needs a decision):**
   - The News page still re-renders every second.
-  - Crypto `/charts` header prices poll every 3 s.
   - The gold loss-streak guard is not in the backtest.
   - The MT5 auto trader's urllib does not ask for gzip (about 550 MB a day; needs a PC restart of the program).
   - `/signals` has no `strategy=` filter.

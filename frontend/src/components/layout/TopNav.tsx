@@ -45,9 +45,8 @@ function LogoutButton() {
 
 const ACTIVE_PLAN = new Set(["WAITING", "CONFIRMED", "SIGNAL_SENT", "ORDER_PLACED"]);
 
-/** Every strategy page, grouped: charts, gold, crypto / index range bots. */
+/** Every strategy page, grouped: gold, crypto / index range bots. */
 const STRATEGY_GROUPS = [
-  [{ href: "/charts", label: "Charts" }],
   [
     { href: "/rsi-ema", label: "RSI EMA" },
     { href: "/vwap-st", label: "VWAP + ST" },
@@ -172,6 +171,18 @@ export function TopNav() {
             )}
           >
             Trade Tracking
+          </Link>
+
+          <Link
+            href="/charts"
+            className={clsx(
+              "px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap",
+              location === "/charts"
+                ? "bg-white/[0.1] text-foreground"
+                : "text-muted-foreground hover:text-foreground hover:bg-white/[0.04]",
+            )}
+          >
+            Charts
           </Link>
 
           {/* Strategies dropdown */}

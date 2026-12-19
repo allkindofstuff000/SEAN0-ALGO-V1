@@ -360,7 +360,11 @@ class CandleBuilder:
                 cur = self._current[tf]
 
                 if cur is None:
-                    # First tick for this TF
+                    # First tick for this TF. After a restart on a closed market OANDA sends the last (old) price:
+                    # that bar is already in the store, so it must not be opened again as a flat candle.
+                    last = self._store.last_completed_ts(tf)
+                    if last is not None and period_start <= last:
+                        continue
                     self._current[tf] = _new_candle(tf, period_start, mid)
 
                 elif cur["time"] == period_start:
@@ -385,6 +389,12 @@ class CandleBuilder:
                 self._store.set_current(tf, dict(self._current[tf]))
 
         return completed
+
+    def set_forming(self, tf: str, candle: dict | None) -> None:
+        """Start from OANDA's own forming candle (None = no bar is open, e.g. the market is closed)."""
+        with self._lock:
+            self._current[tf] = {**candle, "timeframe": tf} if candle else None
+            self._store.set_current(tf, self._current[tf] and dict(self._current[tf]))
 
     def snapshot_current(self) -> dict[str, dict | None]:
         with self._lock:
@@ -418,9 +428,10 @@ def _fetch_oanda_candles(
     count:       int   | None = None,
     from_unix:   float | None = None,
     to_unix:     float | None = None,
+    include_forming: bool = False,
 ) -> list[dict]:
     """
-    Fetch CLOSED candles from OANDA REST API.
+    Fetch CLOSED candles from OANDA REST API (include_forming: the open one too, complete=False).
     Returns [] on any error instead of raising (caller decides).
     """
     params: list[str] = ["price=M", f"granularity={granularity}"]
@@ -453,7 +464,8 @@ def _fetch_oanda_candles(
 
     candles: list[dict] = []
     for c in payload.get("candles", []):
-        if not c.get("complete", True):
+        done = bool(c.get("complete", True))
+        if not done and not include_forming:
             continue        # skip the forming (incomplete) candle
         mid = c.get("mid") or c.get("bid") or c.get("ask") or {}
         if not mid:
@@ -467,8 +479,8 @@ def _fetch_oanda_candles(
                 "low":       float(mid.get("l", 0)),
                 "close":     float(mid.get("c", 0)),
                 "volume":    int(c.get("volume", 0)),
-                "complete":  True,
-                "is_closed": True,
+                "complete":  done,
+                "is_closed": done,
             })
         except (ValueError, KeyError):
             continue
@@ -728,6 +740,7 @@ class OandaStreamEngine:
             if isinstance(res, Exception):
                 LOGGER.error("[ENGINE] seed [%s] failed: %s", tf, res)
 
+        await asyncio.to_thread(self._sync_forming)
         self._history_loaded = True
         LOGGER.info("[ENGINE] history loaded — broadcasting init")
         self._broadcast(_init_event(self.store))
@@ -770,6 +783,25 @@ class OandaStreamEngine:
             except Exception as exc:
                 LOGGER.warning("[ENGINE] gap-fill [%s]: %s", tf, exc)
 
+    def _sync_forming(self) -> None:
+        """Take the open candle (and any bar that closed seconds ago) from OANDA before reading ticks.
+
+        Without it a restart or reconnect in the middle of a bar built that candle from the first tick on, and
+        the wrong open / high / low was then stored for good (14 Dec 2026: the 13:00 H1 bar was off by $9)."""
+        for tf in TIMEFRAMES:
+            try:
+                bars = _fetch_oanda_candles(self.api_key, self.api_base, tf, count=4, include_forming=True)
+                if not bars:
+                    continue   # OANDA did not answer: keep building from ticks
+                last = self.store.last_completed_ts(tf) or 0
+                new = [b for b in bars if b["complete"] and b["time"] > last]
+                if new:
+                    self.store.merge_historical(tf, new)
+                    self._db.upsert_many(SYMBOL, tf, [{**b, "timestamp": b["time"]} for b in new])
+                self.builder.set_forming(tf, None if bars[-1]["complete"] else bars[-1])
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("[ENGINE] forming candle [%s]: %s", tf, exc)
+
     # ── Stream loop ───────────────────────────────────────────────────────────
 
     def _stream_loop(self) -> None:
@@ -805,6 +837,7 @@ class OandaStreamEngine:
             if self._running:
                 # Fill any gap created while the stream was down
                 self._backfill_gaps()
+                self._sync_forming()
                 # Push full updated history to all SSE clients
                 self._broadcast(_init_event(self.store))
 

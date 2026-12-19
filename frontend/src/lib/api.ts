@@ -352,6 +352,9 @@ export type OpenTradesResponse = {
   account: { account_type?: string; server?: string; balance?: number; equity?: number; currency?: string };
 };
 
+/** One market in the Charts watchlist (GET /api/chart/quotes). change_pct: vs the last daily close, crypto vs 24 h ago. */
+export type ChartQuote = { symbol: string; price: number | null; prev: number | null; basis: string; change_pct: number | null };
+
 /** One row of the Live Bot market watch (GET /api/market-watch). */
 export type MarketWatchItem = {
   symbol: string; name: string; price: number; digits: number; prev: number | null; change_pct: number | null;
@@ -393,6 +396,10 @@ export type NewTrackedAccount = {
 export type AutotradeAll = { strategies: AutotradeState[]; placer: AutotradeState["placer"] & { version?: string } };
 
 export const Api = {
+  /** Charts page: live price + day change of its six markets, and the OANDA candles the gold stream does not hold. */
+  chartQuotes: () => apiGet<{ quotes: ChartQuote[]; time: string }>("/api/chart/quotes"),
+  chartCandles: (symbol: string, tf: string, count = 800) =>
+    apiGet<{ candles: Candle[]; granularity: string; source: string }>(`/api/chart/${symbol}/candles/${tf}?count=${count}`),
   marketWatch: () => apiGet<{ items: MarketWatchItem[]; time: string }>("/api/market-watch"),
   health: async () => {
     const t0 = performance.now();
@@ -501,6 +508,25 @@ export function openCryptoCandleStream(
   onError?: (e: Event) => void,
 ): EventSource {
   const es = new EventSource(apiUrl(`/api/crypto/${symbol}/stream/${tf}`));
+  es.onmessage = (m) => {
+    try {
+      onEvent(JSON.parse(m.data));
+    } catch {
+      /* ignore malformed */
+    }
+  };
+  if (onError) es.onerror = onError;
+  return es;
+}
+
+// NASDAQ / oil candles, gold 4H + 1D (OANDA every 2 s, /api/chart/{symbol}/stream)
+export function openChartStream(
+  symbol: string,
+  tf: string,
+  onEvent: (e: StreamEvent) => void,
+  onError?: (e: Event) => void,
+): EventSource {
+  const es = new EventSource(apiUrl(`/api/chart/${symbol}/stream/${tf}`));
   es.onmessage = (m) => {
     try {
       onEvent(JSON.parse(m.data));

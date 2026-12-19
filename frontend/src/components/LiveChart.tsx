@@ -18,7 +18,7 @@ type Props = {
   streamFn?: (tf: string, onEvent: (e: StreamEvent) => void, onError?: (e: Event) => void) => EventSource;
 };
 
-const isValidCandle = (c: any): c is Candle =>
+export const isValidCandle = (c: any): c is Candle =>
   !!c &&
   Number.isFinite(c.time) &&
   Number.isFinite(c.open) &&
@@ -35,7 +35,7 @@ const toBar = (c: Candle) => ({
 });
 
 // Sanitise + sort ascending + dedupe by time (lightweight-charts requirements)
-const toBars = (arr: any[]) => {
+export const toBars = (arr: any[]) => {
   const valid = (arr || []).filter(isValidCandle).sort((a, b) => a.time - b.time);
   const out: ReturnType<typeof toBar>[] = [];
   let lastT = -1;
@@ -53,7 +53,7 @@ const TF_SECONDS: Record<string, number> = { M1: 60, M5: 300, M15: 900, H1: 3600
 // instead of drawing a misleading diagonal. A whitespace point ({time} only,
 // no value) at the first bar after a gap breaks the line without adding a new
 // time slot, so candlesticks stay adjacent.
-const emaLine = (candles: Candle[], period: number, intervalSec: number) => {
+export const emaLine = (candles: Candle[], period: number, intervalSec: number) => {
   const clean = (candles || []).filter(isValidCandle).sort((a, b) => a.time - b.time);
   const vals = ema(clean.map((c) => c.close), period);
   return clean.map((c, i) => {

@@ -1988,3 +1988,26 @@
 .h-\[520px\] { height: 520px; } /* Gold RSI EMA chart tab */
 .bg-\[\#F6465D\]\/\[0\.05\] { background-color: color-mix(in oklab, #F6465D 5%, transparent); }
 .border-\[\#F6465D\]\/20 { border-color: color-mix(in oklab, #F6465D 20%, transparent); }
+
+/* ── Charts page in the Replit design (2026-12-19) ─────────────────────────────────────────────────────────── */
+.bg-\[\#121316\] { background-color: #121316; }
+.bg-\[\#141519\] { background-color: #141519; }
+.bg-\[\#16181D\] { background-color: #16181D; }
+.text-\[\#F5F7FA\] { color: #F5F7FA; }
+.text-\[\#9BA3B4\] { color: #9BA3B4; }
+.text-\[\#8E939E\] { color: #8E939E; }
+.text-\[\#6B7280\] { color: #6B7280; }
+.hover\:text-\[\#F6465D\] { &:hover { @media (hover: hover) { color: #F6465D; } } }
+.cursor-crosshair { cursor: crosshair; }
+.auto-rows-\[minmax\(260px\,1fr\)\] { grid-auto-rows: minmax(260px, 1fr); }
+.gap-x-2\.5 { column-gap: 0.625rem; }
+.gap-y-0\.5 { row-gap: 0.125rem; }
+.mx-0\.5 { margin-inline: 0.125rem; }
+.top-2\.5 { top: 0.625rem; }
+.right-20 { right: 5rem; }
+.w-\[224px\] { width: 224px; }
+.min-w-\[210px\] { min-width: 210px; }
+.max-w-\[calc\(100\%-84px\)\] { max-width: calc(100% - 84px); }
+.md\:inline-flex { @media (width >= 48rem) { display: inline-flex; } }
+.lg\:divide-y-0 { @media (width >= 64rem) { & > :not(:last-child) { border-block-width: 0; } } }
+.lg\:divide-x { @media (width >= 64rem) { & > :not(:last-child) { border-inline-end-width: 1px; border-inline-end-style: solid; } } }

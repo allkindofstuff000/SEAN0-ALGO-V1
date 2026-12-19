@@ -1,267 +1,359 @@
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { clsx } from "clsx";
+import { ChevronDown, Columns2, Crosshair, LayoutGrid, Minus, PanelRight, RotateCcw, Square, Target, Trash2 } from "lucide-react";
 import { PageLayout } from "@/components/layout/PageLayout";
-import { LiveChart } from "@/components/LiveChart";
-import { useMarketStatus, useLiveSignals } from "@/hooks/use-trading-data";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { TradingChartCanvas, type DrawingTool } from "@/components/charts/TradingChartCanvas";
 import { WinRateRings } from "@/components/WinRateRings";
+import { useLiveSignals, useMarketStatus } from "@/hooks/use-trading-data";
+import type { ChartQuote } from "@/lib/api";
 import {
-  Api,
-  CRYPTO_SYMBOLS,
-  openCandleStream,
-  openCryptoCandleStream,
-  type Candle,
-  type CryptoKey,
-  type StreamEvent,
-} from "@/lib/api";
-import { LayoutGrid, Square, Activity, Target } from "lucide-react";
+  CHART_SYMBOLS,
+  TIMEFRAMES,
+  fmtChange,
+  fmtNum,
+  readLevels,
+  readPref,
+  useChartQuotes,
+  writeLevels,
+  writePref,
+  type ChartSymbolId,
+  type ChartTimeframe,
+  type Levels,
+  type SymbolMeta,
+} from "@/lib/charts";
 
-// ── One place for every live chart: gold (OANDA stream) + BTC / ETH / SOL ──
-// (Coinbase display feed). Pick one symbol, or show all of them at once.
+// Charts workspace: layout copied from the owner's Replit design (2026-12-19), running on the live feeds.
+// Kept from the old page, off until switched on: EMA 9 / 21, the win-rate rings and every market at once.
 
-type SymbolKey = "XAU" | CryptoKey;
+type Layout = "single" | "split" | "all";
+const IDS = CHART_SYMBOLS.map((s) => s.id);
+const TF_IDS = TIMEFRAMES.map((t) => t.id);
+const NO_LEVELS: number[] = [];
 
-type SymbolSpec = {
-  key: SymbolKey;
-  label: string; // ticker shown on the chart
-  name: string; // feed description
-  candlesFn: (tf: string, count: number) => Promise<{ candles: Candle[] }>;
-  streamFn: (tf: string, onEvent: (e: StreamEvent) => void, onError?: (e: Event) => void) => EventSource;
-  priceFn: () => Promise<{ price: number }>;
-};
+const SECONDARY_TF: Record<ChartTimeframe, ChartTimeframe> = { "1m": "5m", "5m": "15m", "15m": "1H", "1H": "4H", "4H": "1D", "1D": "1D" };
 
-const SYMBOLS: SymbolSpec[] = [
-  {
-    key: "XAU",
-    label: "XAUUSD",
-    name: "Gold · OANDA live stream",
-    candlesFn: (t, c) => Api.candles(t, c),
-    streamFn: openCandleStream,
-    priceFn: Api.livePrice,
-  },
-  ...CRYPTO_SYMBOLS.map<SymbolSpec>((s) => ({
-    key: s.key,
-    label: s.display,
-    name: `${s.name} · Coinbase live`,
-    candlesFn: (t, c) => Api.cryptoCandles(s.key, t, c),
-    streamFn: (tf, onEvent, onError) => openCryptoCandleStream(s.key, tf, onEvent, onError),
-    priceFn: () => Api.cryptoLivePrice(s.key),
-  })),
-];
+const fmtPrice = (s: SymbolMeta, q?: ChartQuote) => (q?.price == null ? "—" : fmtNum(q.price, s.precision));
+const fmtPct = (q?: ChartQuote) => (q?.change_pct == null ? "—" : fmtChange(q.change_pct));
+const pctTone = (q?: ChartQuote) =>
+  q?.change_pct == null ? "text-muted-foreground" : q.change_pct >= 0 ? "text-[#0ECB81]" : "text-[#F6465D]";
+const pctTitle = (q?: ChartQuote) => (q?.basis === "24h" ? "Change over 24 hours" : "Change since the last daily close");
 
-const TFS = ["M1", "M5", "M15", "H1"] as const;
-type Tf = (typeof TFS)[number];
-type Layout = "single" | "grid";
-
-// Per-viewer conveniences only (last symbol / timeframe / layout); never state that matters.
-function readPref<T extends string>(key: string, fallback: T, allowed?: readonly string[]): T {
-  try {
-    const v = localStorage.getItem(key);
-    if (v && (!allowed || allowed.includes(v))) return v as T;
-  } catch {
-    /* storage unavailable */
-  }
-  return fallback;
-}
-function writePref(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* ignore */
-  }
-}
-
-function useSymbolPrice(spec: SymbolSpec) {
-  return useQuery({
-    queryKey: ["chart-price", spec.key],
-    queryFn: spec.priceFn,
-    refetchInterval: 3_000,
-  });
-}
-
-function fmtPrice(p: number | undefined) {
-  if (!p || !Number.isFinite(p)) return "—";
-  return p >= 1000 ? p.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : p.toFixed(2);
-}
-
-// Watchlist tile: ticker + live price. Click to focus that symbol.
-function WatchTile({ spec, active, onClick }: { spec: SymbolSpec; active: boolean; onClick: () => void }) {
-  const { data, isError } = useSymbolPrice(spec);
+function ToolbarIcon({ title, active, onClick, children }: { title: string; active?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
+      type="button"
+      title={title}
+      aria-label={title}
+      aria-pressed={active}
       onClick={onClick}
-      className={`flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-left transition-colors min-w-[150px] ${
-        active ? "border-primary bg-primary/10" : "border-border bg-card hover:bg-secondary/40"
-      }`}
+      className={clsx(
+        "h-7 w-7 rounded inline-flex items-center justify-center transition-colors cursor-pointer",
+        active ? "bg-white/[0.1] text-[#F5F7FA]" : "text-muted-foreground hover:text-foreground hover:bg-white/[0.05]",
+      )}
     >
-      <div className="flex flex-col">
-        <span className="text-xs font-bold tracking-wider">{spec.label}</span>
-        <span className="text-[10px] text-muted-foreground">{spec.name.split(" · ")[0]}</span>
-      </div>
-      <span className={`font-mono text-sm font-bold ${isError ? "text-destructive" : "text-foreground"}`}>
-        {isError ? "offline" : fmtPrice(data?.price)}
-      </span>
+      {children}
     </button>
   );
 }
 
-// One chart panel: header strip (ticker, feed, live price) + the candle chart.
-function ChartPanel({
-  spec,
-  tf,
-  showEma,
-  compact,
-  marketNote,
-}: {
-  spec: SymbolSpec;
-  tf: Tf;
-  showEma: boolean;
-  compact?: boolean;
-  marketNote?: string | null;
-}) {
-  const { data, isError } = useSymbolPrice(spec);
+function RailButton({ title, active, onClick, children }: { title: string; active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-[#131722]">
-      <div className="flex shrink-0 items-center gap-3 border-b border-[#2A2E39] bg-[#1E222D] px-3 py-1.5">
-        <span className="text-sm font-bold text-white">{spec.label}</span>
-        <span className="hidden text-[10px] text-gray-400 sm:inline">{spec.name}</span>
-        <span className="text-[10px] font-bold text-gray-500">{tf}</span>
-        {marketNote && <span className="rounded bg-yellow-500/15 px-1.5 py-0.5 text-[10px] font-bold text-yellow-400">{marketNote}</span>}
-        <span className={`ml-auto font-mono font-bold ${compact ? "text-sm" : "text-lg"} ${isError ? "text-destructive" : "text-white"}`}>
-          {isError ? "feed offline" : fmtPrice(data?.price)}
-        </span>
-      </div>
-      <div className="min-h-0 flex-1">
-        {/* key = symbol + tf so switching symbol remounts the chart with the right feed */}
-        <LiveChart key={`${spec.key}-${tf}`} tf={tf} showEMA={showEma} candlesFn={spec.candlesFn} streamFn={spec.streamFn} />
-      </div>
-    </div>
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      aria-pressed={active}
+      onClick={onClick}
+      className={clsx(
+        "h-8 w-8 rounded-md flex items-center justify-center transition-colors cursor-pointer",
+        active ? "bg-white/[0.12] text-[#F5F7FA]" : "text-muted-foreground hover:text-foreground hover:bg-white/[0.05]",
+      )}
+    >
+      {children}
+    </button>
   );
 }
 
+const Sep = ({ className }: { className?: string }) => <div className={clsx("h-4 w-px bg-white/[0.08]", className)} />;
+
 export default function Charts() {
-  const [symbol, setSymbol] = useState<SymbolKey>(() => readPref("charts.symbol", "XAU", SYMBOLS.map((s) => s.key)));
-  const [tf, setTf] = useState<Tf>(() => readPref("charts.tf", "M5", TFS));
-  const [layout, setLayout] = useState<Layout>(() => readPref("charts.layout", "single", ["single", "grid"]));
-  const [showEma, setShowEma] = useState<boolean>(() => readPref("charts.ema", "1", ["0", "1"]) === "1");
-  const [showRings, setShowRings] = useState<boolean>(() => readPref("charts.rings", "1", ["0", "1"]) === "1");
+  const [symbolId, setSymbolId] = useState<ChartSymbolId>(() => readPref("charts2.symbol", "XAUUSD", IDS));
+  const [timeframe, setTimeframe] = useState<ChartTimeframe>(() => readPref("charts2.tf", "5m", TF_IDS));
+  const [layout, setLayout] = useState<Layout>(() => readPref("charts2.layout", "single", ["single", "split", "all"]));
+  const [showWatchlist, setShowWatchlist] = useState(() => readPref<"0" | "1">("charts2.watchlist", "1", ["0", "1"]) === "1");
+  const [showEma, setShowEma] = useState(() => readPref<"0" | "1">("charts2.ema", "0", ["0", "1"]) === "1");
+  const [showRings, setShowRings] = useState(() => readPref<"0" | "1">("charts2.rings", "0", ["0", "1"]) === "1");
+  const [tool, setTool] = useState<DrawingTool>("crosshair");
+  const [fitTrigger, setFitTrigger] = useState(0);
+  const [levels, setLevels] = useState<Levels>(readLevels);
+
+  useEffect(() => writePref("charts2.symbol", symbolId), [symbolId]);
+  useEffect(() => writePref("charts2.tf", timeframe), [timeframe]);
+  useEffect(() => writePref("charts2.layout", layout), [layout]);
+  useEffect(() => writePref("charts2.watchlist", showWatchlist ? "1" : "0"), [showWatchlist]);
+  useEffect(() => writePref("charts2.ema", showEma ? "1" : "0"), [showEma]);
+  useEffect(() => writePref("charts2.rings", showRings ? "1" : "0"), [showRings]);
+  useEffect(() => writeLevels(levels), [levels]);
+
+  const { data: quoteData } = useChartQuotes();
+  const quotes = useMemo(() => new Map((quoteData?.quotes ?? []).map((q) => [q.symbol, q])), [quoteData]);
   const { data: market } = useMarketStatus();
   const { data: signalsData } = useLiveSignals();
 
-  useEffect(() => writePref("charts.symbol", symbol), [symbol]);
-  useEffect(() => writePref("charts.tf", tf), [tf]);
-  useEffect(() => writePref("charts.layout", layout), [layout]);
-  useEffect(() => writePref("charts.ema", showEma ? "1" : "0"), [showEma]);
-  useEffect(() => writePref("charts.rings", showRings ? "1" : "0"), [showRings]);
+  const symbol = CHART_SYMBOLS.find((s) => s.id === symbolId) ?? CHART_SYMBOLS[0];
+  // Gold, NASDAQ and oil share the same weekend and daily break; crypto never closes.
+  const closed = market?.closed ? (market.reason?.toLowerCase().includes("settlement") ? "daily break" : "market closed") : null;
 
-  const current = SYMBOLS.find((s) => s.key === symbol) ?? SYMBOLS[0];
-  const goldNote = market && market.closed ? (market.reason?.toLowerCase().includes("settlement") ? "settlement break" : "market closed") : null;
+  const pick = (id: ChartSymbolId) => {
+    setSymbolId(id);
+    if (layout === "all") setLayout("single");
+  };
+  const addLevel = useCallback((id: ChartSymbolId, price: number) => {
+    setLevels((l) => ({ ...l, [id]: [...(l[id] ?? []).filter((p) => p !== price), price] }));
+    setTool("crosshair");
+  }, []);
+  const shown = layout === "all" ? CHART_SYMBOLS : [symbol];
+  const levelCount = shown.reduce((n, s) => n + (levels[s.id]?.length ?? 0), 0);
+  const clearLevels = () =>
+    setLevels((l) => {
+      const next = { ...l };
+      shown.forEach((s) => delete next[s.id]);
+      return next;
+    });
+
+  const chart = (s: SymbolMeta, tf: ChartTimeframe, compact: boolean) => (
+    <TradingChartCanvas
+      key={`${s.id}-${tf}${layout === "all" ? "-small" : ""}`}
+      symbol={s}
+      timeframe={tf}
+      tool={tool}
+      levels={levels[s.id] ?? NO_LEVELS}
+      onAddLevel={(price) => addLevel(s.id, price)}
+      fitTrigger={fitTrigger}
+      showEma={showEma}
+      closedNote={s.crypto ? null : closed}
+      compactHeader={compact}
+      small={layout === "all"}
+    />
+  );
 
   return (
     <PageLayout>
-      {/* Toolbar: symbol · timeframe · overlays · layout */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/60 bg-card/50 px-4 py-2">
-        <div className="flex items-center gap-1">
-          {SYMBOLS.map((s) => (
-            <button
-              key={s.key}
-              onClick={() => {
-                setSymbol(s.key);
-                setLayout("single");
-              }}
-              className={`rounded px-2.5 py-1 text-xs font-bold tracking-wider transition-colors ${
-                symbol === s.key && layout === "single" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
-              }`}
-            >
-              {s.label}
-            </button>
-          ))}
+      {/* Top toolbar */}
+      <div className="h-11 border-b border-white/[0.07] bg-[#141519] px-3 flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Symbol switcher */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="inline-flex items-center gap-2 h-7 px-2.5 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-semibold text-[#F5F7FA] transition-colors cursor-pointer"
+              >
+                <span>{symbol.display}</span>
+                <span className="font-mono text-[11px] tabular-nums text-[#9BA3B4]">{fmtPrice(symbol, quotes.get(symbol.id))}</span>
+                <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="bg-[#16181D] border-white/[0.1] min-w-[210px]">
+              {CHART_SYMBOLS.map((s) => {
+                const q = quotes.get(s.id);
+                return (
+                  <DropdownMenuItem
+                    key={s.id}
+                    onClick={() => pick(s.id)}
+                    className="flex items-center justify-between text-xs cursor-pointer py-2"
+                  >
+                    <div>
+                      <span className={clsx("font-semibold", s.id === symbolId ? "text-[#F5F7FA]" : "text-muted-foreground")}>
+                        {s.display}
+                      </span>
+                      <span className="ml-2 text-[10px] text-muted-foreground/70">{s.name}</span>
+                    </div>
+                    <span className={clsx("font-mono text-[11px] tabular-nums", pctTone(q))}>{fmtPct(q)}</span>
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <Sep />
+
+          {/* Timeframe selector */}
+          <div className="flex items-center gap-0.5">
+            {TIMEFRAMES.map((tf) => (
+              <button
+                key={tf.id}
+                type="button"
+                aria-pressed={timeframe === tf.id}
+                onClick={() => setTimeframe(tf.id)}
+                className={clsx(
+                  "h-7 px-2 rounded text-[11px] font-mono font-medium transition-colors cursor-pointer",
+                  timeframe === tf.id
+                    ? "bg-white/[0.12] text-[#F5F7FA]"
+                    : "text-muted-foreground hover:text-foreground hover:bg-white/[0.04]",
+                )}
+              >
+                {tf.id}
+              </button>
+            ))}
+          </div>
         </div>
-        <span className="h-5 w-px bg-border" aria-hidden="true" />
-        <div className="flex items-center gap-1">
-          {TFS.map((t) => (
-            <button
-              key={t}
-              onClick={() => setTf(t)}
-              className={`rounded px-2 py-1 text-xs font-bold transition-colors ${
-                tf === t ? "bg-blue-600 text-white" : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
-              }`}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
-        <span className="h-5 w-px bg-border" aria-hidden="true" />
-        <button
-          onClick={() => setShowEma((v) => !v)}
-          className={`rounded px-2 py-1 text-xs font-bold transition-colors ${showEma ? "text-yellow-400" : "text-muted-foreground hover:text-foreground"}`}
-        >
-          EMA 9 / 21
-        </button>
-        <button
-          onClick={() => setShowRings((v) => !v)}
-          title="Show / hide the strategy win-rate rings"
-          className={`flex items-center gap-1 rounded px-2 py-1 text-xs font-bold transition-colors ${showRings ? "text-accent" : "text-muted-foreground hover:text-foreground"}`}
-        >
-          <Target className="h-3.5 w-3.5" /> Win rates
-        </button>
-        <div className="ml-auto flex items-center gap-1">
+
+        {/* Right controls */}
+        <div className="flex items-center gap-1 shrink-0">
           <button
-            onClick={() => setLayout("single")}
-            title="One chart"
-            className={`flex items-center gap-1 rounded px-2 py-1 text-xs font-bold transition-colors ${layout === "single" ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+            type="button"
+            title="EMA 9 (gold) and EMA 21 (blue)"
+            aria-pressed={showEma}
+            onClick={() => setShowEma((v) => !v)}
+            className={clsx(
+              "h-7 px-2 rounded text-[11px] font-mono font-medium transition-colors cursor-pointer",
+              showEma ? "bg-white/[0.1] text-[#F5F7FA]" : "text-muted-foreground hover:text-foreground hover:bg-white/[0.05]",
+            )}
           >
-            <Square className="h-3.5 w-3.5" /> Single
+            EMA
           </button>
+          <ToolbarIcon title="Strategy win rates" active={showRings} onClick={() => setShowRings((v) => !v)}>
+            <Target className="h-3.5 w-3.5" />
+          </ToolbarIcon>
           <button
-            onClick={() => setLayout("grid")}
-            title="All four charts at once"
-            className={`flex items-center gap-1 rounded px-2 py-1 text-xs font-bold transition-colors ${layout === "grid" ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+            type="button"
+            title="Reset chart zoom"
+            aria-label="Reset chart zoom"
+            onClick={() => setFitTrigger((n) => n + 1)}
+            className="h-7 w-7 rounded inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
-            <LayoutGrid className="h-3.5 w-3.5" /> All charts
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+
+          <Sep className="mx-0.5" />
+
+          <ToolbarIcon title="Single chart" active={layout === "single"} onClick={() => setLayout("single")}>
+            <Square className="h-3.5 w-3.5" />
+          </ToolbarIcon>
+          <ToolbarIcon title="Dual timeframe split" active={layout === "split"} onClick={() => setLayout("split")}>
+            <Columns2 className="h-3.5 w-3.5" />
+          </ToolbarIcon>
+          <ToolbarIcon title="All markets at once" active={layout === "all"} onClick={() => setLayout("all")}>
+            <LayoutGrid className="h-3.5 w-3.5" />
+          </ToolbarIcon>
+
+          <Sep className="mx-0.5 hidden md:block" />
+
+          <button
+            type="button"
+            title={showWatchlist ? "Hide watchlist" : "Show watchlist"}
+            aria-pressed={showWatchlist}
+            onClick={() => setShowWatchlist((v) => !v)}
+            className={clsx(
+              "h-7 px-2 rounded hidden md:inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer",
+              showWatchlist ? "bg-white/[0.08] text-[#F5F7FA]" : "text-muted-foreground hover:text-foreground hover:bg-white/[0.05]",
+            )}
+          >
+            <PanelRight className="h-3.5 w-3.5" />
+            <span>Watchlist</span>
           </button>
         </div>
       </div>
 
-      {/* Watchlist strip with live prices */}
-      <div className="flex shrink-0 gap-2 overflow-x-auto border-b border-border/30 px-4 py-2 no-scrollbar">
-        {SYMBOLS.map((s) => (
-          <WatchTile
-            key={s.key}
-            spec={s}
-            active={layout === "single" && s.key === symbol}
-            onClick={() => {
-              setSymbol(s.key);
-              setLayout("single");
-            }}
-          />
-        ))}
-        <div className="ml-auto hidden items-center gap-1.5 self-center text-[10px] text-muted-foreground lg:flex">
-          <Activity className="h-3 w-3 text-primary" />
-          gold via OANDA stream · crypto via Coinbase, 2s refresh
-        </div>
-      </div>
-
-      {/* Strategy win-rate rings (live signals, resolver-scored) */}
       {showRings && (
-        <div className="shrink-0 border-b border-border/30 bg-card/30">
+        <div className="shrink-0 border-b border-white/[0.07] bg-[#141519]">
           <WinRateRings signals={signalsData?.signals ?? []} variant="strip" />
         </div>
       )}
 
-      {/* Charts */}
-      <div className="mx-4 my-3 min-h-0 flex-1">
-        {layout === "single" ? (
-          <div className="h-full min-h-[480px]">
-            <ChartPanel spec={current} tf={tf} showEma={showEma} marketNote={current.key === "XAU" ? goldNote : null} />
-          </div>
-        ) : (
-          <div className="grid h-full min-h-[560px] grid-cols-1 gap-2 md:grid-cols-2 md:grid-rows-2">
-            {SYMBOLS.map((s) => (
-              <div key={s.key} className="min-h-[260px]">
-                <ChartPanel spec={s} tf={tf} showEma={showEma} compact marketNote={s.key === "XAU" ? goldNote : null} />
+      {/* Chart workspace */}
+      <div className="flex-1 flex min-h-0 overflow-hidden bg-[#121316]">
+        {/* Left drawing rail */}
+        <aside className="w-10 border-r border-white/[0.07] bg-[#141519] flex flex-col items-center py-2 gap-1 shrink-0">
+          <RailButton title="Crosshair" active={tool === "crosshair"} onClick={() => setTool("crosshair")}>
+            <Crosshair className="h-4 w-4" />
+          </RailButton>
+          <RailButton
+            title="Horizontal price level (click chart to place)"
+            active={tool === "hline"}
+            onClick={() => setTool((t) => (t === "hline" ? "crosshair" : "hline"))}
+          >
+            <Minus className="h-4 w-4" />
+          </RailButton>
+          {levelCount > 0 && (
+            <>
+              <div className="w-5 h-px bg-white/[0.08] my-1" />
+              <button
+                type="button"
+                title={`Clear ${levelCount} drawn level${levelCount === 1 ? "" : "s"}`}
+                aria-label={`Clear ${levelCount} drawn level${levelCount === 1 ? "" : "s"}`}
+                onClick={clearLevels}
+                className="h-8 w-8 rounded-md flex items-center justify-center text-muted-foreground hover:text-[#F6465D] hover:bg-[#F6465D]/10 transition-colors cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
+        </aside>
+
+        {/* Charts */}
+        {layout === "all" ? (
+          <div className="flex-1 min-w-0 min-h-0 overflow-y-auto grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 auto-rows-[minmax(260px,1fr)] gap-px bg-white/[0.08]">
+            {CHART_SYMBOLS.map((s) => (
+              <div key={s.id} className="min-w-0 min-h-0">
+                {chart(s, timeframe, true)}
               </div>
             ))}
           </div>
+        ) : (
+          <div
+            className={clsx(
+              "flex-1 min-w-0 min-h-0 grid",
+              layout === "split"
+                ? "grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08]"
+                : "grid-cols-1",
+            )}
+          >
+            <div className="min-w-0 min-h-0">{chart(symbol, timeframe, layout === "split")}</div>
+            {layout === "split" && <div className="min-w-0 min-h-0">{chart(symbol, SECONDARY_TF[timeframe], true)}</div>}
+          </div>
+        )}
+
+        {/* Watchlist */}
+        {showWatchlist && (
+          <aside className="hidden md:flex w-[224px] border-l border-white/[0.07] bg-[#141519] flex-col shrink-0">
+            <div className="px-3.5 py-2.5 border-b border-white/[0.06] flex items-center justify-between">
+              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-muted-foreground">Watchlist</span>
+              <span className="text-[10px] font-mono text-muted-foreground/70">UTC+6</span>
+            </div>
+            <div className="flex-1 overflow-y-auto divide-y divide-white/[0.04]">
+              {CHART_SYMBOLS.map((s) => {
+                const active = layout !== "all" && s.id === symbolId;
+                const q = quotes.get(s.id);
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => pick(s.id)}
+                    className={clsx(
+                      "w-full px-3.5 py-2.5 flex items-center justify-between text-left transition-colors cursor-pointer",
+                      active ? "bg-white/[0.07]" : "hover:bg-white/[0.025]",
+                    )}
+                  >
+                    <div className="min-w-0">
+                      <div className={clsx("text-xs font-semibold truncate", active ? "text-[#F5F7FA]" : "text-foreground/85")}>
+                        {s.display}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground truncate">{s.name}</div>
+                    </div>
+                    <div className="text-right font-mono tabular-nums shrink-0">
+                      <div className="text-xs font-medium text-[#F5F7FA]">{fmtPrice(s, q)}</div>
+                      <div className={clsx("text-[10px]", pctTone(q))} title={pctTitle(q)}>
+                        {fmtPct(q)}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
         )}
       </div>
     </PageLayout>

@@ -1548,7 +1548,7 @@ def _crypto_tf_or_404(timeframe: str) -> None:
         _BtcFetcher._interval(timeframe)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=404,
-                            detail=f"unsupported timeframe {timeframe!r} (M1 M5 M15 M30 H1 H4)") from exc
+                            detail=f"unsupported timeframe {timeframe!r} (M1 M5 M15 M30 H1 H4 D)") from exc
 
 
 @app.get("/api/crypto/{symbol}/candles/{timeframe}", tags=["crypto"])
@@ -2442,6 +2442,102 @@ def api_market_watch() -> dict[str, Any]:
         LOGGER.warning("[MARKET WATCH] %s", exc)
         items = []
     return {"items": items, "time": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")}
+
+
+# ── Charts page feeds (/charts, 2026-12-19) ──────────────────────────────────────────────────────────────────────
+# What the gold stream engine and the Coinbase feed do not hold: NASDAQ / oil on every timeframe, gold H4 / D. Same
+# shared single-flight cache, so any number of viewers is one OANDA request per (symbol, tf) every 2 s.
+_CHART_OANDA = {"XAUUSD": "XAU_USD", "NAS100": "NAS100_USD", "USOIL": "WTICO_USD"}
+_CHART_TFS = ("M1", "M5", "M15", "H1", "H4", "D")
+_CHART_TTL_S = 2.0
+
+
+def _chart_key_or_404(symbol: str, timeframe: str) -> tuple[str, str]:
+    sym, tf = symbol.strip().upper(), timeframe.strip().upper()
+    if sym not in _CHART_OANDA:
+        raise HTTPException(status_code=404, detail=f"unknown symbol {symbol!r} (known: {', '.join(_CHART_OANDA)})")
+    if tf not in _CHART_TFS:
+        raise HTTPException(status_code=404, detail=f"unsupported timeframe {timeframe!r} ({' '.join(_CHART_TFS)})")
+    return sym, tf
+
+
+def _chart_candles(sym: str, tf: str, count: int) -> list[dict[str, Any]]:
+    """OANDA mid candles, oldest first, the forming one included. Fetched in fixed sizes so ?count= cannot grow the cache."""
+    count = min(max(int(count), 1), 1500)
+    size = next(n for n in (3, 300, 800, 1500) if n >= count)
+
+    def load() -> list[dict[str, Any]]:
+        return [
+            {"time": int(pd.Timestamp(c["time"]).timestamp()), "open": float(c["mid"]["o"]), "high": float(c["mid"]["h"]),
+             "low": float(c["mid"]["l"]), "close": float(c["mid"]["c"]), "complete": bool(c.get("complete"))}
+            for c in _mw_oanda_candles(_CHART_OANDA[sym], tf, size) if c.get("mid")
+        ]
+
+    return _crypto_cached(("chart", sym, tf, size), _CHART_TTL_S, load)[-count:]
+
+
+@app.get("/api/chart/quotes", tags=["live"])
+def api_chart_quotes() -> dict[str, Any]:
+    """Live price + day change of the six chart markets in one call (watchlist of /charts)."""
+    return _crypto_cached(("chart", "quotes"), _CHART_TTL_S, _chart_quotes)
+
+
+def _chart_quotes() -> dict[str, Any]:
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    prev = _crypto_cached(("mw", "prev"), 600, _mw_prev_closes)
+
+    def one(sym: str) -> dict[str, Any]:
+        price = ref = None
+        basis = "day"
+        try:
+            if sym in _CHART_OANDA:
+                ref = prev.get(_CHART_OANDA[sym])
+                live = api_live_price() if sym == "XAUUSD" else {}
+                price = float(live["price"]) if live.get("initialized") and live.get("price") else _chart_candles(sym, "M1", 1)[-1]["close"]
+            else:
+                key, basis = sym[:3], "24h"
+                price = float(_crypto_spot_cached(key)["price"])
+                df = _crypto_cached(("mw", key, "h1"), 60, lambda: _crypto_fetchers[key].fetch_display_candles("1h", 25))
+                ref = float(df["close"].iloc[-25 if len(df) >= 25 else 0])
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("[CHART QUOTES] %s: %s", sym, exc)
+        return {"symbol": sym, "price": price, "prev": ref, "basis": basis,
+                "change_pct": round((price / ref - 1) * 100, 3) if price and ref else None}
+
+    syms = ["XAUUSD", "BTCUSD", "ETHUSD", "SOLUSD", "NAS100", "USOIL"]
+    with ThreadPoolExecutor(max_workers=len(syms)) as ex:
+        quotes = list(ex.map(one, syms))
+    return {"quotes": quotes, "time": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")}
+
+
+@app.get("/api/chart/{symbol}/candles/{timeframe}", tags=["live"])
+def api_chart_candles(symbol: str, timeframe: str, count: int = 800) -> dict[str, Any]:
+    sym, tf = _chart_key_or_404(symbol, timeframe)
+    try:
+        return {"candles": _chart_candles(sym, tf, count), "granularity": tf, "source": "oanda", "symbol": sym}
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"{sym} candles fetch failed: {type(exc).__name__}") from exc
+
+
+@app.get("/api/chart/{symbol}/stream/{timeframe}", tags=["live"])
+async def api_chart_stream(symbol: str, timeframe: str) -> StreamingResponse:
+    sym, tf = _chart_key_or_404(symbol, timeframe)
+
+    async def event_gen():
+        while True:
+            try:
+                for c in await asyncio.to_thread(_chart_candles, sym, tf, 2):
+                    yield f"data: {_json.dumps({'type': 'candle', 'timeframe': tf, 'candle': c})}\n\n"
+            except Exception as exc:  # noqa: BLE001
+                yield f"data: {_json.dumps({'type': 'error', 'detail': type(exc).__name__})}\n\n"
+            await asyncio.sleep(2)
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+    )
 
 
 class PlansSync(BaseModel):

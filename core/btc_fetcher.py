@@ -50,14 +50,14 @@ def resolve_crypto(symbol: str | None) -> dict[str, str]:
 # for backtests + the live bot (deeper history) but not the live chart.
 COINBASE_BASE = "https://api.exchange.coinbase.com"
 COINBASE_PRODUCT = "BTC-USD"
-_CB_GRAN = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600}
+_CB_GRAN = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "1d": 86400}   # no 4h: built from 1h
 
 # dashboard timeframe -> Binance interval
-_INTERVALS = {"1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1h", "4h": "4h"}
+_INTERVALS = {"1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1h", "4h": "4h", "1d": "1d"}
 # interval -> milliseconds per bar (for range pagination)
-_STEP_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "4h": 14_400_000}
+_STEP_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
 # OANDA/dashboard-style aliases (M5, M15, H1, …) -> canonical Binance interval keys
-_TF_ALIAS = {"m1": "1m", "m5": "5m", "m15": "15m", "m30": "30m", "h1": "1h", "h4": "4h"}
+_TF_ALIAS = {"m1": "1m", "m5": "5m", "m15": "15m", "m30": "30m", "h1": "1h", "h4": "4h", "d": "1d", "d1": "1d"}
 
 
 def _norm_tf(tf: str) -> str:
@@ -183,6 +183,14 @@ class BtcFetcher:
         from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
 
         key = _norm_tf(interval)
+        if key == "4h":   # Coinbase has no 4 h candles: add up its 1 h ones (UTC 0/4/8..., like TradingView)
+            h1 = self.fetch_display_candles("1h", min(1800, int(limit) * 4 + 4))
+            g = h1.groupby(h1["timestamp"].dt.floor("4h"))
+            df = g.agg(open=("open", "first"), high=("high", "max"), low=("low", "min"), close=("close", "last"),
+                       volume=("volume", "sum")).reset_index()
+            if len(df) > 1 and h1["timestamp"].iloc[0] != df["timestamp"].iloc[0]:
+                df = df.iloc[1:]   # the oldest one is cut off at the front
+            return df.tail(int(limit)).reset_index(drop=True)
         gran = _CB_GRAN.get(key)
         if gran is None:
             return self.fetch_klines(interval, limit, closed_only=False, fast=True)
