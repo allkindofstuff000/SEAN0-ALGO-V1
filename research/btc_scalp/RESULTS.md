@@ -41,3 +41,8 @@ Target size, BTC last 2 years (win, before / after costs): 1.5R 43 % +133 / +9R;
 A close copy (Supertrend 10/3 flip, VWAP side, 12-21 UTC, SL 1.5 / TP 3 ATR, M5, 12 h limit; no daily cap or cooldown), before / after costs:
 2017-18 -16 / -88R; 2019-24 -231 / -467R (30.8 % wins); 2025 +5 / -26R; 2026 +34 / +14R (36.9 % wins). Its backtest record is
 2026 only, so its edge may be just this year. Not the live engine: re-test with the real one before changing the bot.
+
+## Last month (19 Nov - 19 Dec 2026, `month.py 30`, `month_pdf.py`)
+75 trades (2.5 a day), 33 % wins, 21 TP / 50 SL / 4 time exits, +18.4R before and **+16.1R after costs**, worst drop 11.7R, 11 losses in a row.
+Sells 26 trades +17.7R, buys 49 trades -1.6R (BTC fell from 63,119 to 46,758). Better than 84 % of the 30-day windows of the last 2 years;
+the normal window ends at about +0.1R after costs (middle 80 %: -13.9 to +18.4R, half of them lose).
