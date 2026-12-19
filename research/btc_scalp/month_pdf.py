@@ -54,7 +54,7 @@ for w in range(5):
     if q: rows.append(row(f"Week {w + 1}: {s:%d %b} - {e:%d %b}", q))
 y = table(y, cols, rows) - 14
 txt(L, y, "What it means", 11, True)
-for s in (f"All the profit came from sells ({net(sells):+.1f}R). BTC fell from about ${px[0][1]:,.0f} to ${px[-1][1]:,.0f}. Buys {"made" if net(buys) > 0 else "lost"} {abs(net(buys)):.1f}R.", "This was a better month than usual. A normal 30 days in the last 2 years ended near 0R, and half of them lost.",
+for s in (f"All the profit came from sells ({net(sells):+.1f}R). BTC fell from about ${px[0][1]:,.0f} to ${px[-1][1]:,.0f}. Buys {'made' if net(buys) > 0 else 'lost'} {abs(net(buys)):.1f}R.", "This was a better month than usual. A normal 30 days in the last 2 years ended near 0R, and half of them lost.",
           f"Biggest drop on the way: {dd:.1f}R. At $10 risk a trade that is about ${dd * 10:.0f}, and the month made about ${net(T) * 10:.0f}.", "One month is too short to prove a strategy. Test it with alerts before using real money."):
     y -= 13.5; txt(L + 8, y, "-  " + s, 9.2)
 p1 = y; c.showPage(); head("Every trade, last month", 2)
