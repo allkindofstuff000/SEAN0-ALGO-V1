@@ -445,6 +445,9 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
 - **Second search, same day (40 % wins at 2R):** 2-hour breakout of the last 50 candles by a strong candle (body >= 1.6 ATR, closes in its
   outer 20 %, volume >= 1.5x), SL 1 ATR, TP 2R: BTC 40.2 % / +15.4R last 2 years, 39.8 % / +19.6R on fresh 2018-20, ETH and SOL good, BNB flat, LTC and
   XRP lose. Promising, NOT proven (1,908 settings tried; the rule's own 1-hour pick failed). Code `model2.py`, `run3.py`, `confirm2.py`, `verify2.py`.
+- **Scalp search, same day (1-2+ trades a day, high RR):** `research/btc_scalp/` (RESULTS.md), BTC + 10 years of gold, M5-M30. Best = BTC VWAP cross on
+  30-minute candles, SL 1 ATR, TP 3R: 2.5 trades a day, 31 % wins, last 2 years +151R before / +43R after costs, but flat / -82R in 2018-20. Not proven.
+  Nothing lasting at 40 % wins + 2R + 1-2 a day. Side finding: a copy of the live gold VWAP+ST rules loses 2017-24, only 2026 is clearly good.
 
 ## CRT research (2026-12-07, rejected)
 - **What was tested:** `strategies/crt/engine.py` + `research/crt/` (see RESULTS.md). Candle Range Theory on 10 years of
