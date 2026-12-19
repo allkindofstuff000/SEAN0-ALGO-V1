@@ -254,6 +254,8 @@ ORB_NAS_SERVICE_NAME = os.getenv("ORB_NAS_SERVICE_NAME", "orb-cfd@nas").strip()
 ORB_OIL_SERVICE_NAME = os.getenv("ORB_OIL_SERVICE_NAME", "orb-cfd@oil").strip()
 # Gold SMC setup alerts (smc_alert_live.py): Telegram alerts only, no orders, no Mongo signals.
 SMC_ALERT_SERVICE_NAME = os.getenv("SMC_ALERT_SERVICE_NAME", "smc-alert").strip()
+# BTC VWAP-cross scalp (vwap_scalp_live.py, 2026-12-19): alerts only, tracked as `vwap-btc`, never an order.
+VWAP_SCALP_SERVICE_NAME = os.getenv("VWAP_SCALP_SERVICE_NAME", "vwap-scalp").strip()
 ORB_CFD_BOT_SERVICES: dict[str, tuple[str, str, str]] = {
     # market -> (systemd unit, bot_state strategy id, label)
     "NAS": (ORB_NAS_SERVICE_NAME, "orb-nas", "NASDAQ Open Range"),
@@ -1956,6 +1958,28 @@ def api_smc_alert_stop() -> dict[str, Any]:
     return _smc_alert_control("stop")
 
 
+def _vwap_scalp_control(action: str) -> dict[str, Any]:
+    if not SYSTEMCTL_PATH:
+        raise HTTPException(status_code=500, detail="systemctl not available on this host")
+    result = _run_systemctl_named(VWAP_SCALP_SERVICE_NAME, action)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip() or f"systemctl {action} failed"
+        raise HTTPException(status_code=500, detail=detail)
+    save_strategy_state("vwap-scalp", "running" if action == "start" else "stopped")
+    LOGGER.info("[BOT] vwap-scalp %s", action)
+    return {"status": "started" if action == "start" else "stopped", "message": f"BTC VWAP scalp alerts {'started' if action == 'start' else 'stopped'}"}
+
+
+@app.post("/api/bot/vwap-scalp/start", tags=["bot"])
+def api_vwap_scalp_start() -> dict[str, Any]:
+    return _vwap_scalp_control("start")
+
+
+@app.post("/api/bot/vwap-scalp/stop", tags=["bot"])
+def api_vwap_scalp_stop() -> dict[str, Any]:
+    return _vwap_scalp_control("stop")
+
+
 # ── MT5 auto trading (all strategies) ───────────────────────────────────────
 # Orders are placed by a program on the owner's PC (mt5_autotrader/), next to MetaTrader 5.
 # The server stores, per strategy, the ON/OFF switch and the dollar risk per order, and shows
@@ -2744,6 +2768,8 @@ def _compute_bot_status() -> dict[str, Any]:
             svc_names["orb_oil"] = ORB_OIL_SERVICE_NAME
         if SMC_ALERT_SERVICE_NAME:
             svc_names["smc_alert"] = SMC_ALERT_SERVICE_NAME
+        if VWAP_SCALP_SERVICE_NAME:
+            svc_names["vwap_scalp"] = VWAP_SCALP_SERVICE_NAME
         if MACD_GOLD_SERVICE_NAME:
             svc_names["macd"] = MACD_GOLD_SERVICE_NAME
     statuses = _service_status_many(list(svc_names.values())) if svc_names else {}
@@ -2769,6 +2795,7 @@ def _compute_bot_status() -> dict[str, Any]:
     orb_nas_running, orb_nas_pid = _st("orb_nas")
     orb_oil_running, orb_oil_pid = _st("orb_oil")
     smc_alert_running, smc_alert_pid = _st("smc_alert")
+    vwap_scalp_running, vwap_scalp_pid = _st("vwap_scalp")
     macd_running, macd_pid = _st("macd")
 
     market = is_market_open()
@@ -2788,6 +2815,7 @@ def _compute_bot_status() -> dict[str, Any]:
     orb_nas_started = load_strategy_started_at("orb-nas") if orb_nas_running else None
     orb_oil_started = load_strategy_started_at("orb-oil") if orb_oil_running else None
     smc_alert_started = load_strategy_started_at("smc-alert") if smc_alert_running else None
+    vwap_scalp_started = load_strategy_started_at("vwap-scalp") if vwap_scalp_running else None
     macd_started = load_strategy_started_at("macd-gold") if macd_running else None
 
     return {
@@ -2800,6 +2828,7 @@ def _compute_bot_status() -> dict[str, Any]:
         "orbNas": {"running": orb_nas_running, "pid": orb_nas_pid, "startedAt": orb_nas_started},
         "orbOil": {"running": orb_oil_running, "pid": orb_oil_pid, "startedAt": orb_oil_started},
         "smcAlert": {"running": smc_alert_running, "pid": smc_alert_pid, "startedAt": smc_alert_started},
+        "vwapScalp": {"running": vwap_scalp_running, "pid": vwap_scalp_pid, "startedAt": vwap_scalp_started},
         "macdGold": {"running": macd_running, "pid": macd_pid, "startedAt": macd_started},
         "rsiEth": {
             "running": rsi_eth_running,
@@ -2811,7 +2840,7 @@ def _compute_bot_status() -> dict[str, Any]:
             "strategy_behavior": rsi_eth_status.get("strategy_behavior"),
             "market_open": rsi_eth_status.get("market_open", True),
         },
-        "anyRunning": ((rsi_running or rsi_eth_running or vwap_running or btc_running or macd_running) or eth_running or sol_running) or nyorb_eth_running or orb_nas_running or orb_oil_running or smc_alert_running,
+        "anyRunning": ((rsi_running or rsi_eth_running or vwap_running or btc_running or macd_running) or eth_running or sol_running) or nyorb_eth_running or orb_nas_running or orb_oil_running or smc_alert_running or vwap_scalp_running,
         "market": market,
     }
 
@@ -2852,6 +2881,7 @@ _BOT_HEARTBEATS: dict[str, tuple[str, str | None, int, bool]] = {
     "orb-nas":   ("orb-cfd@nas",        "orbNas",    600, False),
     "orb-oil":   ("orb-cfd@oil",        "orbOil",    600, False),
     "smc-alert": ("smc-alert",          "smcAlert",  600, False),
+    "vwap-btc":  ("vwap-scalp",         "vwapScalp", 600, False),
     "resolver":  ("signal-resolver",    None,        900, False),
 }
 # Dashboard stop button -> bot_state "stopped" -> the healthcheck must not page for it.
@@ -2859,6 +2889,7 @@ _STOPPABLE_UNITS: dict[str, str] = {
     "rsi-ema": "sean-algo", "vwap-st": "vwap-st", "macd-gold": "macd-gold", "btc-rsi-ema": "btc-rsi-ema",
     "eth-rsi-ema": "crypto-rsi-ema@eth", "sol-rsi-ema": "crypto-rsi-ema@sol", "nyorb-eth": "nyorb@eth",
     "orb-nas": "orb-cfd@nas", "orb-oil": "orb-cfd@oil", "smc-alert": "smc-alert",
+    "vwap-scalp": "vwap-scalp",
 }
 
 
@@ -2918,7 +2949,7 @@ def api_health() -> dict[str, Any]:
     except Exception:
         mongo_ok = False
     status = api_bot_status()  # served from the micro-cache
-    running = sum(1 for k in ("rsiEma", "vwapSt", "btcRsiEma", "ethRsiEma", "solRsiEma", "nyorbEth", "macdGold", "orbNas", "orbOil", "smcAlert") if (status.get(k) or {}).get("running"))
+    running = sum(1 for k in ("rsiEma", "vwapSt", "btcRsiEma", "ethRsiEma", "solRsiEma", "nyorbEth", "macdGold", "orbNas", "orbOil", "smcAlert", "vwapScalp") if (status.get(k) or {}).get("running"))
     market_open = bool((status.get("market") or {}).get("open"))
     # Stream liveness: the OANDA price stream can die while the process stays up
     # (it did, for 57h and 33h, while this probe still said "ok"). Report the

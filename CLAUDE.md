@@ -447,7 +447,17 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   XRP lose. Promising, NOT proven (1,908 settings tried; the rule's own 1-hour pick failed). Code `model2.py`, `run3.py`, `confirm2.py`, `verify2.py`.
 - **Scalp search, same day (1-2+ trades a day, high RR):** `research/btc_scalp/` (RESULTS.md), BTC + 10 years of gold, M5-M30. Best = BTC VWAP cross on
   30-minute candles, SL 1 ATR, TP 3R: 2.5 trades a day, 31 % wins, last 2 years +151R before / +43R after costs, but flat / -82R in 2018-20. Not proven.
+  **Live as alerts only since 2026-12-19 (next section).**
   Nothing lasting at 40 % wins + 2R + 1-2 a day. Side finding: a copy of the live gold VWAP+ST rules loses 2017-24, only 2026 is clearly good.
+
+## BTC VWAP Scalp ALERTS (alerts only since 2026-12-19, WIN/LOSS tracked)
+- Owner: "add this as a signal only into our telegram". `vwap_scalp_live.py` as `vwap-scalp.service` (log `/var/log/vwap-scalp.log`, state
+  `state_vwap_btc.json`, heartbeat + signal tag `vwap-btc`, symbol BTCUSD). NO orders: the tag is not in the auto trader's STRATS.
+- Rules `strategies/vwap_cross/engine.py` (= research C1): Binance BTCUSDT M30, price was >= 1 ATR on the other side of the daily VWAP (reset 00:00 UTC)
+  in the last 12 candles, then a candle closes back across it. Market entry, SL 1 ATR, TP 3R, closed after 12 h (`flat_at_utc`, scored by the resolver).
+  One trade at a time, 24/7, about 2.5 a day, about 31 % wins. Signals older than 5 min are never sent.
+- Change a rule only in the engine file and re-run `research/btc_scalp/live_parity.py <from> <to>` (must show 0 differences).
+- `vwapScalp` in `/api/bot/status`, `/api/bot/vwap-scalp/{start|stop}`, row on Live Bot (no page and no dashboard backtest of its own).
 
 ## CRT research (2026-12-07, rejected)
 - **What was tested:** `strategies/crt/engine.py` + `research/crt/` (see RESULTS.md). Candle Range Theory on 10 years of

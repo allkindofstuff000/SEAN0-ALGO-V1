@@ -46,3 +46,8 @@ A close copy (Supertrend 10/3 flip, VWAP side, 12-21 UTC, SL 1.5 / TP 3 ATR, M5,
 75 trades (2.5 a day), 33 % wins, 21 TP / 50 SL / 4 time exits, +18.4R before and **+16.1R after costs**, worst drop 11.7R, 11 losses in a row.
 Sells 26 trades +17.7R, buys 49 trades -1.6R (BTC fell from 63,119 to 46,758). Better than 84 % of the 30-day windows of the last 2 years;
 the normal window ends at about +0.1R after costs (middle 80 %: -13.9 to +18.4R, half of them lose).
+
+## Live as alerts only (since 2026-12-19, owner: "add this as a signal only into our telegram")
+`vwap_scalp_live.py` (`vwap-scalp.service`), rules in `strategies/vwap_cross/engine.py`, tag `vwap-btc`. `live_parity.py <from> <to>` replays the
+real bot code candle by candle (restarting it before every candle): 12 months in 6 two-month parts, 925 trades, 0 differences in entry / SL / TP,
+and the live resolver's own scoring gives the same result for all of them.

@@ -21,6 +21,7 @@ export const STRATEGY_ORDER: { tag: string; label: string; symbol: string }[] = 
   { tag: "vwap-st", label: "Gold VWAP+ST", symbol: "XAUUSD" },
   { tag: "macd-gold", label: "Gold MACD", symbol: "XAUUSD" },
   { tag: "rsi-btc", label: "BTC RSI EMA", symbol: "BTCUSD" },
+  { tag: "vwap-btc", label: "BTC VWAP Scalp", symbol: "BTCUSD" },
   { tag: "rsi-eth", label: "ETH RSI EMA", symbol: "ETHUSD" },
   { tag: "rsi-sol", label: "SOL RSI EMA", symbol: "SOLUSD" },
   { tag: "nyorb-eth", label: "ETH NY Range", symbol: "ETHUSD" },

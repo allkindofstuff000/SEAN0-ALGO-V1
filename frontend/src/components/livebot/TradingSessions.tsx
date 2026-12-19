@@ -311,7 +311,7 @@ export function TradingSessions() {
             </div>
           </div>
             <div className="mt-2 ml-[88px] min-w-[472px] text-[10px] text-muted-foreground leading-relaxed">
-              Always on: Gold MACD and Gold SMC alerts (gold market hours), ETH and SOL RSI EMA (24/7). Range bots:
+              Always on: Gold MACD and Gold SMC alerts (gold market hours), ETH and SOL RSI EMA, BTC VWAP Scalp (24/7). Range bots:
               light = range forming, solid = entries open, faint = holding to the flat time.
             </div>
         </div>

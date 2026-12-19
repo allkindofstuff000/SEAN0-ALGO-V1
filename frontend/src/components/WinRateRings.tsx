@@ -17,6 +17,7 @@ const SHORT_LABEL: Record<string, string> = {
   "vwap-st": "VWAP+ST",
   "macd-gold": "GOLD MACD",
   "rsi-btc": "BTC RSI",
+  "vwap-btc": "BTC VWAP",
   "rsi-eth": "ETH RSI",
   "rsi-sol": "SOL RSI",
   "nyorb-eth": "ETH NY",

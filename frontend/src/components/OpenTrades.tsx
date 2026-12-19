@@ -10,7 +10,7 @@ import { fmtLocal } from "@/lib/tz";
 
 const STRATEGY_LABEL: Record<string, string> = {
   "rsi-ema": "Gold RSI EMA", "vwap-st": "Gold VWAP + Supertrend", "macd-gold": "Gold MACD", "smc-gold": "Gold SMC Sweep",
-  "rsi-btc": "BTC RSI EMA", "rsi-eth": "ETH RSI EMA", "rsi-sol": "SOL RSI EMA", "nyorb-eth": "ETH NY Open Range",
+  "rsi-btc": "BTC RSI EMA", "vwap-btc": "BTC VWAP Scalp", "rsi-eth": "ETH RSI EMA", "rsi-sol": "SOL RSI EMA", "nyorb-eth": "ETH NY Open Range",
   "orb-nas": "NAS Open Range", "orb-oil": "Oil Open Range",
 };
 const SOURCE_LABEL: Record<OpenPosition["source"], string> = { strategy: "Strategy order", plan: "My Plan", manual: "Manual" };

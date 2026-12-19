@@ -23,8 +23,8 @@ tar --ignore-failed-read -czf "$DIR/config_$TS.tgz" -C / \
   etc/systemd/system/btc-rsi-ema.service.d etc/systemd/system/macd-gold.service.d etc/systemd/system/signal-resolver.service.d \
   etc/systemd/system/alert-telegram@.service etc/systemd/system/sean-healthcheck.service etc/systemd/system/sean-healthcheck.timer \
   etc/systemd/system/crypto-rsi-ema@.service etc/systemd/system/crypto-rsi-ema@.service.d \
-  etc/systemd/system/nyorb@.service etc/systemd/system/nyorb@.service.d etc/systemd/system/orb-cfd@.service etc/systemd/system/orb-cfd@.service.d etc/systemd/system/smc-alert.service etc/systemd/system/smc-alert.service.d \
-  opt/sean0algo/state_eth_rsi_ema.txt opt/sean0algo/state_sol_rsi_ema.txt opt/sean0algo/state_nyorb_eth.json opt/sean0algo/state_orb_nas.json opt/sean0algo/state_orb_oil.json opt/sean0algo/state_smc_alert.json \
+  etc/systemd/system/nyorb@.service etc/systemd/system/nyorb@.service.d etc/systemd/system/orb-cfd@.service etc/systemd/system/orb-cfd@.service.d etc/systemd/system/smc-alert.service etc/systemd/system/smc-alert.service.d etc/systemd/system/vwap-scalp.service etc/systemd/system/vwap-scalp.service.d \
+  opt/sean0algo/state_eth_rsi_ema.txt opt/sean0algo/state_sol_rsi_ema.txt opt/sean0algo/state_nyorb_eth.json opt/sean0algo/state_orb_nas.json opt/sean0algo/state_orb_oil.json opt/sean0algo/state_smc_alert.json opt/sean0algo/state_vwap_btc.json \
   etc/cron.d/sean0algo-backup etc/needrestart/conf.d/sean0algo.conf opt/sean0algo/ops \
   etc/nginx/sites-available/sean-algo etc/logrotate.d/sean0algo \
   opt/sean0algo/.state_db_copies opt/sean0algo/state_plans.json opt/sean0algo/state_autotrade.json \

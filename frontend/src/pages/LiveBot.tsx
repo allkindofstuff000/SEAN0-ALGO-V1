@@ -214,9 +214,13 @@ export default function LiveBot() {
                         return (
                           <tr key={bot.tag} className="hover:bg-white/[0.02]">
                             <td className="px-4 py-2.5">
-                              <Link href={bot.page} className="font-medium text-foreground hover:underline">
-                                {bot.name}
-                              </Link>
+                              {bot.page ? (
+                                <Link href={bot.page} className="font-medium text-foreground hover:underline">
+                                  {bot.name}
+                                </Link>
+                              ) : (
+                                <span className="font-medium text-foreground">{bot.name}</span>
+                              )}
                               <div className="text-[10px] font-mono text-muted-foreground mt-0.5 whitespace-nowrap">
                                 {bot.symbol} · {bot.tf} · {bot.model}
                               </div>

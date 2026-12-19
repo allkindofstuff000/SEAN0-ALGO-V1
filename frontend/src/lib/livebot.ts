@@ -14,7 +14,7 @@ export type BotDef = {
   symbol: string;
   tf: string;
   model: string;
-  page: string;
+  page: string | null;       // null = no page of its own (Telegram alerts + tracking only)
   group: "gold" | "crypto" | "cfd";
 };
 
@@ -24,6 +24,7 @@ export const BOTS: BotDef[] = [
   { tag: "macd-gold", id: "macd-gold", statusKey: "macdGold", beat: "macd-gold", auto: "macd-gold", name: "Gold MACD", symbol: "XAUUSD", tf: "H1", model: "Day trade · 1:2", page: "/macd-gold", group: "gold" },
   { tag: "smc-gold", id: "smc-alert", statusKey: "smcAlert", beat: "smc-alert", auto: null, name: "Gold SMC", symbol: "XAUUSD", tf: "M5", model: "Sweep → FVG / OB · alerts only", page: "/smc-gold", group: "gold" },
   { tag: "rsi-btc", id: "btc-rsi-ema", statusKey: "btcRsiEma", beat: "rsi-btc", auto: "rsi-btc", name: "BTC RSI EMA", symbol: "BTCUSD", tf: "M5 / M15", model: "18:00–24:00 Dhaka · 1:1", page: "/btc-rsi-ema", group: "crypto" },
+  { tag: "vwap-btc", id: "vwap-scalp", statusKey: "vwapScalp", beat: "vwap-btc", auto: null, name: "BTC VWAP Scalp", symbol: "BTCUSD", tf: "M30", model: "Close back over the daily VWAP · 1:3 · alerts only", page: null, group: "crypto" },
   { tag: "rsi-eth", id: "eth-rsi-ema", statusKey: "ethRsiEma", beat: "rsi-eth", auto: "rsi-eth", name: "ETH RSI EMA", symbol: "ETHUSD", tf: "M5 / M15", model: "24/7 · 1:1", page: "/eth-rsi-ema", group: "crypto" },
   { tag: "rsi-sol", id: "sol-rsi-ema", statusKey: "solRsiEma", beat: "rsi-sol", auto: "rsi-sol", name: "SOL RSI EMA", symbol: "SOLUSD", tf: "M5 / M15", model: "24/7 · 1:1", page: "/sol-rsi-ema", group: "crypto" },
   { tag: "nyorb-eth", id: "nyorb-eth", statusKey: "nyorbEth", beat: "nyorb-eth", auto: "nyorb-eth", name: "ETH NY Range", symbol: "ETHUSD", tf: "M5", model: "NY open range break · 1.5R", page: "/nyorb-eth", group: "crypto" },
