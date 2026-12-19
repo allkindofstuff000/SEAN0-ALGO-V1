@@ -442,6 +442,9 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
   on 2021-24, judged on the last 2 years, then on fresh BTC 2018-20 and ETH. Real Exness costs (buys pay 0.0228 % swap a day).
 - **No version is proven.** H4 SMC sweep = most consistent (positive or flat in all 5 samples, but flat on BTC in the last 2 years).
   H4 break + retest = +14.5R in the last 2 years, but fails on old BTC and ETH. MACD H4 flat, D1 -7.7R, H1 pullback dies at 0.06 % cost.
+- **Second search, same day (40 % wins at 2R):** 2-hour breakout of the last 50 candles by a strong candle (body >= 1.6 ATR, closes in its
+  outer 20 %, volume >= 1.5x), SL 1 ATR, TP 2R: BTC 40.2 % / +15.4R last 2 years, 39.8 % / +19.6R on fresh 2018-20, ETH and SOL good, BNB flat, LTC and
+  XRP lose. Promising, NOT proven (1,908 settings tried; the rule's own 1-hour pick failed). Code `model2.py`, `run3.py`, `confirm2.py`, `verify2.py`.
 
 ## CRT research (2026-12-07, rejected)
 - **What was tested:** `strategies/crt/engine.py` + `research/crt/` (see RESULTS.md). Candle Range Theory on 10 years of

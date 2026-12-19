@@ -1,21 +1,22 @@
 """M5 candles from the Binance public mirror -> data/<NAME>_M5.npz (git-excluded).
 
-Usage: fetch_data.py [SYMBOL] [from YYYY-MM-DD] [to YYYY-MM-DD|now] [NAME]   (default BTCUSDT 2020-01-01 now)"""
+Usage: fetch_data.py [SYMBOL] [from YYYY-MM-DD] [to YYYY-MM-DD|now] [NAME] [5m|15m]   (default BTCUSDT 2020-01-01 now)"""
 import json, sys, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
 
-A = sys.argv[1:] + [None] * 4
+A = sys.argv[1:] + [None] * 5
+TF = A[4] or "5m"
 SYM = A[0] or "BTCUSDT"
 OUT = Path(__file__).parent / "data" / f"{A[3] or SYM}_M5.npz"
-STEP = 300_000
+STEP = {"5m": 300_000, "15m": 900_000}[TF]
 day = lambda s: int(np.datetime64(s, "ms").astype("int64"))
 START = day(A[1] or "2020-01-01")
 END = day(A[2]) if A[2] and A[2] != "now" else (int(time.time() * 1000) // STEP) * STEP   # last CLOSED bar ends here
 
 def get(s):
-    u = f"https://data-api.binance.vision/api/v3/klines?symbol={SYM}&interval=5m&startTime={s}&endTime={min(s + 1000 * STEP, END) - 1}&limit=1000"
+    u = f"https://data-api.binance.vision/api/v3/klines?symbol={SYM}&interval={TF}&startTime={s}&endTime={min(s + 1000 * STEP, END) - 1}&limit=1000"
     for k in range(6):
         try:
             with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "research/1.0"}), timeout=25) as r:

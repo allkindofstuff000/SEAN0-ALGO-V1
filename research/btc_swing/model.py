@@ -35,6 +35,7 @@ class Data:
         a = np.load(Path(__file__).parent / "data" / f"{name}_M5.npz")["a"]
         self.t = a[:, 0].astype(np.int64)
         self.o, self.h, self.l, self.c = (a[:, k] for k in range(1, 5))
+        self.step = int(np.median(np.diff(self.t[:1000])))     # base candle: M5 (M15 for the extra coins)
         self._tf, self._cache = {}, {}
 
     def tf(self, name):
@@ -44,7 +45,7 @@ class Data:
         g = self.t // step
         s = np.flatnonzero(np.r_[True, g[1:] != g[:-1]])
         e = np.r_[s[1:], len(g)]
-        if (g[-1] + 1) * step > self.t[-1] + 5 * MIN:      # last bar not complete
+        if (g[-1] + 1) * step > self.t[-1] + self.step:      # last bar not complete
             s, e = s[:-1], e[:-1]
         b = {"t": g[s] * step, "o": self.o[s], "h": np.maximum.reduceat(self.h, s)[:len(s)],
              "l": np.minimum.reduceat(self.l, s)[:len(s)], "c": self.c[e - 1], "next": e}   # next = first M5 bar after the close
@@ -153,7 +154,7 @@ def sig_bos(D, tf, sw, disp, trend, stop_at):
 def simulate(D, tf, sigs, rr, span, cost=COST, swap=SWAP_LONG_DAY, one_at_a_time=True):
     """-> list of dict (t_in, t_out, side, entry, stop, target, r, gross, why, hours)."""
     b, out, busy = D.tf(tf), [], -1
-    per = TFS[tf] // 5
+    per = TFS[tf] * MIN // D.step
     n = len(D.t)
     for i, sd, lim, stop, risk in sigs:
         j = b["next"][i]
@@ -200,7 +201,7 @@ def simulate(D, tf, sigs, rr, span, cost=COST, swap=SWAP_LONG_DAY, one_at_a_time
         gross = sd * (px - entry) / rk
         fee = (cost * entry + (swap * entry * nights if sd == 1 else 0)) / rk
         out.append({"t_in": int(D.t[f]), "t_out": int(D.t[x]), "side": sd, "entry": entry, "stop": stop_, "target": tp,
-                    "r": gross - fee, "gross": gross, "why": why, "hours": (D.t[x] - D.t[f]) / 3.6e6 + 1 / 12,
+                    "r": gross - fee, "gross": gross, "why": why, "hours": (D.t[x] - D.t[f]) / 3.6e6 + D.step / 3.6e6,
                     "risk_pct": rk / entry * 100, "bar": int(i)})
         busy = x + 1
     return out
