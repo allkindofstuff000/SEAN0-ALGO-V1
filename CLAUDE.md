@@ -437,6 +437,12 @@ internally; the dashboard **displays** times in **UTC+6 (Asia/Dhaka)**.
 - Printable checklist: `.venv-mt5/Scripts/python.exe tools/gold_plans/make_checklist_pdf.py` -> `reports/gold_plans/Gold_plan_checklist.pdf`
   (2 pages B&W: the 25 checks with ALL / A / B / C tick boxes, then grade boxes, profiles, entry rules, order flow). Keep it in step with METHOD.md.
 
+## BTC swing signals research (2026-12-19, nothing live)
+- The owner asked for SMC signals on BTC plus a longer-timeframe MACD. `research/btc_swing/` (RESULTS.md): 504 settings, picked
+  on 2021-24, judged on the last 2 years, then on fresh BTC 2018-20 and ETH. Real Exness costs (buys pay 0.0228 % swap a day).
+- **No version is proven.** H4 SMC sweep = most consistent (positive or flat in all 5 samples, but flat on BTC in the last 2 years).
+  H4 break + retest = +14.5R in the last 2 years, but fails on old BTC and ETH. MACD H4 flat, D1 -7.7R, H1 pullback dies at 0.06 % cost.
+
 ## CRT research (2026-12-07, rejected)
 - **What was tested:** `strategies/crt/engine.py` + `research/crt/` (see RESULTS.md). Candle Range Theory on 10 years of
   OANDA gold, H1 to W, with and against the trend. Plus a Daily-CRT bias with an M5 sweep->OB->FVG entry, and H4 CRT
